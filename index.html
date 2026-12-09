@@ -60,7 +60,18 @@
       <div class="main-bar-brand-pill" title="Walton BOM Intelligence & Verification System">
         <span class="main-bar-brand-dot"></span>
         <span class="main-bar-brand-name">WALTON BOM INTELLIGENCE</span>
-        <span id="systemBuildBadge" class="dynamic-version-serial">v6.1</span>
+        <span id="systemBuildBadge" class="dynamic-version-serial">v6.2</span>
+      </div>
+
+      <!-- Live Active Dashboard Viewers & Operators Bar -->
+      <div id="liveDashboardUsersBar" class="live-users-header-bar"
+        onclick="window.RBAC && window.RBAC.openActiveUsersModal()"
+        title="Live Dashboard Viewers & Operators (Click to inspect all online users or set Gmail picture)">
+        <span class="live-users-live-pill">
+          <span class="live-users-dot"></span>
+          <span id="liveUsersCountText">LIVE 1</span>
+        </span>
+        <div id="liveUsersChips" class="live-users-chips"></div>
       </div>
 
       <div class="header-telemetry-cluster">
@@ -2178,6 +2189,8 @@
 
       </div>
       <div class="share-modal-footer">
+        <button type="button" onclick="window.RBAC.closeOwnerManagementModal(); window.RBAC.openLoginSwitchModal();"
+          style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); border: none; color: #ffffff; padding: 6px 14px; font-size: 12px; font-weight: 700; cursor: pointer; border-radius: 6px;">📷 Edit Profile / Photo / Switch Gmail</button>
         <button type="button" onclick="window.RBAC.logoutToViewer()"
           style="background: transparent; border: 1px solid rgba(248, 113, 113, 0.4); color: #f87171; padding: 6px 14px; font-size: 12px; cursor: pointer; border-radius: 6px;">Switch
           to Viewer Mode</button>
