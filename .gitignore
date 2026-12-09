@@ -5,6 +5,8 @@ gdrive_config.json
 last_sync.json
 last_active_sync.json
 last_gdrive_sync.json
+last_github_sync.json
+last_*.json
 live_share_link.txt
 public_tunnel_url.json
 
