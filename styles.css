@@ -8501,9 +8501,7 @@ body {
    ========================================================================== */
 
 [data-theme="light"] .dashboard-card {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.92) 0%, rgba(243, 247, 252, 0.95) 100%);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.96) 0%, rgba(243, 247, 252, 0.98) 100%);
   border-radius: 18px;
   border: 1.5px solid rgba(255, 255, 255, 0.95);
   box-shadow:
@@ -10194,6 +10192,18 @@ body {
   height: 1px;
   background: rgba(56, 152, 255, 0.28);
   margin: 2px 0;
+}
+
+[data-theme="light"] .exec-dock-handle {
+  background: linear-gradient(180deg, #0B5ED7 0%, #12345A 100%);
+  border-color: rgba(11, 94, 215, 0.65);
+  color: #ffffff;
+  box-shadow: 4px 0 18px rgba(18, 52, 90, 0.3), 0 0 12px rgba(11, 94, 215, 0.25);
+}
+
+[data-theme="light"] .exec-dock-handle:hover {
+  background: linear-gradient(180deg, #1E74EB 0%, #0B5ED7 100%);
+  color: #ffffff;
 }
 
 [data-theme="light"] .exec-left-sidebar {
