@@ -19,13 +19,62 @@
     currentUser: null,
     owners: [...KNOWN_OWNERS],
     pendingRequests: [],
+    activeUsers: [],
+    _lastActivityAt: Date.now(),
+    _pendingAvatarUrl: undefined,
     initialized: false,
 
     getApiUrl: function(path) {
-      if (window.location.port === '5500') {
+      if (window.location.port === '5500' || window.location.protocol === 'file:') {
         return `http://localhost:8080${path}`;
       }
       return path;
+    },
+
+    getSessionId: function() {
+      try {
+        let sid = sessionStorage.getItem('walton_tab_session_id');
+        if (!sid) {
+          sid = 'sess-' + Math.random().toString(36).slice(2, 10) + '-' + Date.now().toString(36);
+          sessionStorage.setItem('walton_tab_session_id', sid);
+        }
+        return sid;
+      } catch (e) {
+        return 'sess-default';
+      }
+    },
+
+    getInitials: function(name, email) {
+      const src = (name && name.trim()) || (email && email.split('@')[0]) || 'U';
+      const parts = src.replace(/[()]/g, '').trim().split(/\s+/).filter(Boolean);
+      if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+      return src.slice(0, 2).toUpperCase();
+    },
+
+    getAvatarColor: function(email) {
+      const palette = ['#0284c7', '#7c3aed', '#059669', '#d97706', '#dc2626', '#0d9488', '#4f46e5'];
+      const s = String(email || 'user');
+      let h = 0;
+      for (let i = 0; i < s.length; i++) h = ((h << 5) - h) + s.charCodeAt(i);
+      return palette[Math.abs(h) % palette.length];
+    },
+
+    escapeHtml: function(str) {
+      return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    },
+
+    detectCurrentActivity: function() {
+      const activeTab = document.querySelector('.tab-btn.active');
+      const tabTitle = activeTab ? activeTab.textContent.trim().replace(/\s+/g, ' ') : 'BOM Observation';
+      const activePage2 = document.getElementById('page2Container');
+      const page = (activePage2 && activePage2.classList.contains('active')) ? 'Page 2: Daily Tracking' : 'Page 1';
+      const isOp = (Date.now() - (this._lastActivityAt || 0)) <= 35000;
+      return {
+        tab: tabTitle.slice(0, 42),
+        page,
+        isOperating: isOp,
+        currentActivity: isOp ? `Operating: ${tabTitle.slice(0, 32)}` : `Viewing: ${tabTitle.slice(0, 32)}`
+      };
     },
 
     isOwnerEmail: function(email) {
@@ -77,8 +126,27 @@
       // Apply UI permissions immediately
       this.applyPermissions();
 
+      // Track user activity to distinguish Active Operating vs Viewing
+      const markActive = () => {
+        const wasIdle = (Date.now() - this._lastActivityAt) > 30000;
+        this._lastActivityAt = Date.now();
+        if (wasIdle) this.sendPresenceHeartbeat(true).catch(() => {});
+      };
+      ['pointerdown', 'keydown', 'change'].forEach(evt => {
+        document.addEventListener(evt, markActive, { passive: true });
+      });
+
+      // Render local user immediately so bar is never empty, then sync server presence
+      this.renderLiveUsersBar([this.buildLocalPresenceEntry()]);
+      this.sendPresenceHeartbeat(true).catch(() => {});
+
       // Sync with backend immediately (server is single source of truth)
       await this.syncWithBackend().catch(() => {});
+
+      // Heartbeat presence every 8s
+      setInterval(() => {
+        this.sendPresenceHeartbeat(false).catch(() => {});
+      }, 8000);
 
       // Poll periodically: sync backend permissions every 15s so removals & approvals reflect live
       setInterval(() => {
@@ -151,15 +219,28 @@
       const isOwner = this.isOwner();
       const role = isOwner ? 'owner' : 'viewer';
 
-      // 1. Update Header Role Badge
+      // 1. Update Header Role Badge & Optional Circular Avatar
       const badge = document.getElementById('rbacUserBadge');
       const icon = document.getElementById('rbacRoleIcon');
+      const avatarWrap = document.getElementById('rbacHeaderAvatarWrap');
+      const avatarImg = document.getElementById('rbacHeaderAvatarImg');
       const title = document.getElementById('rbacRoleTitle');
       const emailEl = document.getElementById('rbacUserEmail');
       if (badge) {
         badge.className = `rbac-role-badge ${role}`;
       }
-      if (icon) icon.textContent = isOwner ? '👑' : '👁️';
+      const myAvatar = this.currentUser && this.currentUser.avatarUrl ? String(this.currentUser.avatarUrl).trim() : '';
+      if (avatarWrap && avatarImg && myAvatar) {
+        avatarImg.src = myAvatar;
+        avatarWrap.style.display = 'inline-flex';
+        if (icon) icon.style.display = 'none';
+      } else {
+        if (avatarWrap) avatarWrap.style.display = 'none';
+        if (icon) {
+          icon.style.display = '';
+          icon.textContent = isOwner ? '👑' : '👁️';
+        }
+      }
       if (title) title.textContent = isOwner ? 'OWNER' : 'VIEWER';
       if (emailEl) emailEl.textContent = this.currentUser.email || (isOwner ? DEFAULT_PRIMARY_OWNER : 'viewer@gmail.com');
 
