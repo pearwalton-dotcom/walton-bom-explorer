@@ -22,6 +22,8 @@ boms/.boms_hashes.json
 # Local Windows server, docs & automation scripts
 wa_listener/
 gsheet_sync_config.json
+user_profiles.json
+active_users_state.json
 *.md
 *.ps1
 *.bat
