@@ -1,0 +1,28 @@
+{
+  "ItemCode": "196669",
+  "ItemName": "Indoor Control Board 18K ECON Fixed Speed Flat Series (AC Motor)-M18H2NCIAYLS01",
+  "Version": "",
+  "Org": "RAC",
+  "UnitCode": "202",
+  "BomId": "698295",
+  "RMCost": 250.3,
+  "FetchedAt": "2026-12-01 18:51:15",
+  "ActiveMonth": "November 2026",
+  "TotalRMCount": 1,
+  "Components": [
+    {
+      "SL": 1,
+      "MajorCategory": "",
+      "MinorCategory": "ASEM ST AC",
+      "RmCode": "156542",
+      "RmName": "18K FS IDU PCB 35W AC Motor M18H2NCIAZLS02",
+      "UOM": "PCS",
+      "Qty": 1.0,
+      "Price": 250.304,
+      "Value": 250.304,
+      "Store": "ASEM ST AC",
+      "Locator": "N/A.N/A.ASEM ST AC"
+    }
+  ],
+  "ItemId": "453464"
+}

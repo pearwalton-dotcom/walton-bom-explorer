@@ -1,0 +1,27 @@
+# Sensitive config & credentials (NEVER upload)
+ebs_config.json
+rbac_config.json
+gdrive_config.json
+last_sync.json
+last_active_sync.json
+last_gdrive_sync.json
+live_share_link.txt
+public_tunnel_url.json
+
+# Large raw Excel source files & binaries
+All Active BOM/
+cloudflared.exe
+_archive_unused_files/
+__pycache__/
+scratch/
+.vscode/
+boms/.boms_hashes.json
+
+# Local Windows server, docs & automation scripts
+*.md
+*.ps1
+*.bat
+*.vbs
+*.py
+*.log
+*.tmp

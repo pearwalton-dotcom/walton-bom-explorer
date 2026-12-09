@@ -1,0 +1,41 @@
+{
+  "ItemCode": "434861",
+  "ItemName": "Kongtop Text Remote Instruction Leaflet",
+  "Version": "",
+  "Org": "RAC",
+  "UnitCode": "202",
+  "BomId": "3644269",
+  "RMCost": 0.78,
+  "FetchedAt": "2026-12-01 18:51:15",
+  "ActiveMonth": "November 2026",
+  "TotalRMCount": 2,
+  "Components": [
+    {
+      "SL": 1,
+      "MajorCategory": "",
+      "MinorCategory": "OPP ASM ST",
+      "RmCode": "376551",
+      "RmName": "Offset Paper (120GSM) 23'*36'",
+      "UOM": "PCS",
+      "Qty": 0.06375,
+      "Price": 10.562,
+      "Value": 0.6733275,
+      "Store": "OPP ASM ST",
+      "Locator": "N/A.N/A.OPP ASM ST"
+    },
+    {
+      "SL": 2,
+      "MajorCategory": "",
+      "MinorCategory": "OPP ASM ST",
+      "RmCode": "361093",
+      "RmName": "INK (Black)",
+      "UOM": "LB",
+      "Qty": 0.000281,
+      "Price": 407.22,
+      "Value": 0.11442882,
+      "Store": "OPP ASM ST",
+      "Locator": "N/A.N/A.OPP ASM ST"
+    }
+  ],
+  "ItemId": "3329418"
+}

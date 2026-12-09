@@ -1,0 +1,28 @@
+{
+  "ItemCode": "222763",
+  "ItemName": "Outdoor Control Board Megmeet(F1) 18K Inverter for 3 Star AC Motor-M18F2ICOAZLS01",
+  "Version": "",
+  "Org": "RAC",
+  "UnitCode": "202",
+  "BomId": "693540",
+  "RMCost": 1583.5,
+  "FetchedAt": "2026-12-01 18:51:15",
+  "ActiveMonth": "November 2026",
+  "TotalRMCount": 1,
+  "Components": [
+    {
+      "SL": 1,
+      "MajorCategory": "",
+      "MinorCategory": "ASEM ST AC",
+      "RmCode": "195664",
+      "RmName": "18K INV ODU F1 PCB 55W AC Motor M18F2ICOAZLS02",
+      "UOM": "PCS",
+      "Qty": 1.0,
+      "Price": 1583.498,
+      "Value": 1583.498,
+      "Store": "ASEM ST AC",
+      "Locator": "N/A.N/A.ASEM ST AC"
+    }
+  ],
+  "ItemId": "532740"
+}

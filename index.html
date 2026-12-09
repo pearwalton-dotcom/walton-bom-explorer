@@ -1,0 +1,2390 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <meta http-equiv="Pragma" content="no-cache">
+  <meta http-equiv="Expires" content="0">
+  <meta name="theme-color" content="#06152E">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Walton BOM">
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/icon-192.png">
+  <title>BOM Observation & Modification Report</title>
+  <!-- Immediate Theme Initialization (Prevents FOUC; defaults to Midnight Navy 3D Enterprise Dark) -->
+  <script>
+    (function () {
+      try {
+        if (!localStorage.getItem('walton_bom_theme_v3_ent')) {
+          localStorage.setItem('walton_bom_theme', 'dark');
+          localStorage.setItem('walton_bom_theme_v3_ent', '1');
+        }
+        var savedTheme = localStorage.getItem('walton_bom_theme') || 'dark';
+        document.documentElement.setAttribute('data-theme', savedTheme);
+      } catch (e) {
+        document.documentElement.setAttribute('data-theme', 'dark');
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css?v=20261208_03">
+  <!-- Chart.js and Plugins (Local Offline Bundle) -->
+  <script src="lib/chart.umd.min.js"></script>
+  <script src="lib/chartjs-plugin-datalabels.min.js"></script>
+  <script src="lib/qrcode.min.js"></script>
+  <script>
+    if (typeof Chart !== 'undefined') {
+      var currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+      Chart.defaults.color = currentTheme === 'light' ? '#17365D' : '#f8fafc';
+      Chart.defaults.borderColor = currentTheme === 'light' ? 'rgba(18, 52, 90, 0.1)' : 'rgba(255,255,255,0.12)';
+      Chart.defaults.font.family = 'Inter, system-ui, sans-serif';
+    }
+  </script>
+  <!-- PapaParse for CSV parsing -->
+  <script src="lib/papaparse.min.js"></script>
+  <!-- SheetJS for local Excel/XLSX file reading -->
+  <script src="lib/xlsx.full.min.js"></script>
+  <!-- html2canvas for Ultra-HD Google Slide export -->
+  <script src="lib/html2canvas.min.js"></script>
+</head>
+
+<body>
+  <div class="dashboard-card">
+
+    <!-- Primary Top Telemetry & Control Bar -->
+    <div class="main-tab-bar main-tab-bar-compact">
+      <div class="main-bar-brand-pill" title="Walton BOM Intelligence & Verification System">
+        <span class="main-bar-brand-dot"></span>
+        <span class="main-bar-brand-name">WALTON BOM INTELLIGENCE</span>
+        <span id="systemBuildBadge" class="dynamic-version-serial">v4.8</span>
+      </div>
+
+      <div class="header-telemetry-cluster">
+        <!-- Futuristic Active BOM Telemetry & System Status HUD -->
+        <div id="ebsAuthWidget" class="futuristic-system-hud">
+          <div class="hud-chip hud-chip-system" title="System Status: Online">
+            <span class="hud-pulse-dot"></span>
+            <span class="hud-status">ONLINE</span>
+          </div>
+          <div class="hud-chip hud-chip-engine" title="Source: All Active BOM Verified">
+            <span class="hud-icon">📦</span>
+            <span class="hud-val">ACTIVE BOM</span>
+            <span class="hud-tag">VERIFIED</span>
+          </div>
+          <div class="hud-chip hud-chip-sync" title="Repository: RAC & CAC">
+            <span class="hud-icon">📂</span>
+            <span class="hud-status live">RAC & CAC</span>
+          </div>
+        </div>
+
+        <!-- Google Drive Live Sync Button (Visible in Header on all tabs) -->
+        <button type="button" id="btnHeaderGDriveSync" class="btn btn-gdrive-prominent"
+          onclick="window.triggerGDriveModal()" title="Sync & Reload Active BOMs live from Google Drive">
+          <span class="gdrive-cloud-icon">☁️</span>
+          <span class="gdrive-btn-text">Sync Drive</span>
+        </button>
+
+        <!-- Share Dashboard Link Button -->
+        <button type="button" id="btnHeaderShare" class="btn btn-share-prominent" onclick="window.openShareModal()"
+          title="Share Dashboard Link with Colleagues / Executives">
+          <span class="share-btn-icon">🔗</span>
+          <span class="share-btn-text">Share</span>
+        </button>
+
+        <!-- RBAC Role Pill & Session Controller -->
+        <div id="rbacUserBadge" class="rbac-role-badge owner" onclick="window.RBAC.openUserModal()"
+          title="Current Access Role. Click to manage permissions or switch user.">
+          <span class="rbac-role-icon" id="rbacRoleIcon">👑</span>
+          <div class="rbac-role-info">
+            <span class="rbac-role-title" id="rbacRoleTitle">OWNER</span>
+            <span class="rbac-user-email" id="rbacUserEmail">pearwalton@gmail.com</span>
+          </div>
+          <span class="rbac-pending-count" id="rbacPendingCount" style="display: none;">0</span>
+        </div>
+
+        <!-- Theme Mode Toggle Switch -->
+        <button id="themeToggleBtn" class="theme-toggle-switch" onclick="toggleThemeMode()"
+          title="Switch between Midnight Navy 3D Dark Mode and Executive Light Mode" aria-label="Toggle Theme Mode">
+          <span class="theme-switch-slider">
+            <span class="theme-switch-icon" id="themeSwitchIcon">🌙</span>
+          </span>
+          <span class="theme-switch-text" id="themeSwitchText">DARK</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Monthly Active BOM Upload Notification Banner (Dynamic Alert from 1st of Month) -->
+    <div id="monthlyBomUploadBanner" class="monthly-upload-banner" style="display: none;"></div>
+
+    <!-- ================= PAGE 1 SHELL: AUTO-HIDE FLOATING DOCK + FULL-WIDTH STAGE ================= -->
+    <div class="exec-shell-layout" id="page1ShellLayout">
+      <!-- Left Edge Hover Sensor & Subtle Dock Notch -->
+      <div id="execDockHotspot" class="exec-dock-hotspot" aria-hidden="true"></div>
+      <button type="button" id="execDockHandle" class="exec-dock-handle" title="Hover left edge or click to show Navigation Dock" aria-label="Show Navigation Dock">
+        <span class="exec-dock-handle-grip"></span>
+        <span class="exec-dock-handle-arrow">›</span>
+      </button>
+
+      <!-- Auto-Hide Floating Enterprise Left Dock -->
+      <aside class="exec-left-sidebar" id="execLeftSidebar" aria-label="Primary Dock Navigation">
+        <nav class="exec-sidebar-nav">
+          <!-- Primary Mode Tabs moved to Left Sidebar -->
+          <div class="main-tab-nav exec-sidebar-tabs" id="page1SubNav">
+            <button id="tabBtnObservation" class="tab-btn exec-sidebar-item active" title="BOM Observation Report">
+              <span class="exec-sidebar-icon">📊</span>
+              <span class="exec-sidebar-lbl">Observation</span>
+            </button>
+            <button id="tabBtnModification" class="tab-btn exec-sidebar-item" title="BOM Modification Report">
+              <span class="exec-sidebar-icon">📝</span>
+              <span class="exec-sidebar-lbl">Modification</span>
+            </button>
+            <button id="tabBtnCrossVerification" class="tab-btn exec-sidebar-item" title="Active BOM Cross Verification">
+              <span class="exec-sidebar-icon">⚖️</span>
+              <span class="exec-sidebar-lbl">Cross Verification</span>
+            </button>
+          </div>
+        </nav>
+
+        <div class="exec-sidebar-brand-footer" title="Walton Group Enterprise">
+          <div class="exec-walton-wing-mark">
+            <svg width="30" height="20" viewBox="0 0 40 26" fill="none" xmlns="http://www.w3.org/2000/svg">
+              <path d="M3 5L10.5 22H15.2L20 10.5L24.8 22H29.5L37 5H31.8L27 16.2L22.2 5H17.8L13 16.2L8.2 5H3Z" fill="url(#waltonCyanGrad)"/>
+              <defs><linearGradient id="waltonCyanGrad" x1="3" y1="5" x2="37" y2="22" gradientUnits="userSpaceOnUse"><stop stop-color="#38BDF8"/><stop offset="0.5" stop-color="#1685FF"/><stop offset="1" stop-color="#EF4444"/></linearGradient></defs>
+            </svg>
+          </div>
+          <div class="exec-sidebar-walton-txt">WALTON<br><span>Group</span></div>
+        </div>
+      </aside>
+
+    <!-- ================= PAGE 1 CONTAINER: MONTHLY EXECUTIVE DASHBOARD ================= -->
+    <div id="page1Container" class="dashboard-page-container exec-workspace-main active">
+
+      <!-- TAB 1: BOM OBSERVATION REPORT (Premium 3D Enterprise Command Center) -->
+      <div id="tabObservation" class="tab-content exec-3d-shell">
+
+        <!-- Top Executive Command Header Banner -->
+        <div class="exec-header-banner">
+          <div class="exec-header-brand">
+            <div class="exec-brand-icon" title="Walton BOM Audit & Intelligence">
+              <svg width="26" height="22" viewBox="0 0 38 26" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <path d="M3 4L10 22H14.5L19 10.5L23.5 22H28L35 4H29.8L25.6 15.8L21.3 4H16.7L12.4 15.8L8.2 4H3Z" fill="currentColor" />
+              </svg>
+            </div>
+            <div class="exec-brand-text">
+              <div class="exec-walton-kicker">WALTON</div>
+              <h1>BOM Observation Report</h1>
+              <div class="exec-brand-sub" id="reportSubtitle">November 2026 | RAC, CAC & Chiller</div>
+            </div>
+          </div>
+
+          <!-- Filter Cluster in Header -->
+          <div class="exec-filter-cluster">
+            <div class="exec-filter-item">
+              <div class="exec-filter-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/></svg>
+              </div>
+              <div class="exec-filter-control">
+                <label for="monthSelect">MONTH</label>
+                <select id="monthSelect" class="exec-select">
+                  <option value="Jan 26">January 2026</option>
+                  <option value="Feb 26">February 2026</option>
+                  <option value="Mar 26">March 2026</option>
+                  <option value="April 26">April 2026</option>
+                  <option value="May 26">May 2026</option>
+                  <option value="Jun 26">June 2026</option>
+                  <option value="Jul 26">July 2026</option>
+                  <option value="Aug 26">August 2026</option>
+                  <option value="Sep 26">September 2026</option>
+                  <option value="Oct 26">October 2026</option>
+                  <option value="Nov 26" selected>November 2026</option>
+                  <option value="Dec 26">December 2026</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="exec-filter-item">
+              <div class="exec-filter-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 20a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8l-7 5V8l-7 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M17 18h1"/><path d="M12 18h1"/><path d="M7 18h1"/></svg>
+              </div>
+              <div class="exec-filter-control">
+                <label for="orgSelect">ORG.</label>
+                <select id="orgSelect" class="exec-select">
+                  <option value="ALL" selected>All (RAC + CAC + Chiller)</option>
+                  <option value="RAC">RAC</option>
+                  <option value="CAC">CAC</option>
+                  <option value="Chiller">Chiller</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="exec-filter-item">
+              <div class="exec-filter-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/></svg>
+              </div>
+              <div class="exec-filter-control">
+                <label for="unitSelect">UNIT</label>
+                <select id="unitSelect" class="exec-select">
+                  <option value="ALL" selected>All (IDU + ODU)</option>
+                  <option value="IDU">IDU</option>
+                  <option value="ODU">ODU</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="exec-filter-item exec-filter-concern">
+              <div class="exec-filter-icon">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#22d3ee" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              </div>
+              <div class="exec-filter-control">
+                <label for="concernSelect">CONCERN</label>
+                <select id="concernSelect" class="exec-select">
+                  <option value="ALL" selected>All Concerns</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Actions -->
+            <div class="exec-actions-wrap">
+              <div id="liveSyncStatusPill" class="live-sync-indicator-pill"
+                title="Click to sync live Google Sheet data now">
+                <span class="live-sync-pulse-dot" id="liveSyncPulseDot"></span>
+                <span id="liveSyncStatusText">⚡ SYNC</span>
+              </div>
+              <button id="btnSyncModal" class="btn-exec-sync" title="Connect & Refresh Live Google Sheet Data">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                <span>Sheet</span>
+              </button>
+              <button id="btnSlideExport" class="btn-slide-export" style="display: none;"
+                title="Capture Ultra-HD Screenshot for Google Slides (Copies to Clipboard & Downloads PNG)">
+                <span>📷</span> <span>Google Slide HD</span>
+              </button>
+              <button id="btnDataSource" class="btn-exec-sync secondary" title="Toggle Demo / Live mode"
+                style="display: none;">
+                <span id="sourceIcon">📊</span> <span id="sourceModeText">Live</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Hidden compatibility anchor synced dynamically -->
+          <div class="exec-total-kpi-card" id="kpiCardBannerTotal" data-kpi-type="total" style="display: none;" aria-hidden="true">
+            <div class="exec-total-kpi-head"><span class="exec-kpi-icon-chart">📊</span><span>Total BOM Observations</span></div>
+            <div class="exec-total-kpi-val" id="kpiTotalObservations">340</div>
+            <span id="kpiMonthText" style="display: none;">November 2026</span>
+          </div>
+        </div>
+
+        <!-- Top 7 Premium 3D KPI Cards Row -->
+        <div class="exec-kpi-grid" id="execKpiGrid">
+          <!-- Card 1: Total Observation -->
+          <div class="exec-kpi-card card-total-obs" id="kpiCardTotalObs" data-kpi-type="total"
+            title="Click to inspect all observation records & Google Sheet source">
+            <div class="exec-kpi-top">
+              <div class="exec-kpi-icon-circle bg-blue">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>
+              </div>
+              <div class="exec-kpi-info">
+                <div class="exec-kpi-label">TOTAL OBSERVATION</div>
+                <div class="exec-kpi-num" id="kpiObsTotalVal">340</div>
+              </div>
+            </div>
+            <div class="exec-kpi-bottom">
+              <span class="exec-kpi-sub" id="kpiObsMonthVal">November 2026</span>
+              <span class="exec-delta-pill down" id="kpiObsDeltaBadge">▼ 80.7% vs Oct (1,760)</span>
+            </div>
+          </div>
+
+          <!-- Card 2: Over Consumption -->
+          <div class="exec-kpi-card card-over-cons" id="kpiCardOver" data-kpi-type="over"
+            title="Click to inspect Over Consumption records & Google Sheet source">
+            <div class="exec-kpi-top">
+              <div class="exec-kpi-icon-circle bg-orange">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+              </div>
+              <div class="exec-kpi-info">
+                <div class="exec-kpi-label text-orange">OVER CONSUMPTION</div>
+                <div class="exec-kpi-num text-orange" id="kpiOverVal">18</div>
+              </div>
+            </div>
+            <div class="exec-kpi-bottom">
+              <span class="exec-kpi-sub" id="kpiOverSub">5.3% of total</span>
+            </div>
+          </div>
+
+          <!-- Card 3: Physically Not Used -->
+          <div class="exec-kpi-card card-not-used" id="kpiCardNotUsed" data-kpi-type="not_used"
+            title="Click to inspect Physically Not Used records & Google Sheet source">
+            <div class="exec-kpi-top">
+              <div class="exec-kpi-icon-circle bg-green">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></svg>
+              </div>
+              <div class="exec-kpi-info">
+                <div class="exec-kpi-label text-green">PHYSICALLY NOT USED</div>
+                <div class="exec-kpi-num text-green" id="kpiNotUsedVal">35</div>
+              </div>
+            </div>
+            <div class="exec-kpi-bottom">
+              <span class="exec-kpi-sub" id="kpiNotUsedSub">10.3% of total</span>
+            </div>
+          </div>
+
+          <!-- Card 4: Below Consumption -->
+          <div class="exec-kpi-card card-below-cons" id="kpiCardBelow" data-kpi-type="below"
+            title="Click to inspect Below Consumption records & Google Sheet source">
+            <div class="exec-kpi-top">
+              <div class="exec-kpi-icon-circle bg-purple">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4Z"/><path d="M3 6h18"/><path d="M16 10a4 4 0 0 1-8 0"/></svg>
+              </div>
+              <div class="exec-kpi-info">
+                <div class="exec-kpi-label text-purple">BELOW CONSUMPTION</div>
+                <div class="exec-kpi-num text-purple" id="kpiBelowVal">127</div>
+              </div>
+            </div>
+            <div class="exec-kpi-bottom">
+              <span class="exec-kpi-sub" id="kpiBelowSub">37.4% of total</span>
+            </div>
+          </div>
+
+          <!-- Card 5: BOM Conversion -->
+          <div class="exec-kpi-card card-upload card-conversion" id="kpiCardUpload" data-kpi-type="conversion"
+            title="Click to inspect BOM Conversion records & Google Sheet source">
+            <div class="exec-kpi-top">
+              <div class="exec-kpi-icon-circle bg-light-blue">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+              </div>
+              <div class="exec-kpi-info">
+                <div class="exec-kpi-label text-light-blue">BOM CONVERSION</div>
+                <div class="exec-kpi-num text-light-blue" id="kpiUploadVal">86</div>
+              </div>
+            </div>
+            <div class="exec-kpi-bottom">
+              <span class="exec-kpi-sub" id="kpiUploadSub">Oct 2026: 78</span>
+              <span class="exec-delta-pill up" id="kpiUploadDeltaBadge">▲ 10.3%</span>
+            </div>
+          </div>
+
+          <!-- Card 6: BOM Upload (Tracked in Google Sheet Column AI) -->
+          <div class="exec-kpi-card card-findings card-upload-ai" id="kpiCardFindings" data-kpi-type="findings"
+            title="Click to inspect BOM Upload records (Column AI) & Google Sheet source">
+            <div class="exec-kpi-top">
+              <div class="exec-kpi-icon-circle bg-royal-blue">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 13v8"/><path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242"/><path d="m8 17 4-4 4 4"/></svg>
+              </div>
+              <div class="exec-kpi-info">
+                <div class="exec-kpi-label text-royal-blue">BOM UPLOAD</div>
+                <div class="exec-kpi-num text-royal-blue" id="kpiMailsVal">108</div>
+              </div>
+            </div>
+            <div class="exec-kpi-bottom">
+              <span class="exec-kpi-sub" id="kpiMailsSub">Oct 2026: 58</span>
+              <span class="exec-delta-pill up" id="kpiMailsDeltaBadge">▲ 86.2%</span>
+            </div>
+          </div>
+
+          <!-- Card 7: Physical BOM Check (Daily BOM Observation Sheet) -->
+          <div class="exec-kpi-card card-physical-check" id="kpiCardPhysicalCheck" data-kpi-type="physical_check"
+            title="Click to inspect Physical BOM Check records (Daily BOM Observation) & Google Sheet source">
+            <div class="exec-kpi-top">
+              <div class="exec-kpi-icon-circle bg-teal">
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+              </div>
+              <div class="exec-kpi-info">
+                <div class="exec-kpi-label text-teal">PHYSICAL BOM CHECK</div>
+                <div class="exec-kpi-num text-teal" id="kpiPhysicalCheckVal">16</div>
+              </div>
+            </div>
+            <div class="exec-kpi-bottom">
+              <span class="exec-kpi-sub" id="kpiPhysicalCheckSub">Oct 2026: 0</span>
+              <span class="exec-delta-pill" id="kpiPhysicalCheckDeltaBadge">—</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Middle 3 Charts Row -->
+        <div class="exec-charts-grid">
+          <!-- Chart 1: 5 Executive Categories — RAC vs CAC Breakdown -->
+          <div class="exec-card exec-chart-box">
+            <div class="exec-card-header exec-card-header-compact">
+              <div class="exec-card-title-group">
+                <h3 class="exec-card-title">📊 <span id="categoryBreakdownTitle">RAC vs CAC — 5 Category
+                    Breakdown</span></h3>
+              </div>
+              <div class="exec-chart-actions" style="display: flex; gap: 8px; align-items: center; flex-shrink: 0;">
+                <div class="exec-header-legend">
+                  <span class="legend-chip chip-rac">■ RAC</span>
+                  <span class="legend-chip chip-cac">■ CAC</span>
+                </div>
+                <button id="btnToggle5CatMode" class="btn-chart-mode-pill" type="button"
+                  title="Switch between Count and % Share views">
+                  <span id="txt5CatMode">📊 Count</span>
+                </button>
+              </div>
+            </div>
+            <div class="exec-chart-canvas-wrapper">
+              <canvas id="categoryBreakdownBarChart"></canvas>
+            </div>
+          </div>
+
+          <!-- Chart 2: Observation Mix (Donut) -->
+          <div class="exec-card exec-chart-box">
+            <div class="exec-card-header exec-card-header-compact">
+              <div class="exec-card-title-group">
+                <h3 class="exec-card-title">⏱️ Observation Mix</h3>
+              </div>
+              <div class="exec-card-subtitle exec-card-subtitle-right" id="mixChartSubtitle">Category contribution
+                (Total 1,026)</div>
+            </div>
+            <div class="exec-donut-layout">
+              <div class="exec-donut-wrap">
+                <canvas id="categoryDonutChart"></canvas>
+                <div class="exec-donut-center" id="donutCenterBox">
+                  <span class="exec-donut-val" id="donutCenterVal">1,026</span>
+                  <span class="exec-donut-lbl">Total</span>
+                </div>
+              </div>
+              <div class="exec-donut-legend" id="donutLegendContainer">
+                <!-- Populated by JS -->
+              </div>
+            </div>
+          </div>
+
+          <!-- Chart 3: RAC vs CAC — Total Count by Category (Grouped Vertical Bar) -->
+          <div class="exec-card exec-chart-box">
+            <div class="exec-card-header exec-card-header-compact">
+              <div class="exec-card-title-group">
+                <h3 class="exec-card-title">👥 <span id="racCacBarTitle">RAC vs CAC — Total Count by Category</span>
+                </h3>
+              </div>
+              <div class="exec-header-legend">
+                <span class="legend-chip chip-rac">■ RAC</span>
+                <span class="legend-chip chip-cac">■ CAC</span>
+              </div>
+            </div>
+            <div class="exec-chart-canvas-wrapper">
+              <canvas id="categoryBarChart"></canvas>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom 3 Cards Row -->
+        <div class="exec-bottom-grid">
+          <!-- Bottom 1: Unit Split — IDU vs ODU -->
+          <div class="exec-card exec-unit-card-box">
+            <div class="exec-card-header">
+              <div class="exec-card-title-group">
+                <h3 class="exec-card-title">📦 Unit Split — IDU vs ODU</h3>
+                <div class="exec-card-subtitle">RAC & CAC observation distribution</div>
+              </div>
+              <div class="exec-badge-count-pill" id="totalUnitObsPill">
+                Total Unit Observations <b id="valTotalUnitObs">765</b>
+              </div>
+            </div>
+            <div class="exec-unit-subgrid">
+              <div class="exec-unit-item unit-rac-idu" id="unitCardRacIdu" data-kpi-type="unit" data-org="RAC"
+                data-unit="IDU" title="Click to inspect RAC IDU records">
+                <div class="unit-item-label">RAC · IDU</div>
+                <div class="unit-item-val" id="valRacIdu">279</div>
+                <div class="unit-item-pct" id="pctRacIdu">36.5%</div>
+                <div class="unit-item-bar"><span id="barRacIdu" style="width: 36.5%;"></span></div>
+              </div>
+              <div class="exec-unit-item unit-rac-odu" id="unitCardRacOdu" data-kpi-type="unit" data-org="RAC"
+                data-unit="ODU" title="Click to inspect RAC ODU records">
+                <div class="unit-item-label">RAC · ODU</div>
+                <div class="unit-item-val" id="valRacOdu">333</div>
+                <div class="unit-item-pct" id="pctRacOdu">43.5%</div>
+                <div class="unit-item-bar"><span id="barRacOdu" style="width: 43.5%;"></span></div>
+              </div>
+              <div class="exec-unit-item unit-cac-idu" id="unitCardCacIdu" data-kpi-type="unit" data-org="CAC"
+                data-unit="IDU" title="Click to inspect CAC IDU records">
+                <div class="unit-item-label">CAC · IDU</div>
+                <div class="unit-item-val" id="valCacIdu">92</div>
+                <div class="unit-item-pct" id="pctCacIdu">12.0%</div>
+                <div class="unit-item-bar"><span id="barCacIdu" style="width: 12.0%;"></span></div>
+              </div>
+              <div class="exec-unit-item unit-cac-odu" id="unitCardCacOdu" data-kpi-type="unit" data-org="CAC"
+                data-unit="ODU" title="Click to inspect CAC ODU records">
+                <div class="unit-item-label">CAC · ODU</div>
+                <div class="unit-item-val" id="valCacOdu">61</div>
+                <div class="unit-item-pct" id="pctCacOdu">8.0%</div>
+                <div class="unit-item-bar"><span id="barCacOdu" style="width: 8.0%;"></span></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom 2: Category Movement Table (3-Month Comparison matching Summary Report format) -->
+          <div class="exec-card exec-movement-card" id="categoryMovementCard">
+            <div class="exec-card-header exec-card-header-compact">
+              <div class="exec-card-title-group">
+                <h3 class="exec-card-title">📈 <span id="kpiMovementTitle">Category Movement — November 2026</span></h3>
+              </div>
+              <div class="exec-table-search-wrap">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                <input type="text" id="reportTableSearchInput" class="exec-table-search-input" placeholder="Search tables..." title="Filter Category Movement & Summary tables">
+              </div>
+            </div>
+            <div class="exec-table-wrap summary-report-table-wrap">
+              <table class="summary-report-table" id="kpiMovementTable">
+                <thead>
+                  <tr id="kpiMovementTheadRow">
+                    <th class="col-sr-cat">Categories</th>
+                    <th class="col-sr-uom">UOM</th>
+                    <th class="col-sr-month col-sr-curr">November 2026</th>
+                    <th class="col-sr-month">October 2026</th>
+                    <th class="col-sr-month">September 2026</th>
+                  </tr>
+                </thead>
+                <tbody id="kpiMovementTableBody">
+                  <!-- Dynamically populated rows with live values & current-month highlight badges -->
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- Bottom 3: Summary Report — 3-Month Comparison -->
+          <div class="exec-card exec-summary-card" id="summaryReportCard">
+            <div class="exec-card-header exec-card-header-compact">
+              <div class="exec-card-title-group">
+                <h3 class="exec-card-title">📊 <span id="summaryReportTitle">Summary Report — November 2026</span></h3>
+              </div>
+            </div>
+            <div class="exec-table-wrap summary-report-table-wrap">
+              <table class="summary-report-table" id="summaryReportTable">
+                <thead>
+                  <tr id="summaryReportTheadRow">
+                    <th class="col-sr-cat">Categories</th>
+                    <th class="col-sr-uom">UOM</th>
+                    <th class="col-sr-month col-sr-curr">November 2026</th>
+                    <th class="col-sr-month">October 2026</th>
+                    <th class="col-sr-month">September 2026</th>
+                  </tr>
+                </thead>
+                <tbody id="summaryReportTbody">
+                  <!-- Dynamically populated rows with live multi-month data -->
+                </tbody>
+              </table>
+            </div>
+            <!-- Hidden compatibility elements for legacy insight references -->
+            <span id="managementFocusTitle" style="display:none;"></span>
+            <span id="insightTextPrimary" style="display:none;"></span>
+            <span id="insightTextAction" style="display:none;"></span>
+          </div>
+        </div>
+
+        <!-- Concern-wise BOM Observation Section -->
+        <div class="exec-card exec-concern-panel" id="concernWiseCard">
+          <div class="exec-card-header exec-card-header-compact">
+            <div class="exec-card-title-group">
+              <h3 class="exec-card-title">👤 <span id="concernWiseTitle">Concern-wise BOM Observation — November
+                  2026</span></h3>
+            </div>
+            <div class="concern-header-actions">
+              <span class="exec-badge-count-pill" id="concernWiseSummaryPill">0 Concerns · 0 Observations</span>
+              <button type="button" id="btnRefreshConcernLive" class="btn-chart-mode-pill"
+                onclick="if (typeof performGoogleSheetSync === 'function') performGoogleSheetSync(false);"
+                title="Fetch latest Mail Concern data live from Google Sheet">
+                🔄 Live Sync
+              </button>
+              <button type="button" id="btnConcernRecords" class="btn-chart-mode-pill" style="display:none;"
+                onclick="if (typeof openDrillDown === 'function') openDrillDown('total', { concern: (window.AppState && window.AppState.selectedConcern) || 'ALL' });">
+                📋 Records
+              </button>
+              <button type="button" id="btnResetConcernFilter" class="btn-chart-mode-pill" style="display:none;"
+                onclick="window.selectDashboardConcern('ALL')">
+                ✕ Reset Concern
+              </button>
+            </div>
+          </div>
+          <div id="concernWiseHintBar" class="concern-hint-bar" style="display:none;"></div>
+
+          <!-- Side-by-Side Concern Visualizations: Left = IDU/ODU, Right = Category Wise -->
+          <div class="concern-dual-charts-grid" id="concernBarChartPanel">
+            <div class="concern-chart-subcard concern-bar-subcard">
+              <div class="concern-chart-head">
+                <div class="concern-chart-title" id="concernBarChartTitle">🏠 IDU / ODU Breakdown</div>
+                <div class="concern-chart-legend" id="concernBarLegend"></div>
+              </div>
+              <div class="concern-bar-chart-wrap" id="concernBarChartWrap">
+                <canvas id="concernStackedBarChart"></canvas>
+              </div>
+            </div>
+
+            <div class="concern-chart-subcard concern-bar-subcard">
+              <div class="concern-chart-head">
+                <div class="concern-chart-title" id="concernCategoryChartTitle">📊 Category Breakdown</div>
+                <div class="concern-chart-legend" id="concernCategoryLegend"></div>
+              </div>
+              <div class="concern-bar-chart-wrap" id="concernCategoryChartWrap">
+                <canvas id="concernCategoryBarChart"></canvas>
+              </div>
+            </div>
+          </div>
+          <div id="concernWiseEmpty"
+            style="display:none; padding:18px; text-align:center; color:var(--text-muted); font-size:12.5px; font-weight:600;">
+          </div>
+        </div>
+
+        <!-- Hidden Legacy Table Compatibility Anchors -->
+        <div style="display: none;" aria-hidden="true">
+          <span id="thPrevMonth"></span><span id="thCurrMonth"></span>
+          <span id="tblPrevObservation"></span><span id="tblCurrObservation"></span>
+          <span id="tblPrevMails"></span><span id="tblCurrMails"></span>
+          <span id="tblPrevConversion"></span><span id="tblCurrConversion"></span>
+          <span id="tblPrevFgUpload"></span><span id="tblCurrFgUpload"></span>
+          <span id="tblPrevSfgUpload"></span><span id="tblCurrSfgUpload"></span>
+          <span id="tblPrevSum"></span><span id="tblCurrSum"></span>
+          <span id="barChartHeader"></span>
+          <canvas id="racCacPieChart"></canvas>
+          <span id="racPercentLabel"></span><span id="cacPercentLabel"></span>
+          <span id="importantNoteBox"></span>
+        </div>
+
+      </div>
+
+      <!-- TAB 2: BOM MODIFICATION REPORT -->
+      <div id="tabModification" class="tab-content hidden">
+
+        <!-- Modification Report Header -->
+        <div class="report-header">
+          <div class="report-title-area">
+            <h1>BOM Modification Report</h1>
+            <div class="report-subtitle">Track Before vs After BOM Quantity Revisions, Deviations & Impacts</div>
+          </div>
+        </div>
+
+        <!-- All Active BOM Status & Action Toolbar -->
+        <div class="ebs-sync-card futuristic-stream-card">
+          <div class="ebs-sync-left">
+            <div class="ebs-status-indicator">
+              <span class="ebs-status-dot live-glow"></span>
+              <span class="ebs-status-title">All Active BOM Component Stream</span>
+              <span class="badge-engine-live" id="ebsSyncOwnerBadge">REPOSITORY: ACTIVE BOM</span>
+              <span class="badge-status-pill">● ALL ACTIVE BOM READY</span>
+            </div>
+            <div class="ebs-sync-meta" id="ebsSyncMetaText">
+              Source: All Active BOM (RAC.xls & CAC.xls) | 86,604 Active Components (275 Deviations Analyzed)
+            </div>
+          </div>
+        </div>
+
+        <!-- Filter Panel (Separate Before/After Date, Org, Type, RM Code, RM Name) -->
+        <div class="mod-filter-panel">
+          <div class="mod-filter-grid">
+            <div class="mod-field">
+              <label for="modBeforeDate">Before Date:</label>
+              <input type="date" id="modBeforeDate" class="date-input" value="2026-01-01">
+            </div>
+
+            <div class="mod-field">
+              <label for="modAfterDate">After Date:</label>
+              <input type="date" id="modAfterDate" class="date-input" value="2026-12-31">
+            </div>
+
+            <div class="mod-field">
+              <label for="modOrgInput">Org (Search & Select):</label>
+              <input type="text" id="modOrgInput" class="search-input" list="orgDatalist"
+                placeholder="e.g. RAC, CAC, Chiller..." autocomplete="off">
+              <datalist id="orgDatalist">
+                <option value="ALL">All (RAC + CAC + Chiller)</option>
+                <option value="RAC">RAC (Room Air Conditioner)</option>
+                <option value="CAC">CAC (Commercial Air Conditioner)</option>
+                <option value="Chiller">Chiller (Commercial Chiller)</option>
+              </datalist>
+            </div>
+
+            <div class="mod-field">
+              <label for="modTypeSelect">Search In (Type):</label>
+              <select id="modTypeSelect" class="custom-select">
+                <option value="ALL" selected>All (FG + SFG)</option>
+                <option value="FG">FG Only</option>
+                <option value="SFG">SFG Only</option>
+              </select>
+            </div>
+
+            <div class="mod-field">
+              <label for="modRmCodeInput">RM Code (Search & Suggest):</label>
+              <input type="text" id="modRmCodeInput" class="search-input" list="rmCodeDatalist"
+                placeholder="e.g. 113965..." autocomplete="off">
+              <datalist id="rmCodeDatalist">
+                <!-- Populated dynamically via JS -->
+              </datalist>
+            </div>
+
+            <div class="mod-field">
+              <label for="modRmNameInput">RM Name (Search & Suggest):</label>
+              <input type="text" id="modRmNameInput" class="search-input" list="rmNameDatalist"
+                placeholder="e.g. Copper Tube..." autocomplete="off">
+              <datalist id="rmNameDatalist">
+                <!-- Populated dynamically via JS -->
+              </datalist>
+            </div>
+          </div>
+
+          <div
+            style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px; flex-wrap: wrap; gap: 10px;">
+            <div>
+              <label class="toggle-deviation-label" title="When checked, shows only models where BOM QTY changed">
+                <input type="checkbox" id="modOnlyDeviations">
+                <span>Only Deviations (Δ ≠ 0)</span>
+              </label>
+            </div>
+            <div style="display: flex; gap: 10px;">
+              <button id="btnExportModCsv" class="btn btn-success">📥 Export CSV</button>
+              <button id="btnResetModFilters" class="btn">🔄 Reset Filters</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- KPI Summary Bar -->
+        <div class="mod-kpi-bar">
+          <div class="mod-kpi-card">
+            <div class="mod-kpi-title">Active Raw Material</div>
+            <div class="mod-kpi-value" id="kpiModRmName" style="font-size: 15px; line-height: 1.3; color: #0284c7;">--
+            </div>
+            <div class="mod-kpi-badge" id="kpiModRmCode">Code: --</div>
+          </div>
+          <div class="mod-kpi-card">
+            <div class="mod-kpi-title">Linked Models</div>
+            <div class="mod-kpi-value" id="kpiModTotalModels">0</div>
+            <div class="mod-kpi-badge">Total Models</div>
+          </div>
+          <div class="mod-kpi-card">
+            <div class="mod-kpi-title">Models with Deviation</div>
+            <div class="mod-kpi-value" id="kpiModDevModels" style="color: #ea580c;">0</div>
+            <div class="mod-kpi-badge">Quantity Revised</div>
+          </div>
+          <div class="mod-kpi-card">
+            <div class="mod-kpi-title">Net Quantity Variance</div>
+            <div class="mod-kpi-value" id="kpiModNetVariance">0.00</div>
+            <div class="mod-kpi-badge" id="kpiModNetVarianceBadge">Δ Total Variance</div>
+          </div>
+        </div>
+
+        <!-- FG Search Bar positioned DIRECTLY above the table -->
+        <div class="table-action-header">
+          <div class="table-header-title">
+            <span>📋 Model Revisions & Deviations</span>
+            <span class="table-badge-counter" id="tableRecordCounter">Showing 0 models</span>
+          </div>
+          <div class="table-search-group">
+            <input type="text" id="tableFgSearch" class="table-fg-search-input"
+              placeholder="🔍 Quick search FG/SFG model name, version, size... (e.g. KRYSTALINE, DIAMOND)">
+          </div>
+        </div>
+
+        <!-- Table Section -->
+        <div class="mod-table-container">
+          <table class="mod-table">
+            <thead>
+              <tr>
+                <th style="width: 35px; text-align: center; vertical-align: middle;">#</th>
+                <th style="width: 60px; text-align: center; vertical-align: middle;">Org</th>
+                <th style="width: 90px; text-align: center; vertical-align: middle;">RM Code</th>
+                <th class="th-left" style="text-align: left; vertical-align: middle;">RM Item Name</th>
+                <th style="width: 100px; text-align: center; vertical-align: middle;">Product Size</th>
+                <th style="width: 70px; text-align: center; vertical-align: middle;">Type</th>
+                <th class="th-left" style="text-align: left; vertical-align: middle;">FG / SFG Model</th>
+                <th style="width: 90px; text-align: center; vertical-align: middle;">Version</th>
+                <th style="width: 110px; text-align: center; vertical-align: middle;">Before BOM QTY</th>
+                <th style="width: 110px; text-align: center; vertical-align: middle;">After BOM QTY</th>
+                <th style="width: 110px; text-align: center; vertical-align: middle;">Deviation (Δ)</th>
+                <th class="th-left" style="text-align: left; vertical-align: middle;">Revision Date & Remarks</th>
+              </tr>
+            </thead>
+            <tbody id="modTableBody">
+              <!-- Populated dynamically via JS -->
+            </tbody>
+          </table>
+        </div>
+
+      </div>
+
+      <!-- TAB 3: ACTIVE BOM CROSS VERIFICATION -->
+      <div id="tabCrossVerification" class="tab-content hidden" style="padding: 0; background: transparent;">
+        <div class="cross-verification-header-bar"
+          style="display: flex; justify-content: space-between; align-items: center; padding: 10px 16px;">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <span style="font-size: 20px;">⚖️</span>
+            <div>
+              <strong style="font-size: 15px; color: var(--text-heading);">Active BOM Cross Verification & Deviation
+                Analyzer</strong>
+              <div style="font-size: 12px; color: var(--text-muted);">Compare BOM versions, single BOM explorer, and
+                RM
+                Where-Used finder</div>
+            </div>
+          </div>
+          <div style="display: flex; gap: 10px; align-items: center;">
+            <button type="button" id="btnReloadCrossFrame" class="btn"
+              style="padding: 6px 14px; font-size: 12px; font-weight: 700; background: var(--card-bg); color: var(--primary, #0284c7); border: 1px solid var(--panel-border, #cbd5e1); border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;"
+              title="Reload verification tool">
+              <span>🔄</span> Reload Frame
+            </button>
+          </div>
+        </div>
+        <iframe id="crossVerificationFrame" src="about:blank" data-src="bom_cross_verifier.html?v=20261209_03"
+          onload="if (window.syncFrameTheme) window.syncFrameTheme(this)"
+          style="width: 100%; height: calc(100vh - 120px); min-height: 920px; border: 1px solid var(--panel-border); border-radius: 0 0 10px 10px; display: block; background: var(--card-bg);"></iframe>
+      </div> <!-- End #tabCrossVerification -->
+    </div> <!-- End #page1Container -->
+    </div> <!-- End #page1ShellLayout (.exec-shell-layout) -->
+
+    <!-- ================= PAGE 2 CONTAINER: DAILY CATEGORY-WISE TRACKING DASHBOARD ================= -->
+    <div id="page2Container" class="dashboard-page-container" style="display: none;">
+
+      <!-- Access Denied Card (Shown only when non-owner somehow lands on page 2) -->
+      <div id="page2AccessDeniedCard" class="page2-access-denied-card" style="display: none;">
+        <div class="access-denied-icon">🔒</div>
+        <h2>Restricted Area: Owner Role Required</h2>
+        <p>Page 2 Daily Category-wise Tracking Dashboard contains confidential operational audit records.</p>
+        <p style="color: var(--text-muted); font-size: 13px; margin-top: 6px;">
+          Only authorized Walton system owners can access this view.
+        </p>
+        <div style="margin-top: 20px;">
+          <button type="button" class="btn btn-primary" onclick="window.switchDashboardPage(1)">
+            ⬅️ Return to Page 1 Dashboard
+          </button>
+        </div>
+      </div>
+
+      <!-- Main Page 2 Content -->
+      <div id="page2MainContent">
+        <!-- Top Executive Dark Navy Header Banner -->
+        <div class="exec-header-banner p2-header-banner">
+          <div class="exec-header-brand">
+            <div class="exec-brand-icon p2-brand-icon">
+              <span style="font-size: 24px;">📅</span>
+            </div>
+            <div class="exec-brand-text">
+              <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                <h1 style="margin: 0; font-size: clamp(16px, 1.6vw, 22px);">Daily Category-wise Tracking Dashboard
+                </h1>
+                <span class="p2-owner-locked-tag">👑 OWNER ACCESS ONLY</span>
+              </div>
+              <div class="exec-brand-sub" id="page2Subtitle">
+                Daily completed work count history & operational audit (Synchronized with Google Sheet)
+              </div>
+            </div>
+          </div>
+
+          <div class="exec-header-controls p2-header-controls">
+            <!-- Real-Time Sync Status Badge -->
+            <div id="page2SyncBadge" class="page2-sync-badge">
+              <span>🟢</span> <span>Synchronized with Google Sheet</span>
+            </div>
+
+            <!-- Refresh / Sync Button -->
+            <button type="button" id="btnPage2Refresh" class="btn p2-btn-refresh"
+              onclick="window.refreshPage2TrackingData()" title="Re-fetch & recalculate latest Google Sheet records">
+              <span>🔄</span> <span>Sync Live Data</span>
+            </button>
+
+            <!-- Export to CSV / Excel Button -->
+            <button type="button" id="btnPage2ExportCsv" class="btn p2-btn-export" onclick="window.exportPage2Csv()"
+              title="Export Daily Category Tracking Table to CSV / Excel">
+              <span>📥</span> <span>Export CSV</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Top 5 Executive KPI Summary Cards -->
+        <div class="exec-kpi-grid p2-kpi-grid">
+          <!-- Card 1: Today's Work -->
+          <div class="exec-kpi-card card-upload card-conversion">
+            <div class="exec-kpi-top">
+              <div class="exec-kpi-icon-circle bg-light-blue">⚡</div>
+              <div class="exec-kpi-info">
+                <div class="exec-kpi-label text-light-blue">TODAY'S WORK</div>
+                <div class="exec-kpi-num text-light-blue" id="p2KpiTodayWork">0</div>
+              </div>
+            </div>
+            <div class="exec-kpi-bottom">
+              <span class="exec-kpi-sub">Completed Today</span>
+              <span class="exec-delta-pill up">Live Today</span>
+            </div>
+          </div>
+
+          <!-- Card 2: Total Work Logged -->
+          <div class="exec-kpi-card card-total-obs">
+            <div class="exec-kpi-top">
+              <div class="exec-kpi-icon-circle bg-blue">📊</div>
+              <div class="exec-kpi-info">
+                <div class="exec-kpi-label text-blue">TOTAL WORK LOGGED</div>
+                <div class="exec-kpi-num text-blue" id="p2KpiTotalLogged">0</div>
+              </div>
+            </div>
+            <div class="exec-kpi-bottom">
+              <span class="exec-kpi-sub">Across All Selected Dates</span>
+              <span class="exec-delta-pill neutral">Filtered</span>
+            </div>
+          </div>
+
+          <!-- Card 3: Active Tracking Days -->
+          <div class="exec-kpi-card card-not-used">
+            <div class="exec-kpi-top">
+              <div class="exec-kpi-icon-circle bg-green">🗓️</div>
+              <div class="exec-kpi-info">
+                <div class="exec-kpi-label text-green">ACTIVE TRACKING DAYS</div>
+                <div class="exec-kpi-num text-green" id="p2KpiActiveDays">0</div>
+              </div>
+            </div>
+            <div class="exec-kpi-bottom">
+              <span class="exec-kpi-sub">Recorded Operating Days</span>
+              <span class="exec-delta-pill up">Verified</span>
+            </div>
+          </div>
+
+          <!-- Card 4: Daily Average Work -->
+          <div class="exec-kpi-card card-below-cons">
+            <div class="exec-kpi-top">
+              <div class="exec-kpi-icon-circle bg-purple">📈</div>
+              <div class="exec-kpi-info">
+                <div class="exec-kpi-label text-purple">DAILY AVERAGE</div>
+                <div class="exec-kpi-num text-purple" id="p2KpiDailyAvg">0</div>
+              </div>
+            </div>
+            <div class="exec-kpi-bottom">
+              <span class="exec-kpi-sub">Works per active day</span>
+              <span class="exec-delta-pill neutral">Pcs / Day</span>
+            </div>
+          </div>
+
+          <!-- Card 5: Peak Work Date -->
+          <div class="exec-kpi-card card-over-cons">
+            <div class="exec-kpi-top">
+              <div class="exec-kpi-icon-circle bg-orange">🏆</div>
+              <div class="exec-kpi-info">
+                <div class="exec-kpi-label text-orange">PEAK WORK DATE</div>
+                <div class="exec-kpi-num text-orange" id="p2KpiPeakDay" style="font-size: 15px; font-weight: 800;">—
+                </div>
+              </div>
+            </div>
+            <div class="exec-kpi-bottom">
+              <span class="exec-kpi-sub">Highest daily volume</span>
+              <span class="exec-delta-pill down">Peak Day</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Page 2 Filter & Control Bar -->
+        <div class="exec-card p2-filter-card">
+          <div class="p2-filter-row">
+            <!-- Search Input -->
+            <div class="p2-search-box">
+              <span class="p2-search-icon">🔍</span>
+              <input type="text" id="p2SearchInput" class="p2-search-input"
+                placeholder="Search date (e.g. 26-Oct, Mon, 2026)..." oninput="window.handlePage2Search(this.value)">
+            </div>
+
+            <!-- Quick Filter Chips -->
+            <div class="p2-filter-chips-wrap">
+              <button type="button" class="p2-filter-chip active" data-filter="all"
+                onclick="window.handlePage2QuickFilter('all')">All Dates</button>
+              <button type="button" class="p2-filter-chip" data-filter="today"
+                onclick="window.handlePage2QuickFilter('today')">Today</button>
+              <button type="button" class="p2-filter-chip" data-filter="last7"
+                onclick="window.handlePage2QuickFilter('last7')">Last 7 Days</button>
+              <button type="button" class="p2-filter-chip" data-filter="last30"
+                onclick="window.handlePage2QuickFilter('last30')">Last 30 Days</button>
+              <button type="button" class="p2-filter-chip" id="p2RunningMonthChip" data-filter="runningMonth"
+                onclick="window.handlePage2QuickFilter('runningMonth')">Running Month</button>
+            </div>
+
+            <!-- Date Range Pickers -->
+            <div class="p2-date-pickers">
+              <div class="p2-date-field">
+                <label for="p2FilterStartDate">From:</label>
+                <input type="date" id="p2FilterStartDate"
+                  onchange="window.handlePage2DateRange(this.value, document.getElementById('p2FilterEndDate').value)">
+              </div>
+              <div class="p2-date-field">
+                <label for="p2FilterEndDate">To:</label>
+                <input type="date" id="p2FilterEndDate"
+                  onchange="window.handlePage2DateRange(document.getElementById('p2FilterStartDate').value, this.value)">
+              </div>
+              <button type="button" class="btn p2-btn-reset" onclick="window.resetPage2Filters()"
+                title="Reset all filters">
+                <span>↺</span> <span>Reset</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="p2-filter-meta-row">
+            <div id="page2FilteredCount" class="p2-record-count-text">
+              Showing records...
+            </div>
+            <div class="p2-legend-hint">
+              <span><span class="p2-legend-dot today-dot"></span> Today's Active Date</span>
+              <span><span class="p2-legend-dot cat-dot"></span> Dynamic Categories from Google Sheet</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Main Daily Category Table Card -->
+        <div class="exec-card p2-table-card">
+          <!-- Table Wrapper with Horizontal Scroll and Sticky Header/Column -->
+          <div class="p2-table-wrapper" id="page2TableWrapper">
+            <table class="p2-table" id="page2DailyTable">
+              <thead id="page2TableThead">
+                <!-- Dynamically populated -->
+              </thead>
+              <tbody id="page2TableTbody">
+                <!-- Dynamically populated rows -->
+              </tbody>
+              <tfoot id="page2TableTfoot">
+                <!-- Dynamically populated summary grand total row -->
+              </tfoot>
+            </table>
+          </div>
+
+          <!-- Empty State (Shown when filters match 0 rows) -->
+          <div id="page2EmptyState" class="p2-empty-state" style="display: none;">
+            <div class="p2-empty-icon">📭</div>
+            <div class="p2-empty-title">No Records Found</div>
+            <div class="p2-empty-sub">No category work counts match the selected date range or search query.</div>
+            <button type="button" class="btn btn-primary" onclick="window.resetPage2Filters()"
+              style="margin-top: 12px;">
+              <span>↺</span> Reset Filters
+            </button>
+          </div>
+        </div>
+      </div> <!-- End #page2MainContent -->
+    </div> <!-- End #page2Container -->
+
+  </div> <!-- End .dashboard-card -->
+
+  <!-- Executive Bottom-Left Master Page Navigation: Page 1 | Page 2 (Below Dashboard Card) -->
+  <div class="bottom-page-nav-dock" id="pageMasterNavWrap">
+    <div class="page-master-nav">
+      <button type="button" id="btnPage1" class="page-nav-pill active" onclick="window.switchDashboardPage(1)"
+        title="Page 1: Monthly Executive Dashboard">
+        <span class="page-pill-icon">📊</span>
+        <span class="page-pill-text">Page 1</span>
+      </button>
+      <span class="page-nav-divider" id="pageNavDivider">|</span>
+      <button type="button" id="btnPage2" class="page-nav-pill owner-only-nav" onclick="window.switchDashboardPage(2)"
+        title="Page 2: Daily Category-wise Tracking Dashboard (Owner Only)">
+        <span class="page-pill-icon">📅</span>
+        <span class="page-pill-text">Page 2</span>
+        <span class="page-owner-badge">👑 OWNER</span>
+      </button>
+    </div>
+  </div>
+
+  <!-- Google Sheet Sync Modal -->
+  <div class="modal-overlay" id="syncModal">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3>Google Sheets Live Data Connection</h3>
+        <button class="modal-close" id="btnCloseModal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p style="color: var(--text-muted); font-size: 12.5px; line-height: 1.45; margin-bottom: 8px;">
+          Connect directly to your Google Spreadsheet. Select multiple sheet tabs to fetch and aggregate observations,
+          findings mails, conversions, and upload baselines simultaneously.
+        </p>
+
+        <label style="font-weight: 600; display:block; margin-bottom: 4px; font-size: 12.5px;">Spreadsheet Master
+          URL:</label>
+        <input type="text" id="sheetUrlInput" class="input-field"
+          value="https://docs.google.com/spreadsheets/d/1HzLGHBNKV3X0s07GGHyJrN5znfdVVRXKxCS00b_6020/edit"
+          placeholder="Paste full Google Sheets URL..." style="margin-bottom: 10px;" />
+
+        <!-- Multi-Sheet Selection Section -->
+        <div class="sheet-multiselect-container">
+          <div class="sheet-multiselect-header">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span style="font-weight: 700; font-size: 12.5px; color: var(--text-heading);">Select Sheets to
+                Sync:</span>
+              <span id="selectedSheetCountBadge" class="selected-sheets-pill">6 Tabs Selected</span>
+            </div>
+            <div class="sheet-multiselect-actions">
+              <button type="button" class="btn-micro" id="btnSelectMainSheets"
+                title="Select main operational sheets">Main Tabs</button>
+              <button type="button" class="btn-micro" id="btnSelectAllSheets"
+                title="Select all available sheets">All</button>
+              <button type="button" class="btn-micro" id="btnClearSheets" title="Clear all selections">Clear</button>
+            </div>
+          </div>
+
+          <div class="sheet-tabs-list" id="sheetTabsCheckboxList">
+            <!-- Sheet Tab Checkbox Items -->
+            <label class="sheet-tab-card active" data-gid="1588891488">
+              <input type="checkbox" name="sheetGidCheckbox" value="1588891488" checked />
+              <div class="sheet-tab-info">
+                <div class="sheet-tab-name">📊 BOM VS Physical Observation <span class="tag-primary">Main Obs
+                    DB</span>
+                </div>
+                <div class="sheet-tab-desc">3,054 records (Jan–Oct 2026), category breakdowns & unit splits • GID:
+                  1588891488</div>
+              </div>
+              <div class="sheet-tab-status" id="sheetTabStatus_1588891488"><span
+                  class="sheet-status-pill status-ready">Ready</span></div>
+            </label>
+
+            <label class="sheet-tab-card active" data-gid="682339006">
+              <input type="checkbox" name="sheetGidCheckbox" value="682339006" checked />
+              <div class="sheet-tab-info">
+                <div class="sheet-tab-name">✉️ BOM Findings Mail <span class="tag-accent">Findings</span></div>
+                <div class="sheet-tab-desc">Monthly Findings Mail logs, reminders, cost saves • GID: 682339006</div>
+              </div>
+              <div class="sheet-tab-status" id="sheetTabStatus_682339006"><span
+                  class="sheet-status-pill status-ready">Ready</span></div>
+            </label>
+
+            <label class="sheet-tab-card active" data-gid="851134116">
+              <input type="checkbox" name="sheetGidCheckbox" value="851134116" checked />
+              <div class="sheet-tab-info">
+                <div class="sheet-tab-name">🔄 BOM Conversion <span class="tag-accent">Conversion</span></div>
+                <div class="sheet-tab-desc">Conversion BOM uploads & status tracking • GID: 851134116</div>
+              </div>
+              <div class="sheet-tab-status" id="sheetTabStatus_851134116"><span
+                  class="sheet-status-pill status-ready">Ready</span></div>
+            </label>
+
+            <label class="sheet-tab-card active" data-gid="0">
+              <input type="checkbox" name="sheetGidCheckbox" value="0" checked />
+              <div class="sheet-tab-info">
+                <div class="sheet-tab-name">📤 BOM Upload (FG & SFG) <span class="tag-accent">Uploads</span></div>
+                <div class="sheet-tab-desc">Finished Goods and Semi-FG upload records • GID: 0</div>
+              </div>
+              <div class="sheet-tab-status" id="sheetTabStatus_0"><span
+                  class="sheet-status-pill status-ready">Ready</span></div>
+            </label>
+
+            <label class="sheet-tab-card active" data-gid="1342040769">
+              <input type="checkbox" name="sheetGidCheckbox" value="1342040769" checked />
+              <div class="sheet-tab-info">
+                <div class="sheet-tab-name">🔬 Material Wise Verification <span class="tag-secondary">Materials</span>
+                </div>
+                <div class="sheet-tab-desc">Gas, Tubes, Insulation, Coating, Sheet Metal verifications • GID:
+                  1342040769
+                </div>
+              </div>
+              <div class="sheet-tab-status" id="sheetTabStatus_1342040769"><span
+                  class="sheet-status-pill status-ready">Ready</span></div>
+            </label>
+
+            <label class="sheet-tab-card active" data-gid="2126555275">
+              <input type="checkbox" name="sheetGidCheckbox" value="2126555275" checked />
+              <div class="sheet-tab-info">
+                <div class="sheet-tab-name">🔍 Daily BOM Observation <span class="tag-accent">Physical Check</span>
+                </div>
+                <div class="sheet-tab-desc">Daily Physical BOM Check records (OBServation date) • GID: 2126555275
+                </div>
+              </div>
+              <div class="sheet-tab-status" id="sheetTabStatus_2126555275"><span
+                  class="sheet-status-pill status-ready">Ready</span></div>
+            </label>
+
+            <label class="sheet-tab-card" data-gid="17724684">
+              <input type="checkbox" name="sheetGidCheckbox" value="17724684" />
+              <div class="sheet-tab-info">
+                <div class="sheet-tab-name">📁 BOM Observation Report DB <span class="tag-muted">Supplemental</span>
+                </div>
+                <div class="sheet-tab-desc">Supplemental observation history database • GID: 17724684</div>
+              </div>
+              <div class="sheet-tab-status" id="sheetTabStatus_17724684"><span
+                  class="sheet-status-pill status-ready">Ready</span></div>
+            </label>
+
+            <label class="sheet-tab-card" data-gid="1611746289">
+              <input type="checkbox" name="sheetGidCheckbox" value="1611746289" />
+              <div class="sheet-tab-info">
+                <div class="sheet-tab-name">📑 New BOM Upload DB <span class="tag-muted">Upload DB</span></div>
+                <div class="sheet-tab-desc">New revision BOM upload registry • GID: 1611746289</div>
+              </div>
+              <div class="sheet-tab-status" id="sheetTabStatus_1611746289"><span
+                  class="sheet-status-pill status-ready">Ready</span></div>
+            </label>
+
+            <label class="sheet-tab-card" data-gid="21376585">
+              <input type="checkbox" name="sheetGidCheckbox" value="21376585" />
+              <div class="sheet-tab-info">
+                <div class="sheet-tab-name">📈 Month Wise Top Sheet <span class="tag-muted">Top Sheet</span></div>
+                <div class="sheet-tab-desc">Historical yearly summary totals • GID: 21376585</div>
+              </div>
+              <div class="sheet-tab-status" id="sheetTabStatus_21376585"><span
+                  class="sheet-status-pill status-ready">Ready</span></div>
+            </label>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 8px; align-items: center; margin-top: 6px;">
+          <label style="font-size: 11.5px; font-weight: 600; white-space: nowrap; color: var(--text-muted);">Additional
+            GIDs (comma-separated):</label>
+          <input type="text" id="sheetCustomGidsInput" class="input-field" placeholder="e.g. 1588891488, 1342040769..."
+            style="flex: 1; font-size: 12px; padding: 5px 8px;" />
+        </div>
+
+        <!-- Multi-Fetch Progress HUD -->
+        <div id="multiFetchProgressHUD"
+          style="display: none; padding: 12px 14px; background: rgba(15, 23, 42, 0.85); border: 1px solid rgba(56, 189, 248, 0.35); border-radius: 8px; font-size: 12px; margin-top: 10px;">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+            <div style="display: flex; align-items: center; gap: 8px;">
+              <span id="multiFetchSpinner" class="spin-anim">⏳</span>
+              <span id="multiFetchProgressText" style="font-weight: 700; color: #f1f5f9;">Connecting to Google
+                Sheets...</span>
+            </div>
+            <span id="multiFetchProgressPercent"
+              style="font-weight: 800; font-size: 13px; color: #38bdf8; background: rgba(56, 189, 248, 0.15); padding: 2px 8px; border-radius: 12px; border: 1px solid rgba(56, 189, 248, 0.3);">0%</span>
+          </div>
+          <div
+            style="width: 100%; height: 7px; background: rgba(255, 255, 255, 0.1); border-radius: 4px; overflow: hidden; margin-bottom: 5px;">
+            <div id="multiFetchProgressBar"
+              style="width: 0%; height: 100%; background: linear-gradient(90deg, #38bdf8 0%, #10b981 100%); transition: width 0.25s ease; box-shadow: 0 0 10px rgba(56, 189, 248, 0.5);">
+            </div>
+          </div>
+          <div style="display: flex; justify-content: space-between; font-size: 11px; color: #94a3b8;">
+            <span id="multiFetchActiveSheetName">Connecting to Google Sheets...</span>
+            <span id="multiFetchTabCount">0 / 0 Tabs</span>
+          </div>
+        </div>
+
+        <div style="display: flex; gap: 10px; justify-content: flex-end; margin-top: 14px;">
+          <button id="btnFetchSheet" class="btn btn-primary" style="padding: 8px 18px; font-weight: 700;">
+            ⚡ Fetch & Refresh Selected Sheets
+          </button>
+          <button id="btnCancelModal" class="btn" style="padding: 8px 16px;">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- POPUP NOTIFICATION: GOOGLE SHEET SYNC AUDIT & STATUS REPORT -->
+  <div id="syncCompletePopupModal" class="share-modal-overlay" style="z-index: 100005;"
+    onclick="if(event.target === this) closeSyncCompletePopup()">
+    <div class="share-modal-card"
+      style="max-width: 600px; text-align: center; padding: 26px 24px; box-shadow: 0 20px 60px rgba(0, 0, 0, 0.7), 0 0 35px rgba(16, 185, 129, 0.25); border: 1px solid rgba(16, 185, 129, 0.35);">
+      <div id="syncPopupStatusIcon"
+        style="width: 58px; height: 58px; margin: 0 auto 14px; border-radius: 50%; background: linear-gradient(135deg, rgba(16, 185, 129, 0.25) 0%, rgba(5, 150, 105, 0.35) 100%); border: 2px solid #10b981; display: flex; align-items: center; justify-content: center; font-size: 28px; box-shadow: 0 0 24px rgba(16, 185, 129, 0.45); color: #10b981;">
+        ✓
+      </div>
+      <h3 style="margin: 0 0 6px; font-size: 20px; font-weight: 800; color: #10b981; letter-spacing: -0.3px;"
+        id="syncPopupTitle">
+        Google Sheet Sync 100% Complete!
+      </h3>
+      <p style="margin: 0 0 18px; font-size: 13px; color: #cbd5e1;" id="syncCompletePopupDesc">
+        All selected Google Sheet tabs have been successfully fetched, verified, and integrated into the dashboard.
+      </p>
+
+      <div
+        style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 18px; text-align: left;">
+        <div
+          style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 10px 13px;">
+          <div style="font-size: 11px; color: #94a3b8; font-weight: 700; letter-spacing: 0.5px;">RECORDS SYNCED</div>
+          <div style="font-size: 18px; font-weight: 800; color: #38bdf8;" id="syncPopupRecordCount">3,054 Records
+          </div>
+        </div>
+        <div
+          style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 10px 13px;">
+          <div style="font-size: 11px; color: #94a3b8; font-weight: 700; letter-spacing: 0.5px;">TABS FULFILLED</div>
+          <div style="font-size: 18px; font-weight: 800; color: #10b981;" id="syncPopupTabCount">6 Tabs (100%)</div>
+        </div>
+        <div
+          style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 10px 13px;">
+          <div style="font-size: 11px; color: #94a3b8; font-weight: 700; letter-spacing: 0.5px;">ACTIVE AUDIT SCOPE
+          </div>
+          <div style="font-size: 14.5px; font-weight: 700; color: #f1f5f9;" id="syncPopupActiveMonth">October 2026
+          </div>
+        </div>
+        <div
+          style="background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 10px 13px;">
+          <div style="font-size: 11px; color: #94a3b8; font-weight: 700; letter-spacing: 0.5px;">SYNC TIMESTAMP</div>
+          <div style="font-size: 14px; font-weight: 700; color: #cbd5e1;" id="syncPopupTimestamp">Just now</div>
+        </div>
+      </div>
+
+      <!-- Itemized Sheet Sync Breakdown List -->
+      <div style="text-align: left; margin-bottom: 16px;">
+        <div
+          style="font-size: 11.5px; font-weight: 700; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; display: flex; justify-content: space-between;">
+          <span>Selected Sheets Sync Breakdown</span>
+          <span id="syncPopupBreakdownSummary" style="color: #38bdf8;">All Synced</span>
+        </div>
+        <div id="syncPopupSheetList"
+          style="max-height: 180px; overflow-y: auto; background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; padding: 6px;">
+          <!-- Dynamically populated rows -->
+        </div>
+      </div>
+
+      <!-- Warning/Error Callout Container -->
+      <div id="syncPopupErrorBox"
+        style="display: none; background: rgba(239, 68, 68, 0.12); border: 1px solid rgba(239, 68, 68, 0.35); border-radius: 8px; padding: 10px 14px; text-align: left; margin-bottom: 16px; font-size: 12px; color: #fecaca;">
+        <div
+          style="font-weight: 700; color: #ef4444; margin-bottom: 4px; display: flex; align-items: center; gap: 6px;">
+          <span>⚠️ Sync Warnings Detected:</span>
+        </div>
+        <div id="syncPopupErrorDetails" style="margin-bottom: 6px; line-height: 1.4;"></div>
+        <div style="font-size: 11px; color: #94a3b8;">
+          💡 <strong>Tip:</strong> Ensure failed Google Sheet tabs are published or public (&quot;Anyone with link can
+          view&quot;). If running offline or via Live Server, start Walton Server with <code>start_server.bat</code>
+          to
+          bypass browser CORS.
+        </div>
+      </div>
+
+      <div style="display: flex; justify-content: center; gap: 12px;">
+        <button type="button" onclick="closeSyncCompletePopup()"
+          style="background: linear-gradient(135deg, #10b981 0%, #059669 100%); color: #ffffff; border: none; padding: 10px 32px; font-size: 13.5px; font-weight: 800; border-radius: 8px; cursor: pointer; box-shadow: 0 4px 16px rgba(16, 185, 129, 0.45); transition: transform 0.15s ease;">
+          ✓ Done, View Dashboard
+        </button>
+        <button type="button" id="btnSyncPopupRetry" onclick="closeSyncCompletePopup(); performGoogleSheetSync(false);"
+          style="display: none; background: rgba(255, 255, 255, 0.1); color: #f1f5f9; border: 1px solid rgba(255, 255, 255, 0.2); padding: 10px 20px; font-size: 13px; font-weight: 700; border-radius: 8px; cursor: pointer;">
+          🔄 Retry Sync
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Executive Data Drill-Down & Sheet Source Inspector Modal -->
+  <div class="modal-overlay" id="dataDrillDownModal">
+    <div class="modal-card modal-card-xl">
+      <div class="modal-header">
+        <div class="drilldown-header-title-wrap">
+          <div class="drilldown-badge-icon" id="drillDownIcon">📊</div>
+          <div>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <h3 id="drillDownTitle" style="margin: 0;">Total BOM Observations</h3>
+              <span id="drillDownCountBadge" class="drilldown-count-badge">1,026 Records</span>
+              <span id="drillDownScopeBadge" class="drilldown-scope-badge">October 2026 • RAC, CAC & Chiller</span>
+            </div>
+            <div class="drilldown-subtitle" id="drillDownSubtitle">Detailed record breakdown and raw Google Sheets
+              data
+              origin</div>
+          </div>
+        </div>
+        <button class="modal-close" id="btnCloseDrillDownModal" title="Close dialog">&times;</button>
+      </div>
+
+      <div class="modal-body" style="padding: 0 4px 10px 4px;">
+        <!-- Google Sheet Origin Banner -->
+        <div class="drilldown-sheet-source-banner" id="drillDownSheetBanner">
+          <div class="sheet-banner-left">
+            <div class="sheet-banner-tag">GOOGLE SHEET SOURCE</div>
+            <div class="sheet-banner-name" id="drillDownSheetName">📊 BOM VS Physical Observation (GID: 1588891488)
+            </div>
+            <div class="sheet-banner-meta" id="drillDownSheetMeta">
+              Tab: <span class="text-mono" id="drillDownSheetGid">gid=1588891488</span> • <span
+                id="drillDownSheetDesc">3,054 records (Jan–Oct 2026), category breakdowns & unit splits</span>
+            </div>
+          </div>
+          <div class="sheet-banner-right">
+            <a id="drillDownOpenSheetBtn"
+              href="https://docs.google.com/spreadsheets/d/1HzLGHBNKV3X0s07GGHyJrN5znfdVVRXKxCS00b_6020/edit#gid=1588891488"
+              target="_blank" rel="noopener noreferrer" class="btn-open-sheet"
+              title="Open this exact tab in Google Sheets">
+              <span>Open in Google Sheets</span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+                stroke-linecap="round" stroke-linejoin="round">
+                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+                <polyline points="15 3 21 3 21 9"></polyline>
+                <line x1="10" y1="14" x2="21" y2="3"></line>
+              </svg>
+            </a>
+            <div id="drillDownSheetLockedBadge" class="sheet-locked-badge" style="display: none;"
+              title="Google Sheet direct link is restricted to Owners. Click to request access."
+              onclick="if(window.RBAC) window.RBAC.openRequestAccessModal('Google Sheet Direct Access', 'drilldown_sheet', 'Observation Drilldown')">
+              <span>🔒 Owner Access Only</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Filter, Search, and Action Toolbar -->
+        <div class="drilldown-toolbar">
+          <div class="drilldown-search-wrap">
+            <span class="drilldown-search-icon">🔍</span>
+            <input type="text" id="drillDownSearchInput" class="drilldown-search-input"
+              placeholder="Search by Model, RM Code, RM Name, Remarks, Mail No..." autocomplete="off" />
+            <button id="btnClearDrillDownSearch" class="btn-clear-search" style="display: none;"
+              title="Clear search">&times;</button>
+            <div id="drillDownSearchDropdown" class="drilldown-search-dropdown" style="display: none;"></div>
+          </div>
+
+          <div class="drilldown-dropdown-filters" id="drillDownDropdownFilters">
+            <!-- Dynamically populated unique value dropdowns: Category, Org, Unit, Model, RM Code -->
+          </div>
+
+          <div class="drilldown-quick-filters" id="drillDownQuickFilters" style="display: none;">
+            <!-- Legacy chip support container -->
+          </div>
+
+          <div class="drilldown-actions">
+            <button id="btnResetDrillDownFilters" class="btn-drilldown-reset" title="Reset all filters"
+              style="display: none;">✕ Reset</button>
+            <span class="drilldown-rows-counter" id="drillDownRowsCounter">Showing 0 of 0 records</span>
+            <button id="btnExportDrillDownCsv" class="btn-drilldown-action" title="Export this view to CSV file">
+              <span>📥 Export CSV</span>
+            </button>
+            <button id="btnCopyDrillDownData" class="btn-drilldown-action secondary" title="Copy table to clipboard">
+              <span>📋 Copy</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Table Container with Sticky Header -->
+        <div class="drilldown-table-container" id="drillDownTableContainer">
+          <table class="drilldown-table" id="drillDownTable">
+            <thead id="drillDownTableHead">
+              <!-- Dynamically populated headers -->
+            </thead>
+            <tbody id="drillDownTableBody">
+              <!-- Dynamically populated rows -->
+            </tbody>
+          </table>
+          <div id="drillDownEmptyState" class="drilldown-empty-state" style="display: none;">
+            <div style="font-size: 32px; margin-bottom: 6px;">🔍</div>
+            <div style="font-weight: 700; font-size: 14px;">No matching records found</div>
+            <div style="color: var(--text-muted); font-size: 12px;">Try adjusting your search terms or filters</div>
+          </div>
+        </div>
+
+        <!-- Pagination / Load More Footer -->
+        <div class="drilldown-footer" id="drillDownFooter">
+          <div class="drilldown-page-info" id="drillDownPageInfo">Page 1 of 1</div>
+          <div class="drilldown-pagination-btns">
+            <button id="btnDrillDownPrev" class="btn-drilldown-page" disabled>Previous</button>
+            <button id="btnDrillDownNext" class="btn-drilldown-page" disabled>Next</button>
+            <button id="btnDrillDownShowAll" class="btn-drilldown-page secondary">Show All Rows</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- EBS System Status Container (Disabled Mode - No Login Modal) -->
+  <div id="ebsPasswordModal" style="display: none !important;"></div>
+
+  <!-- Toast Notification -->
+  <div id="toastMessage" class="toast-msg">Data successfully updated!</div>
+
+  <!-- Scripts -->
+  <script src="bom_data.js?v=20261206_03"></script>
+  <script src="rm_where_used_data.js?v=20261207_06"></script>
+  <script src="ebs_daily_bom_data.js?v=20260926_01"></script>
+  <script src="rbac.js?v=20261115_01"></script>
+  <script src="app.js?v=20261208_04"></script>
+  <script src="page2_daily_tracking.js?v=20261121_01"></script>
+  <script src="monthly_bom_notifier.js?v=20261208_01"></script>
+  <script src="system_version.js?v=20261027_09"></script>
+
+  <!-- Immediate Initial Render Safety Execution -->
+  <script>
+    if (typeof renderDashboard === 'function' && window.currentDashboardPage === 1) {
+      try { renderDashboard(); } catch (e) { console.error('Immediate renderDashboard error:', e); }
+    }
+  </script>
+
+  <!-- Global Autonomous Telemetry & Theme Controller -->
+  <script>
+    window.setThemeMode = function (theme) {
+      document.documentElement.setAttribute('data-theme', theme);
+      try { localStorage.setItem('walton_bom_theme', theme); } catch (e) { }
+      var icon = document.getElementById('themeSwitchIcon');
+      var text = document.getElementById('themeSwitchText');
+      if (icon) icon.textContent = theme === 'dark' ? '🌙' : '☀️';
+      if (text) text.textContent = theme === 'dark' ? 'DARK' : 'LIGHT';
+
+      // Propagate theme to Tab 3 iframe
+      var frame = document.getElementById('crossVerificationFrame');
+      if (frame && frame.contentWindow) {
+        frame.contentWindow.postMessage({ type: 'THEME_CHANGE', theme: theme }, '*');
+      }
+      try {
+        if (frame && frame.contentDocument && frame.contentDocument.documentElement) {
+          frame.contentDocument.documentElement.setAttribute('data-theme', theme);
+        }
+      } catch (e) { }
+
+      // Update global Chart defaults for the new theme
+      if (window.Chart) {
+        Chart.defaults.color = theme === 'light' ? '#17365D' : '#f8fafc';
+        Chart.defaults.borderColor = theme === 'light' ? 'rgba(18, 52, 90, 0.1)' : 'rgba(255,255,255,0.12)';
+      }
+
+      // Reset cached chart instances so renderDashboard recreates them with theme colors
+      if (window.AppState && window.AppState.charts) {
+        if (window.AppState.charts.breakdown) {
+          try { window.AppState.charts.breakdown.destroy(); } catch (e) { }
+          window.AppState.charts.breakdown = null;
+        }
+        if (window.AppState.charts.bar) {
+          try { window.AppState.charts.bar.destroy(); } catch (e) { }
+          window.AppState.charts.bar = null;
+        }
+        if (window.AppState.charts.donut) {
+          try { window.AppState.charts.donut.destroy(); } catch (e) { }
+          window.AppState.charts.donut = null;
+        }
+        if (window.AppState.charts.concernBar) {
+          try { window.AppState.charts.concernBar.destroy(); } catch (e) { }
+          window.AppState.charts.concernBar = null;
+        }
+        if (window.AppState.charts.concernCategoryBar) {
+          try { window.AppState.charts.concernCategoryBar.destroy(); } catch (e) { }
+          window.AppState.charts.concernCategoryBar = null;
+        }
+      }
+
+      // Re-render charts with theme-appropriate colors
+      if (typeof renderDashboard === 'function') {
+        renderDashboard();
+      }
+      if (typeof renderModificationReport === 'function') {
+        try { renderModificationReport(); } catch (e) { }
+      }
+    };
+
+    window.syncFrameTheme = function (frame) {
+      if (!frame) return;
+      var currentTheme = document.documentElement.getAttribute('data-theme') || 'dark';
+      try {
+        if (frame.contentWindow) {
+          frame.contentWindow.postMessage({ type: 'THEME_CHANGE', theme: currentTheme }, '*');
+        }
+        if (frame.contentDocument && frame.contentDocument.documentElement) {
+          frame.contentDocument.documentElement.setAttribute('data-theme', currentTheme);
+        }
+      } catch (e) { }
+    };
+
+    window.toggleThemeMode = function () {
+      var current = document.documentElement.getAttribute('data-theme') || 'dark';
+      var next = current === 'dark' ? 'light' : 'dark';
+      window.setThemeMode(next);
+      if (typeof showToast === 'function') {
+        showToast(next === 'dark' ? '🌙 Switched to Futuristic Dark Mode' : '☀️ Switched to Executive Light Mode');
+      }
+    };
+
+    window.updateEbsHeaderWidget = function (cfg) {
+      if (window.MonthlyBomNotifier && window.MonthlyBomNotifier.currentStatus) {
+        window.MonthlyBomNotifier.updateTelemetryHud(window.MonthlyBomNotifier.currentStatus);
+        return;
+      }
+      var widget = document.getElementById('ebsAuthWidget');
+      if (!widget) return;
+      widget.className = 'futuristic-system-hud';
+      widget.innerHTML =
+        '<div class="hud-chip hud-chip-system">' +
+        '<span class="hud-pulse-dot"></span>' +
+        '<span class="hud-label">SYSTEM CORE</span>' +
+        '<span class="hud-status">ONLINE</span>' +
+        '</div>' +
+        '<div class="hud-chip hud-chip-engine">' +
+        '<span class="hud-icon">📦</span>' +
+        '<span class="hud-label">SOURCE</span>' +
+        '<span class="hud-val">ALL ACTIVE BOM</span>' +
+        '<span class="hud-tag">VERIFIED</span>' +
+        '</div>' +
+        '<div class="hud-chip hud-chip-sync">' +
+        '<span class="hud-icon">📂</span>' +
+        '<span class="hud-label">REPOSITORY</span>' +
+        '<span class="hud-status live">RAC, CAC & Chiller</span>' +
+        '</div>';
+    };
+
+    // Google Drive Live Sync Modal Trigger
+    window.triggerGDriveModal = function () {
+      if (window.MonthlyBomNotifier && typeof window.MonthlyBomNotifier.openGDriveSyncModal === 'function') {
+        window.MonthlyBomNotifier.openGDriveSyncModal();
+        return;
+      }
+      var crossFrame = document.getElementById('crossVerificationFrame');
+      if (crossFrame && crossFrame.contentWindow && crossFrame.contentWindow.MonthlyBomNotifier) {
+        crossFrame.contentWindow.MonthlyBomNotifier.openGDriveSyncModal();
+      }
+    };
+
+    // Active BOM Folder Sync Handler (Executes extraction from all uploaded files in 'All Active BOM')
+    window.triggerActiveBomFolderSync = async function () {
+      if (window.MonthlyBomNotifier && typeof window.MonthlyBomNotifier.processAndSyncBoms === 'function') {
+        return window.MonthlyBomNotifier.processAndSyncBoms();
+      }
+      if (typeof showToast === 'function') {
+        showToast("⏳ Processing 'All Active BOM' uploaded files...");
+      }
+      try {
+        var res = await fetch('/api/reload-active-boms?_t=' + Date.now(), { method: 'POST', cache: 'no-store' });
+        var initData = await res.json();
+        var startedTs = (initData && initData.timestamp) || '';
+        var pollCount = 0;
+        var pollInterval = setInterval(async function () {
+          pollCount++;
+          try {
+            var stRes = await fetch('/api/active-bom-status?_t=' + Date.now(), { cache: 'no-store' });
+            var st = await stRes.json();
+            var isFresh = !startedTs || !st.timestamp || st.timestamp >= startedTs || pollCount >= 4;
+            if (st && st.status === 'completed' && pollCount >= 1 && isFresh) {
+              clearInterval(pollInterval);
+              if (typeof showToast === 'function') {
+                showToast("✓ All Active BOM files updated (" + (st.totalBoms || '3,718') + " models)!");
+              }
+            } else if (st && st.status === 'error') {
+              clearInterval(pollInterval);
+              if (typeof showToast === 'function') {
+                showToast("❌ Extraction error: " + (st.message || 'Check server logs'), 'error');
+              }
+            }
+          } catch (e) { }
+          if (pollCount > 450) {
+            clearInterval(pollInterval);
+          }
+        }, 2000);
+      } catch (err) {
+        if (typeof showToast === 'function') {
+          showToast("⚡ Processing request submitted. Ensure server is running.");
+        }
+      }
+    };
+
+    // Legacy stubs for safe backwards compatibility
+    window.openErpGatewayModal = function () { };
+    window.closeErpGatewayModal = function () { };
+    window.openEbsLoginModal = function () { };
+    window.closeEbsLoginModal = function () { };
+    window.logoutEbs = function () { };
+    window.submitEbsLogin = function () { };
+    window.testEbsLogin = function () { };
+
+    // Share Dashboard Link & PWA Mobile App Handlers
+    window._deferredPwaPrompt = null;
+    window._shareQrTarget = 'public';
+    window._shareQrUrls = {
+      public: 'https://wholesale-rotary-app-clinton.trycloudflare.com',
+      wifi: 'http://192.168.50.82:8081/'
+    };
+
+    window.renderShareQrCode = function (targetType) {
+      if (targetType) window._shareQrTarget = targetType;
+      var box = document.getElementById('shareMobileQrBox');
+      if (!box || typeof QRCode === 'undefined') return;
+      var baseUrl = (window._shareQrUrls[window._shareQrTarget] || window._shareQrUrls.public || window.location.origin).trim();
+      var qrUrl = baseUrl;
+      if (qrUrl && qrUrl.indexOf('install=1') === -1) {
+        qrUrl += (qrUrl.indexOf('?') === -1 ? (qrUrl.endsWith('/') ? '?install=1' : '/?install=1') : '&install=1');
+      }
+      box.innerHTML = '';
+      try {
+        new QRCode(box, {
+          text: qrUrl,
+          width: 108,
+          height: 108,
+          colorDark: '#12345A',
+          colorLight: '#ffffff',
+          correctLevel: QRCode.CorrectLevel.M
+        });
+      } catch (err) { }
+      var lbl = document.getElementById('shareQrCaption');
+      if (lbl) {
+        lbl.textContent = window._shareQrTarget === 'wifi' ? 'Wi-Fi QR (Scan on Phone)' : 'Scan QR on Phone';
+      }
+      var btnPub = document.getElementById('btnQrPublic');
+      var btnWifi = document.getElementById('btnQrWifi');
+      if (btnPub) btnPub.style.background = window._shareQrTarget === 'public' ? '#0B5ED7' : '#e2e8f0';
+      if (btnPub) btnPub.style.color = window._shareQrTarget === 'public' ? '#ffffff' : '#1e293b';
+      if (btnWifi) btnWifi.style.background = window._shareQrTarget === 'wifi' ? '#0B5ED7' : '#e2e8f0';
+      if (btnWifi) btnWifi.style.color = window._shareQrTarget === 'wifi' ? '#ffffff' : '#1e293b';
+    };
+
+    window.showMobileInstallBanner = function () {
+      if (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) return;
+      var banner = document.getElementById('mobilePwaInstallBanner');
+      if (banner) banner.style.display = 'flex';
+    };
+
+    window.addEventListener('beforeinstallprompt', function (e) {
+      e.preventDefault();
+      window._deferredPwaPrompt = e;
+      var installBtn = document.getElementById('btnInstallPwaApp');
+      if (installBtn) {
+        installBtn.disabled = false;
+        installBtn.style.opacity = '1';
+      }
+      if (window.innerWidth <= 900 || window.location.search.indexOf('install=1') !== -1) {
+        window.showMobileInstallBanner();
+      }
+    });
+
+    window.triggerPwaInstall = async function () {
+      if (window._deferredPwaPrompt) {
+        try {
+          window._deferredPwaPrompt.prompt();
+          var choice = await window._deferredPwaPrompt.userChoice;
+          if (choice && choice.outcome === 'accepted') {
+            var banner = document.getElementById('mobilePwaInstallBanner');
+            if (banner) banner.style.display = 'none';
+            if (typeof showToast === 'function') {
+              showToast('📱 Walton BOM App installed! Opening in app mode...');
+            }
+          }
+          window._deferredPwaPrompt = null;
+        } catch (err) { }
+        return;
+      }
+      var isIos = /iphone|ipad|ipod/i.test(navigator.userAgent || '');
+      if (typeof showToast === 'function') {
+        showToast(
+          isIos
+            ? '📱 iPhone Safari: নিচের Share বাটনে ট্যাপ করে "Add to Home Screen" দিন।'
+            : '📱 মোবাইলে QR কোড স্ক্যান করে Chrome Menu (⋮) -> "Install App / Add to Home Screen" দিন।',
+          'info',
+          6000
+        );
+      }
+    };
+
+    if ('serviceWorker' in navigator && (window.location.protocol === 'https:' || window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')) {
+      window.addEventListener('load', function () {
+        navigator.serviceWorker.register('/sw.js?v=20261208_07', { updateViaCache: 'none' }).then(function (reg) {
+          try { reg.update(); } catch (e) { }
+        }).catch(function () { });
+      });
+    }
+
+      window.addEventListener('DOMContentLoaded', function () {
+        var curT = document.documentElement.getAttribute('data-theme') || 'dark';
+        var tIcon = document.getElementById('themeSwitchIcon');
+        var tText = document.getElementById('themeSwitchText');
+        if (tIcon) tIcon.textContent = curT === 'dark' ? '🌙' : '☀️';
+        if (tText) tText.textContent = curT === 'dark' ? 'DARK' : 'LIGHT';
+        if (window.location.search.indexOf('install=1') !== -1) {
+          setTimeout(function () { window.showMobileInstallBanner(); }, 800);
+        }
+        if (window.location.search.indexOf('share=1') !== -1) {
+          setTimeout(function () { window.openShareModal(); }, 400);
+        }
+        // Background idle preload of Cross Verification iframe so switching to Tab 3 is instant
+        var preloadCrossFrame = function () {
+          var cf = document.getElementById('crossVerificationFrame');
+          if (!cf) return;
+          var targetSrc = cf.getAttribute('data-src') || 'bom_cross_verifier.html?v=20261208_01';
+          if (!cf.getAttribute('src') || cf.getAttribute('src') === 'about:blank') {
+            cf.setAttribute('src', targetSrc);
+          }
+        };
+        if (typeof window.requestIdleCallback === 'function') {
+          window.requestIdleCallback(preloadCrossFrame, { timeout: 1800 });
+        } else {
+          setTimeout(preloadCrossFrame, 1200);
+        }
+      });
+
+      window.openShareModal = async function () {
+        var modal = document.getElementById('shareDashboardModal');
+        if (modal) modal.classList.add('active');
+        window.renderShareQrCode(window._shareQrTarget || 'public');
+        var urls = [];
+        if (typeof getBackendApiUrl === 'function') urls.push(getBackendApiUrl('/api/share-info'));
+        urls.push('/api/share-info', 'http://localhost:8080/api/share-info', 'http://127.0.0.1:8080/api/share-info');
+        for (var i = 0; i < urls.length; i++) {
+          try {
+            var res = await fetch(urls[i]);
+            if (!res.ok) continue;
+            var data = await res.json();
+            if (data) {
+              if (data.primaryUrl || data.publicUrl) {
+                var prim = document.getElementById('shareUrlPrimary');
+                if (prim) prim.value = data.publicUrl || data.primaryUrl;
+              }
+              if (data.publicUrl) {
+                var pub = document.getElementById('shareUrlPublic');
+                if (pub) pub.textContent = data.publicUrl;
+                window._shareQrUrls.public = data.publicUrl;
+              }
+              if (data.wifiUrl) {
+                var wifi = document.getElementById('shareUrlWifi');
+                if (wifi) wifi.textContent = data.wifiUrl;
+                window._shareQrUrls.wifi = data.wifiUrl;
+              }
+              if (data.lanUrl) {
+                var lan = document.getElementById('shareUrlLan');
+                if (lan) lan.textContent = data.lanUrl;
+              }
+              var tBadge = document.getElementById('shareTunnelStatusBadge');
+              if (tBadge) {
+                tBadge.textContent = data.tunnelLive ? '🟢 LIVE TUNNEL ACTIVE' : '🟡 TUNNEL STARTING...';
+              }
+              window.renderShareQrCode(window._shareQrTarget || 'public');
+              break;
+            }
+          } catch (e) { }
+        }
+      };
+
+      window.closeShareModal = function () {
+        var modal = document.getElementById('shareDashboardModal');
+        if (modal) modal.classList.remove('active');
+      };
+
+      window.copyShareableDashboardLink = function (target) {
+        var url = (window._shareQrUrls && window._shareQrUrls.public) || 'https://wholesale-rotary-app-clinton.trycloudflare.com';
+        if (target === 'public') {
+          var el = document.getElementById('shareUrlPublic');
+          url = el ? el.textContent.trim() : url;
+        } else if (target === 'wifi') {
+          var el = document.getElementById('shareUrlWifi');
+          url = el ? el.textContent.trim() : 'http://192.168.50.82:8081/';
+        } else if (target === 'lan') {
+          var el = document.getElementById('shareUrlLan');
+          url = el ? el.textContent.trim() : 'http://192.168.140.193:8081/';
+        } else {
+          var input = document.getElementById('shareUrlPrimary');
+          url = input ? input.value.trim() : url;
+        }
+
+        navigator.clipboard.writeText(url).then(function () {
+          var btn = document.getElementById('btnCopyPrimary');
+          var text = document.getElementById('copyPrimaryText');
+          var icon = document.getElementById('copyPrimaryIcon');
+          if (btn) btn.classList.add('copied');
+          if (text) text.textContent = 'Copied! ✓';
+          if (icon) icon.textContent = '✓';
+          setTimeout(function () {
+            if (btn) btn.classList.remove('copied');
+            if (text) text.textContent = 'Copy Link';
+            if (icon) icon.textContent = '📋';
+          }, 2500);
+
+          if (typeof showToast === 'function') {
+            showToast('🔗 Shareable link copied: ' + url);
+          }
+        }).catch(function () {
+          var temp = document.createElement('textarea');
+          temp.value = url;
+          document.body.appendChild(temp);
+          temp.select();
+          document.execCommand('copy');
+          document.body.removeChild(temp);
+          if (typeof showToast === 'function') {
+            showToast('🔗 Shareable link copied: ' + url);
+          }
+        });
+      };
+
+      // Auto-initialize HUD and Theme button on load
+      document.addEventListener('DOMContentLoaded', function () {
+        window.updateEbsHeaderWidget();
+        var currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+        var icon = document.getElementById('themeSwitchIcon');
+        var text = document.getElementById('themeSwitchText');
+        if (icon) icon.textContent = currentTheme === 'dark' ? '🌙' : '☀️';
+        if (text) text.textContent = currentTheme === 'dark' ? 'DARK' : 'LIGHT';
+      });
+  </script>
+
+  <!-- SHARE DASHBOARD MODAL -->
+  <div id="shareDashboardModal" class="share-modal-overlay"
+    onclick="if(event.target === this) window.closeShareModal()">
+    <div class="share-modal-card">
+      <div class="share-modal-header">
+        <div class="share-modal-title">
+          <span>🔗</span>
+          <span>Share Walton BOM Executive Dashboard</span>
+        </div>
+        <button type="button" class="share-modal-close-btn" onclick="window.closeShareModal()"
+          title="Close">&times;</button>
+      </div>
+      <div class="share-modal-body">
+        <p class="share-modal-desc">
+          Colleagues or executives can open and view this live dashboard in real time from any browser (Mobile,
+          Laptop,
+          iPad):
+        </p>
+
+        <!-- Primary Share URL Box -->
+        <div class="share-url-box">
+          <input type="text" id="shareUrlPrimary" class="share-url-input"
+            value="https://wholesale-rotary-app-clinton.trycloudflare.com" readonly onclick="this.select()" />
+          <button type="button" id="btnCopyPrimary" class="btn-copy-url"
+            onclick="window.copyShareableDashboardLink('primary')">
+            <span id="copyPrimaryIcon">📋</span>
+            <span id="copyPrimaryText">Copy Link</span>
+          </button>
+        </div>
+
+        <!-- Connection Cards Grid -->
+        <div class="share-net-grid">
+          <div class="share-net-card highlight"
+            style="grid-column: 1 / -1; border-color: rgba(56, 189, 248, 0.5); background: rgba(56, 189, 248, 0.06);">
+            <span class="share-net-card-badge" id="shareTunnelStatusBadge"
+              style="background: rgba(56, 189, 248, 0.2); color: #0B5ED7;">UNIVERSAL
+              /
+              WORKS EVERYWHERE</span>
+            <div class="share-net-title">🌍 Public Live HTTPS Link (Mobile &amp; Desktop Anywhere)</div>
+            <div class="share-net-val" id="shareUrlPublic">https://wholesale-rotary-app-clinton.trycloudflare.com</div>
+            <span class="share-net-copy-link" onclick="window.copyShareableDashboardLink('public')">Copy Universal
+              Link</span>
+          </div>
+          <div class="share-net-card"
+            style="grid-column: 1 / -1; border-color: rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.07);">
+            <div style="display:flex; align-items:center; justify-content:space-between; gap:14px; flex-wrap:nowrap;">
+              <div style="flex:1; min-width:0;">
+                <div class="share-net-title" style="color:#0f766e;">📱 Mobile App Mode (Scan QR → Live App / APK Mode)
+                </div>
+                <div style="font-size:11.5px; opacity:0.88; line-height:1.48; margin-top:4px;">
+                  মোবাইলের ক্যামেরা দিয়ে পাশের <b>QR Code স্ক্যান</b> করলেই সরাসরি লাইভ ড্যাশবোর্ড খুলবে ও <b>Install
+                    App / Add to Home Screen</b> দিয়ে ফোনে ইনস্টল হয়ে ডেস্কটপের সাথে লাইভ কাজ করবে।
+                </div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-top:10px;">
+                  <button type="button" id="btnInstallPwaApp" onclick="window.triggerPwaInstall()"
+                    style="padding:7px 14px; border-radius:8px; border:none; background:linear-gradient(135deg,#0B5ED7,#0284c7); color:#fff; font-size:12px; font-weight:700; cursor:pointer; white-space:nowrap;">
+                    📲 Install App
+                  </button>
+                  <button type="button" id="btnQrPublic" onclick="window.renderShareQrCode('public')"
+                    style="padding:5px 10px; border-radius:6px; border:none; background:#0B5ED7; color:#fff; font-size:11px; font-weight:700; cursor:pointer;">
+                    🌍 HTTPS QR
+                  </button>
+                  <button type="button" id="btnQrWifi" onclick="window.renderShareQrCode('wifi')"
+                    style="padding:5px 10px; border-radius:6px; border:none; background:#e2e8f0; color:#1e293b; font-size:11px; font-weight:700; cursor:pointer;">
+                    📶 Wi-Fi QR
+                  </button>
+                </div>
+              </div>
+              <div
+                style="flex-shrink:0; display:flex; flex-direction:column; align-items:center; background:#ffffff; padding:8px; border-radius:10px; border:1.5px solid rgba(11,94,215,0.22); box-shadow:0 4px 12px rgba(18,52,90,0.1);">
+                <div id="shareMobileQrBox"
+                  style="width:108px; height:108px; display:flex; align-items:center; justify-content:center;"></div>
+                <span id="shareQrCaption" style="font-size:10px; font-weight:800; color:#12345A; margin-top:5px;">Scan
+                  QR on Phone</span>
+              </div>
+            </div>
+          </div>
+          <div class="share-net-card" style="grid-column: 1 / -1; border-color: rgba(22, 133, 255, 0.4); background: rgba(22, 133, 255, 0.06);">
+            <div class="share-net-title" style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+              <span>📤 Quick Report Dispatch (1-Click Ultra-HD Capture)</span>
+            </div>
+            <div style="font-size:11.5px; opacity:0.86; margin:4px 0 10px;">
+              Capture the current BOM report in Ultra-HD and dispatch directly via Walton Webmail or WhatsApp:
+            </div>
+            <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center;">
+              <button id="btnQuickOutlookShare" class="btn-quick-dispatch outlook" style="display: inline-flex;"
+                onclick="window.closeShareModal(); setTimeout(function(){ window.quickCaptureAndDispatch('outlook'); }, 180);"
+                title="1-Click Capture & Open Walton Webmail (webmail.waltonbd.com) with 6 To & 34 Cc">
+                <span>📧</span> <span>Walton Webmail</span>
+              </button>
+              <button id="btnQuickWhatsAppShare" class="btn-quick-dispatch whatsapp" style="display: inline-flex;"
+                onclick="window.closeShareModal(); setTimeout(function(){ window.quickCaptureAndDispatch('whatsapp'); }, 180);"
+                title="1-Click Capture & Share to WhatsApp Group">
+                <span>💬</span> <span>WhatsApp</span>
+              </button>
+            </div>
+          </div>
+          <div class="share-net-card">
+            <div class="share-net-title">📶 Walton Wi-Fi (Intranet)</div>
+            <div class="share-net-val" id="shareUrlWifi">http://192.168.50.82:8081/</div>
+            <span class="share-net-copy-link" onclick="window.copyShareableDashboardLink('wifi')">Copy Wi-Fi
+              Link</span>
+          </div>
+          <div class="share-net-card">
+            <div class="share-net-title">🔌 Walton Office LAN Cable</div>
+            <div class="share-net-val" id="shareUrlLan">http://192.168.140.193:8081/</div>
+            <span class="share-net-copy-link" onclick="window.copyShareableDashboardLink('lan')">Copy LAN Link</span>
+          </div>
+        </div>
+      </div>
+      <div class="share-modal-footer">
+        <span>💡 Universal HTTPS link works on Mobile, Laptop & Tablet without firewall settings.</span>
+        <button type="button" onclick="window.closeShareModal()"
+          style="background: #0B5ED7; border: none; color: #ffffff; padding: 7px 18px; font-size: 12px; cursor: pointer; border-radius: 6px; font-weight: 700;">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Mobile QR Scan Auto-Install Prompt Banner -->
+  <div id="mobilePwaInstallBanner"
+    style="display:none; position:fixed; bottom:14px; left:12px; right:12px; z-index:999999; background:linear-gradient(135deg,#12345A,#0B5ED7); color:#fff; padding:12px 14px; border-radius:14px; box-shadow:0 12px 32px rgba(18,52,90,0.45); align-items:center; justify-content:space-between; gap:10px; border:1px solid rgba(255,255,255,0.25);">
+    <div style="min-width:0;">
+      <div style="font-size:13px; font-weight:800;">📱 Install Walton BOM App</div>
+      <div style="font-size:11px; opacity:0.9;">লাইভ ডেটা সহ মোবাইল অ্যাপ হিসেবে ইনস্টল করুন</div>
+    </div>
+    <div style="display:flex; gap:6px; flex-shrink:0;">
+      <button type="button" onclick="window.triggerPwaInstall()"
+        style="background:#10b981; color:#fff; border:none; border-radius:8px; padding:7px 12px; font-size:12px; font-weight:800; cursor:pointer;">Install</button>
+      <button type="button" onclick="document.getElementById('mobilePwaInstallBanner').style.display='none'"
+        style="background:rgba(255,255,255,0.18); color:#fff; border:none; border-radius:8px; padding:7px 10px; font-size:12px; font-weight:700; cursor:pointer;">✕</button>
+    </div>
+  </div>
+
+  <!-- RBAC: ACCESS REQUEST MODAL (For Viewers) -->
+  <div id="accessRequestModal" class="share-modal-overlay"
+    onclick="if(event.target === this) window.RBAC.closeRequestAccessModal()">
+    <div class="share-modal-card rbac-modal-card">
+      <div class="share-modal-header">
+        <div class="share-modal-title">
+          <span>🔒</span>
+          <span>Request Permission for Restricted Feature</span>
+        </div>
+        <button type="button" class="share-modal-close-btn"
+          onclick="window.RBAC.closeRequestAccessModal()">&times;</button>
+      </div>
+      <div class="share-modal-body">
+        <p class="share-modal-desc">
+          You currently have <strong>Viewer</strong> access. This feature is restricted to authorized
+          <strong>Owners</strong>. You can submit an access request below — an email notification will be
+          automatically
+          dispatched to the Owner(s) for approval.
+        </p>
+
+        <div
+          style="background: rgba(2, 132, 199, 0.08); border: 1px solid rgba(56, 189, 248, 0.25); border-radius: 8px; padding: 12px 16px; display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+          <div>
+            <span style="font-size: 11px; color: #94a3b8; text-transform: uppercase; font-weight: 700;">Requested
+              Resource</span>
+            <div id="reqResName" style="font-size: 13.5px; font-weight: 700; color: #38bdf8; margin-top: 2px;">Sync &
+              Reload from Google Drive</div>
+            <input type="hidden" id="reqResKey" value="gdrive_sync" />
+          </div>
+          <div>
+            <span style="font-size: 11px; color: #94a3b8; text-transform: uppercase; font-weight: 700;">Module /
+              Location</span>
+            <div id="reqResModule" style="font-size: 13.5px; font-weight: 600; color: #e2e8f0; margin-top: 2px;">
+              Active
+              BOM Sync</div>
+          </div>
+        </div>
+
+        <div class="req-form-group">
+          <label for="reqViewerEmail">Your Gmail Address (Required for Owner notification & confirmation):</label>
+          <input type="email" id="reqViewerEmail" class="req-form-input" placeholder="e.g. yourname@gmail.com" />
+        </div>
+
+        <div class="req-form-group">
+          <label for="reqViewerName">Your Full Name:</label>
+          <input type="text" id="reqViewerName" class="req-form-input" placeholder="e.g. John Doe (RAC Operation)" />
+        </div>
+
+        <div class="req-form-group">
+          <label for="reqReason">Reason / Justification for Access:</label>
+          <input type="text" id="reqReason" class="req-form-input"
+            placeholder="e.g. Need to sync latest October BOM updates from engineering sheet" />
+        </div>
+
+        <div id="reqStatusBox" class="req-status-box" style="display: none;"></div>
+      </div>
+      <div class="share-modal-footer">
+        <button type="button" onclick="window.RBAC.closeRequestAccessModal()"
+          style="background: transparent; border: 1px solid rgba(255,255,255,0.2); color: #cbd5e1; padding: 7px 16px; font-size: 12.5px; cursor: pointer; border-radius: 6px;">Cancel</button>
+        <button type="button" id="btnSubmitAccessReq" onclick="window.RBAC.submitAccessRequest()"
+          style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: #ffffff; border: none; padding: 7px 20px; font-size: 12.5px; font-weight: 700; cursor: pointer; border-radius: 6px; box-shadow: 0 4px 12px rgba(2, 132, 199, 0.3);">Submit
+          Request & Notify Owner</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RBAC: OWNER MANAGEMENT MODAL (For Owners) -->
+  <div id="ownerManagementModal" class="share-modal-overlay"
+    onclick="if(event.target === this) window.RBAC.closeOwnerManagementModal()">
+    <div class="share-modal-card rbac-modal-card" style="max-width: 780px;">
+      <div class="share-modal-header">
+        <div class="share-modal-title">
+          <span>👑</span>
+          <span>Owner Management & Access Request Center</span>
+        </div>
+        <button type="button" class="share-modal-close-btn"
+          onclick="window.RBAC.closeOwnerManagementModal()">&times;</button>
+      </div>
+      <div class="share-modal-body" style="max-height: 75vh; overflow-y: auto;">
+
+        <!-- Section 1: Pending Access Requests -->
+        <div style="border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 18px;">
+          <div style="display: flex; align-items: center; justify-content: space-between;">
+            <div
+              style="font-size: 14px; font-weight: 700; color: #f1f5f9; display: flex; align-items: center; gap: 8px;">
+              <span>🔔</span>
+              <span>Pending Access Requests</span>
+            </div>
+            <button type="button" onclick="window.RBAC.refreshPendingRequestsList()"
+              style="background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.15); color: #94a3b8; padding: 3px 10px; border-radius: 4px; font-size: 11px; cursor: pointer;">↻
+              Refresh</button>
+          </div>
+          <div class="rbac-table-wrap">
+            <table class="rbac-table">
+              <thead>
+                <tr>
+                  <th>Viewer</th>
+                  <th>Resource</th>
+                  <th>Reason</th>
+                  <th>Time</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="pendingRequestsTbody">
+                <tr>
+                  <td colspan="5" style="text-align: center; padding: 12px; color: #94a3b8;">Loading requests...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Section 2: Owners List -->
+        <div style="border-bottom: 1px solid rgba(255,255,255,0.08); padding-bottom: 18px; margin-top: 14px;">
+          <div style="font-size: 14px; font-weight: 700; color: #f1f5f9; display: flex; align-items: center; gap: 8px;">
+            <span>👑</span>
+            <span>Authorized Dashboard Owners</span>
+          </div>
+          <p style="font-size: 12px; color: #94a3b8; margin: 4px 0 10px;">
+            Owners have unrestricted access to all features, sync operations, sharing, and permission management.
+          </p>
+          <div class="rbac-table-wrap">
+            <table class="rbac-table">
+              <thead>
+                <tr>
+                  <th>Owner Gmail</th>
+                  <th>Name</th>
+                  <th>Added Date</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="ownerListTbody">
+                <tr>
+                  <td colspan="4" style="text-align: center; padding: 12px; color: #94a3b8;">Loading Owners...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Section 3: Add New Owner -->
+        <div style="margin-top: 14px;">
+          <div
+            style="font-size: 13.5px; font-weight: 700; color: #f1f5f9; display: flex; align-items: center; gap: 8px;">
+            <span>➕</span>
+            <span>Add New Owner by Gmail</span>
+          </div>
+          <div style="display: flex; gap: 10px; margin-top: 10px; flex-wrap: wrap;">
+            <input type="email" id="newOwnerEmailInput" class="req-form-input" placeholder="colleague@gmail.com"
+              style="flex: 2; min-width: 220px;" />
+            <input type="text" id="newOwnerNameInput" class="req-form-input" placeholder="Full Name / Designation"
+              style="flex: 1.5; min-width: 160px;" />
+            <button type="button" onclick="window.RBAC.addOwner()"
+              style="background: linear-gradient(135deg, #f59e0b 0%, #d97706 100%); color: #ffffff; border: none; padding: 8px 18px; border-radius: 6px; font-size: 12.5px; font-weight: 700; cursor: pointer; white-space: nowrap;">+
+              Add as Owner</button>
+          </div>
+        </div>
+
+      </div>
+      <div class="share-modal-footer">
+        <button type="button" onclick="window.RBAC.logoutToViewer()"
+          style="background: transparent; border: 1px solid rgba(248, 113, 113, 0.4); color: #f87171; padding: 6px 14px; font-size: 12px; cursor: pointer; border-radius: 6px;">Switch
+          to Viewer Mode</button>
+        <button type="button" onclick="window.RBAC.closeOwnerManagementModal()"
+          style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; padding: 6px 18px; font-size: 12px; cursor: pointer; border-radius: 6px; font-weight: 600;">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- RBAC: LOGIN / SWITCH USER MODAL -->
+  <div id="rbacLoginModal" class="share-modal-overlay"
+    onclick="if(event.target === this) window.RBAC.closeLoginSwitchModal()">
+    <div class="share-modal-card" style="max-width: 480px;">
+      <div class="share-modal-header">
+        <div class="share-modal-title">
+          <span>🔑</span>
+          <span>Account & Access Management</span>
+        </div>
+        <button type="button" class="share-modal-close-btn"
+          onclick="window.RBAC.closeLoginSwitchModal()">&times;</button>
+      </div>
+      <div class="share-modal-body">
+        <p class="share-modal-desc">
+          Enter your authorized Gmail address below. If your email is on the Owner list, your session will
+          automatically
+          unlock full Owner privileges. Otherwise, you will continue with standard Viewer access.
+        </p>
+
+        <div class="req-form-group">
+          <label for="loginGmailInput">Your Gmail Address:</label>
+          <input type="email" id="loginGmailInput" class="req-form-input" placeholder="e.g. colleague@gmail.com" />
+        </div>
+      </div>
+      <div class="share-modal-footer">
+        <button type="button" onclick="window.RBAC.logoutToViewer()"
+          style="background: transparent; border: 1px solid rgba(255,255,255,0.2); color: #cbd5e1; padding: 6px 12px; font-size: 12px; cursor: pointer; border-radius: 6px;">Stay
+          as Viewer</button>
+        <button type="button" onclick="window.RBAC.switchUser()"
+          style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: #ffffff; border: none; padding: 7px 18px; font-size: 12.5px; font-weight: 700; cursor: pointer; border-radius: 6px;">Sign
+          In / Switch</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Google Slides Ultra-HD Export Preview Modal -->
+  <div id="slideExportModal" class="modal-overlay" style="display: none;"
+    onclick="if(event.target === this) window.closeSlideExportModal()">
+    <div class="modal-card slide-export-card">
+      <div class="modal-header">
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <div style="font-size: 26px;">📷</div>
+          <div>
+            <h3 style="margin: 0; font-size: 17px; color: #f8fafc; font-weight: 800;">
+              Google Slides Ultra-HD Snapshot
+            </h3>
+            <div id="slideExportResolutionText" style="font-size: 12px; color: #38bdf8; font-weight: 600;">
+              Retina 2x Ultra-HD • Crystal Clear Resolution for Presentation Decks
+            </div>
+          </div>
+        </div>
+        <button type="button" class="modal-close" onclick="window.closeSlideExportModal()">&times;</button>
+      </div>
+
+      <div class="slide-export-body">
+        <div class="slide-export-layout-grid">
+          <!-- Left Showcase: Zero-Scroll Full Horizontal Landscape Preview -->
+          <div class="slide-export-preview-container">
+            <img id="slideExportPreviewImg" alt="Google Slide Ultra-HD Preview" class="slide-export-preview-img"
+              onclick="window.toggleSlidePreviewZoom()" title="Click to toggle 100% Text Zoom / Fit Screen" />
+          </div>
+
+          <!-- Right Controls: Status + 1-Click Outlook & WhatsApp Dispatch -->
+          <div class="slide-export-sidebar">
+            <div class="slide-export-alert-box" id="slideExportClipboardStatus">
+              <span style="font-size: 18px;">📋</span>
+              <span id="slideExportAlertMsg">
+                <strong>Copied to Clipboard!</strong> Press <kbd
+                  style="background: rgba(0,0,0,0.5); padding: 2px 6px; border-radius: 4px; border: 1px solid rgba(255,255,255,0.25); font-family: monospace; font-size: 11px; font-weight: 700;">Ctrl
+                  + V</kbd> in Slides, Outlook, or WhatsApp.
+              </span>
+            </div>
+
+            <!-- 1-Click Dispatch Hub: Outlook Mail & WhatsApp Group -->
+            <div class="slide-export-dispatch-hub">
+              <div class="dispatch-header-bar">
+                <div class="dispatch-title-wrap">
+                  <span style="font-size: 16px;">⚡</span>
+                  <span style="font-weight: 800; font-size: 13px; color: #f8fafc;">1-Click Report Dispatch:</span>
+                  <span id="slideExportSubjectBadge" class="dispatch-subject-badge" title="Dynamic Subject Line">
+                    Subject: BOM Observation report for October 2026
+                  </span>
+                </div>
+                <button type="button" id="btnToggleRecipientDetails" class="btn-recipients-toggle"
+                  onclick="window.toggleSlideRecipientDetails()">
+                  👥 Recipients (6 To, 34 Cc) ▾
+                </button>
+              </div>
+
+              <!-- 1-Click Action Buttons -->
+              <div class="dispatch-buttons-row">
+                <button type="button" id="btnSlideSendOutlook" class="btn-dispatch btn-dispatch-outlook"
+                  onclick="window.dispatchSlideReportToOutlook()"
+                  title="Open Walton Webmail (webmail.waltonbd.com/owa) with 6 To, 34 Cc & Dynamic Subject pre-filled">
+                  <div class="btn-dispatch-icon">📧</div>
+                  <div class="btn-dispatch-content">
+                    <div class="btn-dispatch-title">
+                      <span>Open Walton Webmail</span>
+                    </div>
+                    <div class="btn-dispatch-sub">
+                      webmail.waltonbd.com • 6 To • 34 Cc
+                    </div>
+                  </div>
+                  <div class="btn-dispatch-badge">1-Click</div>
+                </button>
+
+                <button type="button" id="btnSlideSendWhatsApp" class="btn-dispatch btn-dispatch-whatsapp"
+                  onclick="window.dispatchSlideReportToWhatsApp()"
+                  title="Open WhatsApp group share with formatted report text and image paste">
+                  <div class="btn-dispatch-icon">💬</div>
+                  <div class="btn-dispatch-content">
+                    <div class="btn-dispatch-title">
+                      <span>Share to WhatsApp</span>
+                    </div>
+                    <div class="btn-dispatch-sub">
+                      Group Dispatch • Press Ctrl + V
+                    </div>
+                  </div>
+                  <div class="btn-dispatch-badge">Instant</div>
+                </button>
+              </div>
+
+              <!-- Webmail CC Solution & Quick Action Bar -->
+              <div class="dispatch-quick-helpers"
+                style="display: flex; flex-direction: column; gap: 6px; background: rgba(2, 132, 199, 0.12); border: 1.5px dashed rgba(56, 189, 248, 0.45); border-radius: 10px; padding: 8px 11px;">
+                <div
+                  style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px;">
+                  <span style="font-size: 11.5px; color: #f1f5f9; font-weight: 800;">
+                    ⚡ CC Solution:
+                  </span>
+                  <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                    <button type="button" onclick="window.copySlideReportCcList()"
+                      style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); border: 1px solid #38bdf8; color: #ffffff; padding: 4px 9px; border-radius: 6px; font-size: 11px; font-weight: 800; cursor: pointer;"
+                      title="Copy 34 CC emails to clipboard, then click 'Cc' in Webmail and press Ctrl + V">
+                      📋 Copy 34 CC
+                    </button>
+                    <button type="button" onclick="window.dispatchSlideReportToWebmail(true)"
+                      style="background: rgba(255, 255, 255, 0.1); border: 1px solid rgba(255, 255, 255, 0.25); color: #e2e8f0; padding: 4px 9px; border-radius: 6px; font-size: 11px; font-weight: 700; cursor: pointer;"
+                      title="Open Webmail with all 40 recipients (6 To + 34 CC) pre-filled into the recipient box">
+                      👥 Webmail (All in To)
+                    </button>
+                    <button type="button" onclick="window.openDesktopOutlookClient()"
+                      style="background: rgba(16, 185, 129, 0.2); border: 1.5px solid #34d399; color: #34d399; padding: 4px 9px; border-radius: 6px; font-size: 11px; font-weight: 800; cursor: pointer;"
+                      title="Open Desktop Outlook where BOTH To (6) and CC (34) are automatically pre-filled into separate boxes!">
+                      💻 Desktop Outlook
+                    </button>
+                  </div>
+                </div>
+                <div style="font-size: 10.8px; color: #cbd5e1; line-height: 1.38;">
+                  <em>Webmail-এ <strong>Copy 34 CC</strong> ব্যবহার করুন বা <strong>Desktop Outlook</strong>-এ অটো To+CC
+                    নিন।</em>
+                </div>
+              </div>
+
+              <!-- Collapsible Recipient & Subject Details Drawer -->
+              <div id="slideRecipientDetailsDrawer" class="dispatch-details-drawer" style="display: none;">
+                <div class="drawer-field">
+                  <label>📌 Subject Line (Auto-updates with selected month):</label>
+                  <input type="text" id="slideEmailSubjectInput" class="dispatch-input"
+                    value="BOM Observation report for October 2026" />
+                </div>
+                <div class="drawer-field">
+                  <label>🎯 To (6 Primary Walton Recipients):</label>
+                  <div class="dispatch-chips-container" id="slideEmailToChips"></div>
+                </div>
+                <div class="drawer-field">
+                  <label>👥 Cc (34 Walton Stakeholders):</label>
+                  <div class="dispatch-chips-container" id="slideEmailCcChips"></div>
+                </div>
+                <div style="display: flex; gap: 14px; margin-top: 4px; flex-wrap: wrap;">
+                  <a href="javascript:void(0)" onclick="window.openSlideReportOutlookWeb()"
+                    style="color: #38bdf8; font-size: 11.5px; text-decoration: underline; font-weight: 600;">
+                    🌐 Open in Outlook on the Web (Office 365)
+                  </a>
+                  <a href="javascript:void(0)" onclick="window.downloadSlideReportEml()"
+                    style="color: #38bdf8; font-size: 11.5px; text-decoration: underline; font-weight: 600;">
+                    📄 Download .eml Draft File
+                  </a>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer"
+        style="display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;">
+        <div style="font-size: 12px; color: #94a3b8;">
+          💡 <strong>Tip:</strong> High-resolution 16:9 widescreen format preserves all text, KPI numbers & charts
+          without blurriness.
+        </div>
+        <div style="display: flex; gap: 10px; flex-wrap: wrap;">
+          <button type="button" id="btnSlideZoomToggle" class="btn-secondary"
+            style="font-weight: 700; padding: 8px 14px;" onclick="window.toggleSlidePreviewZoom()">
+            🔍 100% Text Zoom
+          </button>
+          <button type="button" id="btnSlideCopyAgain" class="btn-primary"
+            style="background: linear-gradient(135deg, #0284c7, #2563eb); font-weight: 700; padding: 8px 16px;">
+            <span>📋</span> <span>Copy Image (Ctrl + V)</span>
+          </button>
+          <button type="button" id="btnSlideDownloadAgain" class="btn-secondary"
+            style="font-weight: 700; padding: 8px 16px;">
+            <span>⬇️</span> <span>Download PNG</span>
+          </button>
+          <button type="button" class="btn-cancel" onclick="window.closeSlideExportModal()">Close</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</body>
+
+</html>

@@ -1,0 +1,28 @@
+{
+  "ItemCode": "220260",
+  "ItemName": "IDU Left Side Packaging Styrofoam for 18K",
+  "Version": "",
+  "Org": "RAC",
+  "UnitCode": "202",
+  "BomId": "622589",
+  "RMCost": 25.51,
+  "FetchedAt": "2026-12-01 18:51:15",
+  "ActiveMonth": "November 2026",
+  "TotalRMCount": 1,
+  "Components": [
+    {
+      "SL": 1,
+      "MajorCategory": "",
+      "MinorCategory": "SFG ASM ST",
+      "RmCode": "113431",
+      "RmName": "Expandable Polystyrene (EPS Resin) B-SA /200BL/391S",
+      "UOM": "KG",
+      "Qty": 0.1525,
+      "Price": 175.259,
+      "Value": 26.7269975,
+      "Store": "SFG ASM ST",
+      "Locator": "POLYMR.N/A.SFG ASM ST"
+    }
+  ],
+  "ItemId": "514190"
+}
