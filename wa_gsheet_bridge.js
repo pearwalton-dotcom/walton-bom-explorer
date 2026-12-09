@@ -327,7 +327,10 @@ function handleRequest_(body) {
         const t = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
         const r = await fetch(u, Object.assign({}, opts, { signal: ctrl ? ctrl.signal : undefined }));
         if (t) clearTimeout(t);
-        if (r.ok) return await r.json();
+        const ct = (r.headers && r.headers.get('content-type')) || '';
+        if (r.ok || (ct.includes('application/json') && r.status < 500)) {
+          return await r.json();
+        }
       } catch (e) {
         lastErr = e;
       }
@@ -617,7 +620,8 @@ function handleRequest_(body) {
             </div>
             <div id="waLiveStatusText" style="font-size:12px; color:#475569; margin-bottom:8px; display:none;"></div>
             <div id="waQrBox" style="display:none; text-align:center; padding:12px; background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; margin-bottom:10px;">
-              <div style="font-size:12.5px; font-weight:700; color:#0f172a; margin-bottom:6px;">WhatsApp Linked Devices থেকে এই QR কোড স্ক্যান করুন:</div>
+              <div style="font-size:12.5px; font-weight:700; color:#0f172a; margin-bottom:4px;">WhatsApp Linked Devices থেকে এই QR কোড স্ক্যান করুন:</div>
+              <div style="font-size:11px; color:#0369a1; margin-bottom:8px;">🔓 যে স্ক্যান করবেন তার WhatsApp লগইন হবে — লগ-আউট না করা পর্যন্ত অন্য কেউ কানেক্ট করতে পারবে না।</div>
               <img id="waQrImg" src="" alt="WhatsApp QR" style="width:210px; height:210px; border:4px solid #ffffff; box-shadow:0 2px 10px rgba(0,0,0,0.12);">
             </div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
@@ -678,11 +682,21 @@ function handleRequest_(body) {
 
     document.getElementById('btnSaveTestGsheet').onclick = saveAndTestWebhook;
     document.getElementById('btnStartWaService').onclick = () => {
-      // If stuck on starting/loading/error/disconnected, restart cleanly instead of no-op
+      if (_lastWaStatus === 'connected') {
+        showWaNotificationToast('WhatsApp Locked', `Already locked to ${_lastWaUser}. Log out first before connecting another account.`, 'warn');
+        return;
+      }
       const needsRestart = ['starting', 'error', 'disconnected', 'loading', 'authenticating'].includes(_lastWaStatus);
       controlWa(needsRestart ? 'restart' : 'start');
     };
-    document.getElementById('btnLogoutWaService').onclick = () => controlWa('logout');
+    document.getElementById('btnLogoutWaService').onclick = () => {
+      if (_lastWaStatus === 'connected') {
+        if (!confirm(`Log out from "${_lastWaUser}" WhatsApp? After logging out, any new user can scan QR to log in.`)) return;
+        controlWa('logout');
+      } else {
+        controlWa('logout');
+      }
+    };
     document.getElementById('btnSaveWaGroup').onclick = saveWaGroup;
     document.getElementById('btnGrantFullOwnership').onclick = grantFullOwnership;
   }
@@ -731,56 +745,94 @@ function handleRequest_(body) {
   }
 
   async function refreshWaStatus() {
-    const badge = document.getElementById('waStatusBadge');
-    const qrBox = document.getElementById('waQrBox');
-    const qrImg = document.getElementById('waQrImg');
-    const linkedBanner = document.getElementById('waLinkedBanner');
-    const linkedText = document.getElementById('waLinkedBannerText');
-    const liveText = document.getElementById('waLiveStatusText');
-    const sel = document.getElementById('selWaGroup');
-    const logsBox = document.getElementById('waRecentLogs');
+      const badge = document.getElementById('waStatusBadge');
+      const btnStart = document.getElementById('btnStartWaService');
+      const btnLogout = document.getElementById('btnLogoutWaService');
+      const qrBox = document.getElementById('waQrBox');
+      const qrImg = document.getElementById('waQrImg');
+      const linkedBanner = document.getElementById('waLinkedBanner');
+      const linkedText = document.getElementById('waLinkedBannerText');
+      const liveText = document.getElementById('waLiveStatusText');
+      const sel = document.getElementById('selWaGroup');
+      const logsBox = document.getElementById('waRecentLogs');
 
     try {
       const res = await apiCall('/api/wa-status');
       const st = res.state || {};
       const status = st.status || (res.running ? 'starting' : 'stopped');
       const who = st.connectedUser || 'Connected';
+      const linkedEmail = (st.linkedByEmail || '').trim().toLowerCase();
+      const myEmail = (window.RBAC && window.RBAC.getUserEmail) ? window.RBAC.getUserEmail().trim().toLowerCase() : '';
+      const myName = (window.RBAC && window.RBAC.currentUser && window.RBAC.currentUser.name) || '';
       const prevStatus = _lastWaStatus;
       _lastWaStatus = status;
       _lastWaUser = who;
 
       updateHeaderWaButton(status, st);
 
-      // Fire visible notification when linking succeeds!
+      // Fire visible notification when linking succeeds or logs out!
       if (status === 'connected') {
+        // Claim initial email ownership if already connected from prior session & user is viewing on local/owner
+        if (!linkedEmail && myEmail && myEmail !== 'viewer@gmail.com' && window.RBAC && window.RBAC.isOwner && window.RBAC.isOwner()) {
+          apiCall('/api/wa-control', {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+            body: JSON.stringify({ action: 'claim_meta', callerEmail: myEmail, callerName: myName })
+          }).catch(() => {});
+        }
         const becameConnectedNow = prevStatus && prevStatus !== 'connected';
         const firstConnectNotice = !prevStatus && _notifiedConnectedForUser !== who && (st.message || '').length > 0;
         if (becameConnectedNow || (firstConnectNotice && _qrPollTimer)) {
           _notifiedConnectedForUser = who;
           const grpInfo = res.config && (res.config.whatsappGroupName || '').trim()
-            ? `Group "${res.config.whatsappGroupName}" → Google Sheet auto-sync is LIVE.`
-            : 'Listening for FG Code messages → Google Sheet auto-sync is LIVE.';
+            ? `Locked to ${who} • Group "${res.config.whatsappGroupName}" → Google Sheet LIVE.`
+            : `Locked to ${who} • Listening for FG Code messages.`;
           showWaNotificationToast(`WhatsApp Linked (${who})!`, grpInfo, 'success');
           if (typeof window.Notification !== 'undefined' && Notification.permission === 'granted') {
             try { new Notification(`WhatsApp Linked (${who})`, { body: grpInfo }); } catch (e) {}
           }
         }
-      } else if (status === 'qr_ready' || status === 'stopped' || status === 'disconnected') {
-        _notifiedConnectedForUser = '';
+      } else {
+        if (prevStatus === 'connected' && (status === 'logged_out' || status === 'qr_ready')) {
+          showWaNotificationToast('WhatsApp Logged Out', 'Session unlocked. Fresh QR code is ready for the next user to scan.', 'info');
+        }
+        if (status === 'qr_ready' || status === 'stopped' || status === 'disconnected' || status === 'logged_out') {
+          _notifiedConnectedForUser = '';
+        }
       }
 
       if (!badge) return;
 
+      // Single-User Exclusive Lock controls
+      const canLogout = !linkedEmail || (myEmail && linkedEmail === myEmail);
       if (status === 'connected') {
-        badge.textContent = `🟢 Connected (${who})`;
+        badge.textContent = `🔒 Connected & Locked (${who})`;
         badge.style.background = '#dcfce7';
         badge.style.color = '#15803d';
+        if (btnStart) btnStart.style.display = 'none';
+        if (btnLogout) {
+          btnLogout.style.display = 'inline-flex';
+          if (canLogout) {
+            btnLogout.disabled = false;
+            btnLogout.textContent = '🚪 Log Out WhatsApp';
+            btnLogout.style.opacity = '1';
+            btnLogout.style.cursor = 'pointer';
+            btnLogout.title = 'Log out from this WhatsApp so another user can connect';
+          } else {
+            btnLogout.disabled = true;
+            btnLogout.textContent = `🔒 Locked (${linkedEmail})`;
+            btnLogout.style.opacity = '0.6';
+            btnLogout.style.cursor = 'not-allowed';
+            btnLogout.title = `Locked to ${who} (${linkedEmail}). Only they can log out (or via WhatsApp phone Linked Devices).`;
+          }
+        }
         if (qrBox) qrBox.style.display = 'none';
         if (linkedBanner) {
           linkedBanner.style.display = 'flex';
           if (linkedText) {
             const grpCount = Array.isArray(st.groups) ? st.groups.length : 0;
-            linkedText.textContent = `WhatsApp Successfully Linked (${who})!${grpCount ? ` ${grpCount} groups ready —` : ''} Worker FG messages will auto-update Google Sheet.`;
+            const ownerTag = linkedEmail ? ` (${linkedEmail})` : '';
+            linkedText.textContent = `Linked & Locked to ${who}${ownerTag}!${grpCount ? ` ${grpCount} groups ready —` : ''} Until logged out (from WhatsApp phone or Log Out button), nobody else can connect.`;
           }
         }
         if (liveText) liveText.style.display = 'none';
@@ -788,6 +840,8 @@ function handleRequest_(body) {
         badge.textContent = '📷 Scan QR Code';
         badge.style.background = '#fef3c7';
         badge.style.color = '#b45309';
+        if (btnStart) { btnStart.style.display = 'inline-flex'; btnStart.textContent = '▶ Start / Connect'; }
+        if (btnLogout) { btnLogout.style.display = 'inline-flex'; btnLogout.disabled = false; btnLogout.style.opacity = '1'; btnLogout.textContent = '🔄 Refresh QR'; }
         if (qrImg) qrImg.src = st.qrDataUrl;
         if (qrBox) qrBox.style.display = 'block';
         if (linkedBanner) linkedBanner.style.display = 'none';
@@ -800,6 +854,8 @@ function handleRequest_(body) {
         badge.textContent = status === 'authenticating' ? '🔐 Verifying Link...' : `⏳ Syncing${pct}...`;
         badge.style.background = '#e0f2fe';
         badge.style.color = '#0369a1';
+        if (btnStart) btnStart.style.display = 'none';
+        if (btnLogout) { btnLogout.style.display = 'inline-flex'; btnLogout.disabled = false; btnLogout.style.opacity = '1'; btnLogout.textContent = 'Cancel / Reset'; }
         if (qrBox) qrBox.style.display = 'none';
         if (linkedBanner) linkedBanner.style.display = 'none';
         if (liveText) {
@@ -807,9 +863,11 @@ function handleRequest_(body) {
           liveText.style.display = 'block';
         }
       } else {
-        badge.textContent = res.running ? `⏳ ${status}` : '⚪ Stopped (Click Start)';
+        badge.textContent = status === 'logged_out' ? '🔓 Logged Out — Preparing QR...' : (res.running ? `⏳ ${status}` : '⚪ Stopped (Click Start)');
         badge.style.background = status === 'error' ? '#fee2e2' : '#e2e8f0';
         badge.style.color = status === 'error' ? '#b91c1c' : '#334155';
+        if (btnStart) { btnStart.style.display = 'inline-flex'; btnStart.textContent = '▶ Start / Connect'; }
+        if (btnLogout) { btnLogout.style.display = 'inline-flex'; btnLogout.disabled = false; btnLogout.style.opacity = '1'; btnLogout.textContent = '🔄 Fresh QR'; }
         if (qrBox) qrBox.style.display = 'none';
         if (linkedBanner) linkedBanner.style.display = 'none';
         if (liveText && st.message) {
@@ -855,21 +913,29 @@ function handleRequest_(body) {
   async function controlWa(action) {
     const badge = document.getElementById('waStatusBadge');
     const liveText = document.getElementById('waLiveStatusText');
+    const callerEmail = (window.RBAC && window.RBAC.getUserEmail) ? window.RBAC.getUserEmail() : '';
+    const callerName = (window.RBAC && window.RBAC.currentUser && window.RBAC.currentUser.name) || '';
+
     if (badge) {
-      badge.textContent = action === 'logout' ? '🔄 Resetting QR...' : '⚡ Connecting Fast...';
+      badge.textContent = action === 'logout' ? '🚪 Logging Out...' : '⚡ Connecting Fast...';
       badge.style.background = '#e0f2fe';
       badge.style.color = '#0369a1';
     }
     if (liveText) {
-      liveText.textContent = action === 'logout' ? 'Clearing session and generating fresh QR...' : 'Starting fast WhatsApp Web session...';
+      liveText.textContent = action === 'logout' ? 'Logging out from WhatsApp & preparing fresh QR...' : 'Starting fast WhatsApp Web session...';
       liveText.style.display = 'block';
     }
     try {
-      await apiCall('/api/wa-control', {
+      const res = await apiCall('/api/wa-control', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-        body: JSON.stringify({ action })
+        body: JSON.stringify({ action, callerEmail, callerName })
       });
+      if (res && res.ok === false && res.error) {
+        showWaNotificationToast('WhatsApp Locked', res.error, 'warn');
+        refreshWaStatus();
+        return;
+      }
       setTimeout(refreshWaStatus, 800);
       setTimeout(refreshWaStatus, 2200);
     } catch (e) {
