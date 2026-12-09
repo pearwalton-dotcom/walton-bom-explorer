@@ -958,7 +958,7 @@ function handleRequest_(body) {
 
     refreshWaStatus();
     if (_qrPollTimer) clearInterval(_qrPollTimer);
-    _qrPollTimer = setInterval(refreshWaStatus, 4000);
+    _qrPollTimer = setInterval(refreshWaStatus, 1200);
   }
 
   function closeModal() {
@@ -970,6 +970,27 @@ function handleRequest_(body) {
     }
   }
 
+  function startBackgroundStatusWatcher() {
+    if (_bgWatchTimer) clearInterval(_bgWatchTimer);
+    // Initial check after dashboard finishes painting
+    setTimeout(() => { refreshWaStatus(); }, 800);
+    _bgWatchTimer = setInterval(() => {
+      if (_qrPollTimer) return; // Modal already polls fast at 1200ms
+      const inTransition = ['qr_ready', 'authenticating', 'loading', 'starting'].includes(_lastWaStatus);
+      if (inTransition || !_lastWaStatus) {
+        refreshWaStatus();
+      }
+    }, 2500);
+  }
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', startBackgroundStatusWatcher);
+    } else {
+      startBackgroundStatusWatcher();
+    }
+  }
+
   window.WaltonGsheetBridge = {
     openModal,
     closeModal,
@@ -978,6 +999,8 @@ function handleRequest_(body) {
     buildRowPayloadFromObs,
     isAutoReportSyncEnabled,
     isAutoMailSyncEnabled,
-    getCachedWebhookUrl
+    getCachedWebhookUrl,
+    refreshWaStatus,
+    showWaNotificationToast
   };
 })(window);
