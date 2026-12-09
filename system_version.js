@@ -1,24 +1,46 @@
 /**
  * Walton BOM Explorer - Autonomous Dynamic Version Serial Tracker
- * Automatically detects and displays the live build serial without any popup modals.
+ * Automatically detects and displays the live sequential version (v4.8 -> v4.9 -> v5.0...)
+ * across localhost, file://, and live GitHub Pages without popup modals.
  */
 (function() {
   'use strict';
 
-  let currentSerial = 'WBOM-20261016.1806';
+  let currentSerial = 'WBOM-20261209.1326';
   let currentVersion = '4.8';
 
   async function fetchSystemVersion() {
+    if (window.location && window.location.protocol === 'file:') {
+      return;
+    }
+    const host = (window.location && window.location.hostname) || '';
+    const isLocalServer = host === 'localhost' || host === '127.0.0.1';
+    const ts = Date.now();
+
+    if (isLocalServer) {
+      try {
+        const res = await fetch(`/api/system-version?_t=${ts}`, { cache: 'no-store' });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.buildSerial) currentSerial = data.buildSerial;
+          if (data.version) currentVersion = String(data.version);
+          updateSerialUI();
+          return;
+        }
+      } catch (e) {}
+    }
+
+    // Works on GitHub Pages (https://...) and static mirrors with live cache-busting
     try {
-      const res = await fetch('/api/system-version', { cache: 'no-store' });
-      if (res.ok) {
-        const data = await res.json();
-        if (data.buildSerial) currentSerial = data.buildSerial;
-        if (data.version) currentVersion = data.version;
+      const resStatic = await fetch(`version_state.json?_t=${ts}`, { cache: 'no-store' });
+      if (resStatic.ok) {
+        const sData = await resStatic.json();
+        if (sData.buildSerial) currentSerial = sData.buildSerial;
+        if (sData.version) currentVersion = String(sData.version);
         updateSerialUI();
       }
     } catch (e) {
-      // Offline fallback
+      // Offline fallback keeps embedded currentVersion
     }
   }
 
@@ -60,13 +82,14 @@
 
   window.WaltonSystemVersion = {
     fetch: fetchSystemVersion,
+    getVersion: () => currentVersion,
     getSerial: () => currentSerial
   };
 
   document.addEventListener('DOMContentLoaded', () => {
     initVersionDisplay();
     fetchSystemVersion();
-    // Re-check periodically to auto-advance serial upon modifications
+    // Re-check periodically to auto-advance version live upon updates
     setInterval(fetchSystemVersion, 30000);
   });
 })();
