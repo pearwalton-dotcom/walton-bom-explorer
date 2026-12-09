@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Walton BOM Explorer - Autonomous Dynamic Version Serial Tracker
  * Automatically detects and displays the live sequential version (v4.8 -> v4.9 -> v5.0...)
  * across localhost, file://, and live GitHub Pages without popup modals.
@@ -6,8 +6,8 @@
 (function() {
   'use strict';
 
-  let currentSerial = 'WBOM-20261209.1326';
-  let currentVersion = '4.8';
+  let currentSerial = 'WBOM-20261209.1329';
+  let currentVersion = '4.9';
 
   async function fetchSystemVersion() {
     if (window.location && window.location.protocol === 'file:') {
