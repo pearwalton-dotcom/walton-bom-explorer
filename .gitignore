@@ -20,6 +20,8 @@ scratch/
 boms/.boms_hashes.json
 
 # Local Windows server, docs & automation scripts
+wa_listener/
+gsheet_sync_config.json
 *.md
 *.ps1
 *.bat
