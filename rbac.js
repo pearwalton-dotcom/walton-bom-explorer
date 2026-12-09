@@ -711,12 +711,248 @@
       this.fetchPendingRequests();
     },
 
+    buildLocalPresenceEntry: function() {
+      const act = this.detectCurrentActivity();
+      const email = this.getUserEmail();
+      const name = (this.currentUser && this.currentUser.name) || (email ? email.split('@')[0] : 'Viewer');
+      return {
+        sessionId: this.getSessionId(),
+        email: email,
+        name: name,
+        role: this.isOwner() ? 'owner' : 'viewer',
+        avatarUrl: (this.currentUser && this.currentUser.avatarUrl) || '',
+        tab: act.tab,
+        page: act.page,
+        currentActivity: act.currentActivity,
+        isOperating: act.isOperating,
+        lastSeenSec: 0,
+        tabCount: 1
+      };
+    },
+
+    buildAvatarCircleHtml: function(user, sizeClass) {
+      const initials = this.escapeHtml(this.getInitials(user.name, user.email));
+      const bg = this.getAvatarColor(user.email);
+      const av = (user.avatarUrl || '').trim();
+      const dotCls = user.isOperating ? 'operating' : 'viewing';
+      const isLg = sizeClass === 'lg';
+      if (av) {
+        return `
+          <span class="${isLg ? 'active-user-avatar-lg' : 'live-user-avatar-wrap'}" style="background:${bg};">
+            <img src="${this.escapeHtml(av)}" alt="${initials}" class="live-user-avatar-img"
+              onerror="this.style.display='none'; if(this.nextElementSibling) this.nextElementSibling.style.display='inline-flex';" />
+            <span style="display:none; width:100%; height:100%; align-items:center; justify-content:center;">${initials}</span>
+            ${isLg ? '' : `<span class="live-user-status-dot ${dotCls}" title="${user.isOperating ? 'Actively Operating' : 'Viewing'}"></span>`}
+          </span>
+        `;
+      }
+      return `
+        <span class="${isLg ? 'active-user-avatar-lg' : 'live-user-avatar-wrap'}" style="background:${bg};">
+          <span>${initials}</span>
+          ${isLg ? '' : `<span class="live-user-status-dot ${dotCls}" title="${user.isOperating ? 'Actively Operating' : 'Viewing'}"></span>`}
+        </span>
+      `;
+    },
+
+    renderLiveUsersBar: function(users) {
+      const list = Array.isArray(users) && users.length > 0 ? users : [this.buildLocalPresenceEntry()];
+      this.activeUsers = list;
+
+      const countEl = document.getElementById('liveUsersCountText');
+      const chipsEl = document.getElementById('liveUsersChips');
+      if (countEl) {
+        countEl.textContent = `LIVE ${list.length}`;
+      }
+      if (chipsEl) {
+        const visible = list.slice(0, 2);
+        const remaining = list.length - visible.length;
+        const chipsHtml = visible.map(u => {
+          const opState = u.isOperating ? 'operating' : 'viewing';
+          const stateTag = u.isOperating ? '⚡' : '👁️';
+          const tip = `${u.name || ''} (${u.email || ''}) — ${u.currentActivity || 'Viewing'} [${u.role || 'viewer'}]`;
+          return `
+            <div class="live-user-chip ${opState}" title="${this.escapeHtml(tip)}">
+              ${this.buildAvatarCircleHtml(u, 'sm')}
+              <div class="live-user-text-meta">
+                <span class="live-user-name-line">${stateTag} ${this.escapeHtml(u.name || 'User')}</span>
+                <span class="live-user-email-line">${this.escapeHtml(u.email || '')}</span>
+              </div>
+            </div>
+          `;
+        }).join('');
+        const moreHtml = remaining > 0 ? `<span class="live-users-more-pill">+${remaining} online</span>` : '';
+        chipsEl.innerHTML = chipsHtml + moreHtml;
+      }
+
+      const modal = document.getElementById('activeUsersModal');
+      if (modal && modal.classList.contains('active')) {
+        this.renderActiveUsersModalList(list);
+      }
+    },
+
+    renderActiveUsersModalList: function(users) {
+      const box = document.getElementById('activeUsersModalList');
+      if (!box) return;
+      const list = Array.isArray(users) ? users : this.activeUsers;
+      if (!list || list.length === 0) {
+        box.innerHTML = '<div style="color:#94a3b8; font-size:12.5px; padding:12px;">No active viewers detected.</div>';
+        return;
+      }
+      box.innerHTML = list.map(u => {
+        const isSelf = (u.email || '').toLowerCase() === this.getUserEmail();
+        const roleCls = (u.role === 'owner') ? 'owner' : 'viewer';
+        const opBadge = u.isOperating
+          ? '<span style="color:#4ade80; font-weight:700; font-size:11px;">⚡ Operating Now</span>'
+          : '<span style="color:#38bdf8; font-weight:600; font-size:11px;">👁️ Viewing</span>';
+        const seenStr = (typeof u.lastSeenSec === 'number' && u.lastSeenSec > 5) ? `${u.lastSeenSec}s ago` : 'Live now';
+        return `
+          <div class="active-user-detail-card">
+            <div class="active-user-detail-left">
+              ${this.buildAvatarCircleHtml(u, 'lg')}
+              <div style="min-width:0;">
+                <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                  <strong style="font-size:13.5px; color:#f8fafc;">${this.escapeHtml(u.name || 'User')}</strong>
+                  <span class="active-user-role-tag ${roleCls}">${roleCls}</span>
+                  ${isSelf ? '<span style="font-size:10px; font-weight:800; color:#38bdf8;">(YOU)</span>' : ''}
+                </div>
+                <div style="font-size:12px; color:#93c5fd; word-break:break-all;">${this.escapeHtml(u.email || '')}</div>
+                <div style="font-size:11px; color:#94a3b8; margin-top:2px;">${this.escapeHtml(u.currentActivity || u.tab || 'BOM Dashboard')}${u.tabCount > 1 ? ` • ${u.tabCount} tabs` : ''}</div>
+              </div>
+            </div>
+            <div style="text-align:right; flex-shrink:0;">
+              <div>${opBadge}</div>
+              <div style="font-size:10.5px; color:#64748b; margin-top:3px;">${seenStr}</div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    },
+
+    openActiveUsersModal: function() {
+      const modal = document.getElementById('activeUsersModal');
+      if (!modal) return;
+      modal.classList.add('active');
+      this.renderActiveUsersModalList(this.activeUsers);
+      this.sendPresenceHeartbeat(true).catch(() => {});
+    },
+
+    closeActiveUsersModal: function() {
+      const modal = document.getElementById('activeUsersModal');
+      if (modal) modal.classList.remove('active');
+    },
+
+    sendPresenceHeartbeat: async function(forceOperating) {
+      if (!this.currentUser) return;
+      const act = this.detectCurrentActivity();
+      const payload = {
+        sessionId: this.getSessionId(),
+        email: this.getUserEmail(),
+        name: this.currentUser.name || '',
+        role: this.isOwner() ? 'owner' : 'viewer',
+        avatarUrl: this.currentUser.avatarUrl || '',
+        tab: act.tab,
+        page: act.page,
+        isOperating: Boolean(forceOperating || act.isOperating),
+        currentActivity: act.currentActivity
+      };
+      try {
+        const res = await fetch(this.getApiUrl('/api/presence/heartbeat'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data && Array.isArray(data.users)) {
+            const selfEmail = this.getUserEmail();
+            const me = data.users.find(u => (u.email || '').toLowerCase() === selfEmail);
+            if (me && me.avatarUrl && !this.currentUser.avatarUrl) {
+              this.currentUser.avatarUrl = me.avatarUrl;
+              try { localStorage.setItem(STORAGE_KEY, JSON.stringify(this.currentUser)); } catch (e) {}
+              this.applyPermissions();
+            }
+            this.renderLiveUsersBar(data.users);
+            return;
+          }
+        }
+      } catch (e) {}
+      this.renderLiveUsersBar([this.buildLocalPresenceEntry()]);
+    },
+
+    updateLoginAvatarPreview: function(avatarUrl, name, email) {
+      const box = document.getElementById('loginAvatarPreview');
+      if (!box) return;
+      const av = (avatarUrl || '').trim();
+      const initials = this.escapeHtml(this.getInitials(name, email));
+      box.style.background = this.getAvatarColor(email);
+      if (av) {
+        box.innerHTML = `<img src="${this.escapeHtml(av)}" alt="${initials}" onerror="this.remove();" />`;
+      } else {
+        box.textContent = initials;
+      }
+    },
+
+    handleAvatarFileSelect: function(fileInput) {
+      const file = fileInput && fileInput.files && fileInput.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = (ev) => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = 96;
+          canvas.height = 96;
+          const ctx = canvas.getContext('2d');
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, 96, 96);
+          const compactDataUrl = canvas.toDataURL('image/jpeg', 0.82);
+          this._pendingAvatarUrl = compactDataUrl;
+          const urlInp = document.getElementById('loginAvatarUrlInput');
+          if (urlInp) urlInp.value = '(Uploaded Photo Ready)';
+          const nameInp = document.getElementById('loginNameInput');
+          const emailInp = document.getElementById('loginGmailInput');
+          this.updateLoginAvatarPreview(compactDataUrl, nameInp && nameInp.value, emailInp && emailInp.value);
+        };
+        img.src = ev.target.result;
+      };
+      reader.readAsDataURL(file);
+    },
+
+    previewAvatarUrl: function(val) {
+      const clean = (val || '').trim();
+      if (clean === '(Uploaded Photo Ready)') return;
+      this._pendingAvatarUrl = clean;
+      const nameInp = document.getElementById('loginNameInput');
+      const emailInp = document.getElementById('loginGmailInput');
+      this.updateLoginAvatarPreview(clean, nameInp && nameInp.value, emailInp && emailInp.value);
+    },
+
+    clearSelectedAvatar: function() {
+      this._pendingAvatarUrl = '';
+      const urlInp = document.getElementById('loginAvatarUrlInput');
+      const fileInp = document.getElementById('loginAvatarFile');
+      if (urlInp) urlInp.value = '';
+      if (fileInp) fileInp.value = '';
+      const nameInp = document.getElementById('loginNameInput');
+      const emailInp = document.getElementById('loginGmailInput');
+      this.updateLoginAvatarPreview('', nameInp && nameInp.value, emailInp && emailInp.value);
+    },
+
     openLoginSwitchModal: function() {
       const modal = document.getElementById('rbacLoginModal');
       if (!modal) return;
       const input = document.getElementById('loginGmailInput');
-      if (input && this.currentUser) {
-        input.value = this.currentUser.email !== 'viewer@gmail.com' ? this.currentUser.email : '';
+      const nameInp = document.getElementById('loginNameInput');
+      const avInp = document.getElementById('loginAvatarUrlInput');
+      this._pendingAvatarUrl = undefined;
+      if (this.currentUser) {
+        if (input) input.value = this.currentUser.email !== 'viewer@gmail.com' ? this.currentUser.email : '';
+        if (nameInp) nameInp.value = this.currentUser.name || '';
+        const curAv = this.currentUser.avatarUrl || '';
+        if (avInp) avInp.value = curAv.startsWith('data:') ? '(Uploaded Photo Ready)' : curAv;
+        this.updateLoginAvatarPreview(curAv, this.currentUser.name, this.currentUser.email);
       }
       modal.classList.add('active');
     },
@@ -728,6 +964,7 @@
 
     switchUser: async function() {
       const input = document.getElementById('loginGmailInput');
+      const nameInp = document.getElementById('loginNameInput');
       const email = input ? input.value.trim().toLowerCase() : '';
 
       if (!email || !email.includes('@')) {
@@ -738,13 +975,27 @@
 
       // Check whether this email is an authorized owner
       const isOwner = this.isOwnerEmail(email);
-      const name = (email === 'pearwalton@gmail.com') ? 'Pear (You)' :
+      const customName = nameInp ? nameInp.value.trim() : '';
+      const name = customName ||
+                   ((email === 'pearwalton@gmail.com') ? 'Pear (You)' :
+                   (email === 'pearul54636@gmail.com') ? 'Md. Pearul Islam' :
                    (email === 'kamrulkuet50@gmail.com') ? 'Kamrul' :
-                   (email === 'nazrulwalton769@gmail.com') ? 'Nazrul' : email.split('@')[0];
+                   (email === 'nazrulwalton769@gmail.com') ? 'Nazrul' : email.split('@')[0]);
+
+      const clearAvatar = this._pendingAvatarUrl === '';
+      let avatarUrl = '';
+      if (!clearAvatar) {
+        if (typeof this._pendingAvatarUrl === 'string' && this._pendingAvatarUrl.length > 0) {
+          avatarUrl = this._pendingAvatarUrl;
+        } else if (this.currentUser && (this.currentUser.email || '').toLowerCase() === email && this.currentUser.avatarUrl) {
+          avatarUrl = this.currentUser.avatarUrl;
+        }
+      }
 
       this.currentUser = {
         email: email,
         name: name,
+        avatarUrl: avatarUrl,
         role: isOwner ? 'owner' : 'viewer',
         isOwner: isOwner
       };
@@ -753,19 +1004,35 @@
       this.applyPermissions();
       this.closeLoginSwitchModal();
 
+      // Save Name & Avatar to server profile store so all live viewers see it
+      try {
+        const profRes = await fetch(this.getApiUrl('/api/rbac/profile'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email, name, avatarUrl, clearAvatar })
+        });
+        if (profRes.ok) {
+          const pd = await profRes.json();
+          if (pd && pd.profile && pd.profile.avatarUrl && !this.currentUser.avatarUrl && !clearAvatar) {
+            this.currentUser.avatarUrl = pd.profile.avatarUrl;
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(this.currentUser));
+            this.applyPermissions();
+          }
+        }
+      } catch (e) {}
+
       if (typeof showToast === 'function') {
         showToast(isOwner 
           ? `👑 Welcome Owner: ${name} (${email})! All features unlocked.` 
-          : `👁️ Active Profile: ${email} (Viewer mode — Owner approval required)`
+          : `👁️ Active Profile: ${name} (${email}) — Live in Header`
         );
       }
 
-      // Immediately synchronize and verify role with backend authority
+      // Immediately synchronize role & broadcast live presence
       try {
         await this.syncWithBackend();
-      } catch (e) {
-        // Safe offline/cross-port fallback
-      }
+      } catch (e) {}
+      this.sendPresenceHeartbeat(true).catch(() => {});
 
       if (this.isOwner()) {
         this.fetchPendingRequests().catch(() => {});
@@ -773,11 +1040,12 @@
     },
 
     logoutToViewer: function() {
-      this.currentUser = { email: 'viewer@gmail.com', name: 'Guest Viewer', role: 'viewer', isOwner: false };
+      this.currentUser = { email: 'viewer@gmail.com', name: 'Guest Viewer', avatarUrl: '', role: 'viewer', isOwner: false };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.currentUser));
       this.applyPermissions();
       this.closeLoginSwitchModal();
       this.closeOwnerManagementModal();
+      this.sendPresenceHeartbeat(true).catch(() => {});
       if (typeof showToast === 'function') {
         showToast('Switched to default Viewer role.');
       }
