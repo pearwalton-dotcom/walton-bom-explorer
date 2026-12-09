@@ -5538,6 +5538,37 @@ Outdoor version : 2326
     if (btnOpenInOutlook) btnOpenInOutlook.addEventListener('click', openInOutlookClient);
     if (btnSelectEmailContent) btnSelectEmailContent.addEventListener('click', selectEmailContent);
 
+    const btnSyncFloorToSheet = document.getElementById('btnSyncFloorToSheet');
+    if (btnSyncFloorToSheet) {
+      btnSyncFloorToSheet.addEventListener('click', () => pushFloorObservationToGoogleSheet(true));
+    }
+
+    const btnMarkMailedInSheet = document.getElementById('btnMarkMailedInSheet');
+    if (btnMarkMailedInSheet) {
+      btnMarkMailedInSheet.addEventListener('click', async () => {
+        if (!window.WaltonGsheetBridge || !selectedItem || !currentFloorObsData) return;
+        const subject = riEmailSubject && riEmailSubject.value.trim() ? riEmailSubject.value.trim() : buildRiEmailSubject();
+        const res = await window.WaltonGsheetBridge.markMailedInSheet(selectedItem, currentFloorObsData, subject);
+        if (emailCopiedFeedback) {
+          emailCopiedFeedback.style.display = 'inline-block';
+          if (res && res.ok) {
+            emailCopiedFeedback.style.background = '#f0fdf4';
+            emailCopiedFeedback.style.border = '1.5px solid #22c55e';
+            emailCopiedFeedback.style.color = '#15803d';
+            emailCopiedFeedback.innerHTML = '✓ <strong>Sheet Updated:</strong> Mail Subject, Mail Date &amp; <strong>Send from Software</strong> saved!';
+          } else if (res && res.notConfigured) {
+            window.WaltonGsheetBridge.openModal();
+          } else {
+            emailCopiedFeedback.style.background = '#fef2f2';
+            emailCopiedFeedback.style.border = '1.5px solid #ef4444';
+            emailCopiedFeedback.style.color = '#b91c1c';
+            emailCopiedFeedback.textContent = '⚠️ Sheet update failed: ' + ((res && res.error) || 'Unknown error');
+          }
+          setTimeout(() => { emailCopiedFeedback.style.display = 'none'; }, 7000);
+        }
+      });
+    }
+
     // Owners & System Status Modal
     const ownersModal = document.getElementById('ownersModal');
     const btnOwnersStatus = document.getElementById('btnOwnersStatus');
