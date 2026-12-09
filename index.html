@@ -31,7 +31,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="styles.css?v=20261209_05">
+  <link rel="stylesheet" href="styles.css?v=20261209_08">
   <!-- Chart.js and Plugins (Local Offline Bundle) -->
   <script src="lib/chart.umd.min.js"></script>
   <script src="lib/chartjs-plugin-datalabels.min.js"></script>
@@ -60,7 +60,7 @@
       <div class="main-bar-brand-pill" title="Walton BOM Intelligence & Verification System">
         <span class="main-bar-brand-dot"></span>
         <span class="main-bar-brand-name">WALTON BOM INTELLIGENCE</span>
-        <span id="systemBuildBadge" class="dynamic-version-serial">v6.0</span>
+        <span id="systemBuildBadge" class="dynamic-version-serial">v6.1</span>
       </div>
 
       <div class="header-telemetry-cluster">
@@ -106,7 +106,8 @@
 
         <!-- RBAC Role Pill & Session Controller -->
         <div id="rbacUserBadge" class="rbac-role-badge owner" onclick="window.RBAC.openUserModal()"
-          title="Current Access Role. Click to manage permissions or switch user.">
+          title="Current Access Role. Click to manage permissions, Gmail photo, or switch user.">
+          <span id="rbacHeaderAvatarWrap" class="rbac-avatar-circle-wrap" style="display:none;"><img id="rbacHeaderAvatarImg" src="" alt="User" class="rbac-avatar-circle-img" /></span>
           <span class="rbac-role-icon" id="rbacRoleIcon">👑</span>
           <div class="rbac-role-info">
             <span class="rbac-role-title" id="rbacRoleTitle">OWNER</span>
@@ -1472,12 +1473,12 @@
   <script src="bom_data.js?v=20261206_03"></script>
   <script src="rm_where_used_data.js?v=20261207_06"></script>
   <script src="ebs_daily_bom_data.js?v=20260926_01"></script>
-  <script src="rbac.js?v=20261115_01"></script>
+  <script src="rbac.js?v=20261209_08"></script>
   <script src="app.js?v=20261208_04"></script>
   <script src="page2_daily_tracking.js?v=20261121_01"></script>
   <script src="monthly_bom_notifier.js?v=20261208_01"></script>
   <script src="system_version.js?v=20261209_04"></script>
-  <script src="wa_gsheet_bridge.js?v=20261209_07"></script>
+  <script src="wa_gsheet_bridge.js?v=20261209_08"></script>
 
   <!-- Immediate Initial Render Safety Execution -->
   <script>
@@ -2200,10 +2201,27 @@
       </div>
       <div class="share-modal-body">
         <p class="share-modal-desc">
-          Enter your authorized Gmail address below. If your email is on the Owner list, your session will
-          automatically
-          unlock full Owner privileges. Otherwise, you will continue with standard Viewer access.
+          Enter your Name, Gmail Address, and Profile Picture (if any). Everyone viewing the dashboard will see your
+          live status, name, Gmail, and circular photo in the top header bar.
         </p>
+
+        <div style="display:flex; align-items:center; gap:14px; margin-bottom:12px; padding:10px; border-radius:10px; background:rgba(15,23,42,0.45); border:1px solid rgba(148,163,184,0.22);">
+          <div id="loginAvatarPreview" class="active-user-avatar-lg">?</div>
+          <div style="flex:1; min-width:0;">
+            <div style="font-size:12px; font-weight:700; color:#e2e8f0; margin-bottom:4px;">Gmail / Profile Picture (Circle Frame)</div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <label for="loginAvatarFile" style="background:#0284c7; color:#ffffff; padding:4px 10px; border-radius:6px; font-size:11.5px; font-weight:700; cursor:pointer;">📷 Upload Photo</label>
+              <input type="file" id="loginAvatarFile" accept="image/*" style="display:none;" onchange="window.RBAC.handleAvatarFileSelect(this)" />
+              <button type="button" onclick="window.RBAC.clearSelectedAvatar()" style="background:rgba(255,255,255,0.08); border:1px solid rgba(255,255,255,0.2); color:#cbd5e1; padding:4px 9px; border-radius:6px; font-size:11px; cursor:pointer;">Reset</button>
+            </div>
+            <input type="text" id="loginAvatarUrlInput" class="req-form-input" placeholder="Or paste Google/Gmail photo URL (optional)" style="margin-top:6px; padding:5px 8px; font-size:11.5px;" oninput="window.RBAC.previewAvatarUrl(this.value)" />
+          </div>
+        </div>
+
+        <div class="req-form-group" style="margin-bottom:10px;">
+          <label for="loginNameInput">Your Full Name:</label>
+          <input type="text" id="loginNameInput" class="req-form-input" placeholder="e.g. Md. Pearul Islam" />
+        </div>
 
         <div class="req-form-group">
           <label for="loginGmailInput">Your Gmail Address:</label>
@@ -2215,8 +2233,38 @@
           style="background: transparent; border: 1px solid rgba(255,255,255,0.2); color: #cbd5e1; padding: 6px 12px; font-size: 12px; cursor: pointer; border-radius: 6px;">Stay
           as Viewer</button>
         <button type="button" onclick="window.RBAC.switchUser()"
-          style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: #ffffff; border: none; padding: 7px 18px; font-size: 12.5px; font-weight: 700; cursor: pointer; border-radius: 6px;">Sign
-          In / Switch</button>
+          style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); color: #ffffff; border: none; padding: 7px 18px; font-size: 12.5px; font-weight: 700; cursor: pointer; border-radius: 6px;">Save Profile &amp; Sign In</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- LIVE ACTIVE DASHBOARD USERS & OPERATORS MODAL -->
+  <div id="activeUsersModal" class="share-modal-overlay"
+    onclick="if(event.target === this) window.RBAC.closeActiveUsersModal()">
+    <div class="share-modal-card" style="max-width: 660px;">
+      <div class="share-modal-header">
+        <div class="share-modal-title">
+          <span>🟢</span>
+          <span>Live Dashboard Viewers &amp; Active Operators</span>
+        </div>
+        <button type="button" class="share-modal-close-btn"
+          onclick="window.RBAC.closeActiveUsersModal()">&times;</button>
+      </div>
+      <div class="share-modal-body" style="max-height: 70vh; overflow-y: auto;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+          <div style="font-size:12px; color:#94a3b8;">
+            Real-time list of everyone currently viewing or operating this dashboard.
+          </div>
+          <button type="button" onclick="window.RBAC.closeActiveUsersModal(); window.RBAC.openLoginSwitchModal();"
+            style="background:linear-gradient(135deg,#0284c7,#0369a1); color:#ffffff; border:none; padding:5px 12px; border-radius:6px; font-size:11.5px; font-weight:700; cursor:pointer;">
+            📷 Edit My Profile / Photo
+          </button>
+        </div>
+        <div id="activeUsersModalList" class="active-users-modal-list"></div>
+      </div>
+      <div class="share-modal-footer">
+        <button type="button" onclick="window.RBAC.closeActiveUsersModal()"
+          style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; padding: 6px 18px; font-size: 12px; cursor: pointer; border-radius: 6px; font-weight: 600;">Close</button>
       </div>
     </div>
   </div>
