@@ -2491,6 +2491,48 @@ Outdoor version : 2326
     renderRelatedVersions();
     renderBomTable();
     try { renderRiEmailPreview(); } catch (e) { }
+
+    // Option B: Auto-sync parsed 1-row observation to Google Sheet if configured & enabled
+    if (window.WaltonGsheetBridge && window.WaltonGsheetBridge.isAutoReportSyncEnabled()) {
+      pushFloorObservationToGoogleSheet(false);
+    }
+  }
+
+  async function pushFloorObservationToGoogleSheet(manualTrigger = false) {
+    if (!window.WaltonGsheetBridge || !selectedItem || !currentFloorObsData) {
+      if (manualTrigger) alert('Please generate a floor deviation report first.');
+      return;
+    }
+    const statusEl = document.getElementById('floorSheetSyncStatus');
+    if (statusEl) {
+      statusEl.style.display = 'inline-block';
+      statusEl.style.color = '#0284c7';
+      statusEl.textContent = '⏳ Syncing Sheet...';
+    }
+    try {
+      const res = await window.WaltonGsheetBridge.syncObservationRow(selectedItem, currentFloorObsData);
+      if (res && res.ok) {
+        if (statusEl) {
+          statusEl.style.color = '#15803d';
+          statusEl.textContent = `✓ Sheet ${res.mode === 'updated' ? 'Updated' : 'Added'} (Sl #${res.slNo || '-'})`;
+        }
+      } else if (res && res.notConfigured) {
+        if (manualTrigger) {
+          window.WaltonGsheetBridge.openModal();
+        } else if (statusEl) {
+          statusEl.style.display = 'none';
+        }
+      } else {
+        if (statusEl) {
+          statusEl.style.color = '#dc2626';
+          statusEl.textContent = '⚠️ Sheet Sync Error';
+        }
+        if (manualTrigger) alert('Google Sheet sync failed: ' + ((res && res.error) || 'Unknown error'));
+      }
+    } catch (err) {
+      if (statusEl) statusEl.style.display = 'none';
+      if (manualTrigger) alert('Google Sheet sync failed: ' + err.message);
+    }
   }
 
   function renderFloorReportTable() {
@@ -3529,6 +3571,10 @@ Outdoor version : 2326
           if (resp.ok) {
             const data = await resp.json();
             if (data && data.success) {
+              // Automatically record Mail Subject, Mail Date & Status = "Send from Software" in Google Sheet
+              if (window.WaltonGsheetBridge && window.WaltonGsheetBridge.isAutoMailSyncEnabled()) {
+                window.WaltonGsheetBridge.markMailedInSheet(selectedItem, currentFloorObsData, subject).catch(() => {});
+              }
               if (emailCopiedFeedback) {
                 emailCopiedFeedback.style.display = 'inline-block';
                 emailCopiedFeedback.style.background = '#f0fdf4';
