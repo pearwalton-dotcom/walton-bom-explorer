@@ -3600,6 +3600,9 @@
                     <span>📧</span> Open in Outlook
                   </button>
                   <button type="button" id="btnCloseFloorReport" style="background: none; border: none; font-size: 22px; cursor: pointer; color: #94a3b8; padding: 0 6px; line-height: 1;" title="Hide Report">&times;</button>
+                  <button type="button" id="btnSyncFloorToSheet" class="btn-export" style="background: #15803d; color: white; border: none; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; cursor: pointer;" title="Sync this observation row to Google Sheet (BOM Upload Task List)"><span>📊</span> Sync to Sheet</button>
+                  <button type="button" id="btnOpenWaGsheetSetup" onclick="if(window.WaltonGsheetBridge) window.WaltonGsheetBridge.openModal();" class="btn-export" style="background: #334155; color: white; border: none; font-weight: 700; display: inline-flex; align-items: center; gap: 5px; cursor: pointer;" title="Configure WhatsApp Group & Google Sheet Auto-Sync"><span>📱</span> WA → Sheet</button>
+                  <span id="floorSheetSyncStatus" style="font-size: 11px; font-weight: 700; display: none;"></span>
                 </div>
               </div>
 
@@ -4637,10 +4640,11 @@
   <script src="boms_manifest.js?v=20261207_06"></script>
   <script src="bom_cache.js?v=20261117_02"></script>
   <script src="rm_group_mapping.js?v=20261028_09"></script>
-  <script src="bom_verifier.js?v=20261209_03"></script>
+  <script src="bom_verifier.js?v=20261209_06"></script>
   <script src="product_bom_analyzer.js?v=20261117_02"></script>
   <script src="monthly_bom_notifier.js?v=20261208_01"></script>
   <script src="system_version.js?v=20261209_04"></script>
+  <script src="wa_gsheet_bridge.js?v=20261209_06"></script>
   <script>
     document.addEventListener('DOMContentLoaded', function() {
       if (window.MonthlyBomNotifier) {
