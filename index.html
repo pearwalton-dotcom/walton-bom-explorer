@@ -60,7 +60,7 @@
       <div class="main-bar-brand-pill" title="Walton BOM Intelligence & Verification System">
         <span class="main-bar-brand-dot"></span>
         <span class="main-bar-brand-name">WALTON BOM INTELLIGENCE</span>
-        <span id="systemBuildBadge" class="dynamic-version-serial">v5.2</span>
+        <span id="systemBuildBadge" class="dynamic-version-serial">v5.3</span>
       </div>
 
       <div class="header-telemetry-cluster">
@@ -86,6 +86,15 @@
           onclick="window.triggerGDriveModal()" title="Sync & Reload Active BOMs live from Google Drive">
           <span class="gdrive-cloud-icon">☁️</span>
           <span class="gdrive-btn-text">Sync Drive</span>
+        </button>
+
+        <!-- WhatsApp & Google Sheet Auto-Sync Setup Button -->
+        <button type="button" id="btnHeaderWaGsheetSync" class="btn btn-gdrive-prominent"
+          style="background: linear-gradient(135deg, #16a34a 0%, #15803d 100%); border-color: #4ade80;"
+          onclick="if(window.WaltonGsheetBridge) window.WaltonGsheetBridge.openModal()"
+          title="Configure WhatsApp Group & Dashboard -> Google Sheet Auto-Sync & Ownership">
+          <span>📱</span>
+          <span class="gdrive-btn-text">WA → Sheet</span>
         </button>
 
         <!-- Share Dashboard Link Button -->
@@ -823,7 +832,7 @@
             </button>
           </div>
         </div>
-        <iframe id="crossVerificationFrame" src="about:blank" data-src="bom_cross_verifier.html?v=20261209_03"
+        <iframe id="crossVerificationFrame" src="about:blank" data-src="bom_cross_verifier.html?v=20261209_06"
           onload="if (window.syncFrameTheme) window.syncFrameTheme(this)"
           style="width: 100%; height: calc(100vh - 120px); min-height: 920px; border: 1px solid var(--panel-border); border-radius: 0 0 10px 10px; display: block; background: var(--card-bg);"></iframe>
       </div> <!-- End #tabCrossVerification -->
@@ -1468,6 +1477,7 @@
   <script src="page2_daily_tracking.js?v=20261121_01"></script>
   <script src="monthly_bom_notifier.js?v=20261208_01"></script>
   <script src="system_version.js?v=20261209_04"></script>
+  <script src="wa_gsheet_bridge.js?v=20261209_06"></script>
 
   <!-- Immediate Initial Render Safety Execution -->
   <script>
