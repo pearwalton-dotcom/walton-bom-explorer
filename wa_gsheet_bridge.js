@@ -1,0 +1,838 @@
+/**
+ * Walton BOM Intelligence System
+ * WhatsApp Group + Dashboard -> Google Sheet Auto-Sync & Ownership Bridge
+ */
+(function (window) {
+  'use strict';
+
+  const DEFAULT_SHEET_ID = '1HzLGHBNKV3X0s07GGHyJrN5znfdVVRXKxCS00b_6020';
+  const DEFAULT_GID = '2126555275';
+  const LS_WEBHOOK_KEY = 'walton_gsheet_webhook_url';
+  const LS_AUTO_REPORT_KEY = 'walton_gsheet_auto_report';
+  const LS_AUTO_MAIL_KEY = 'walton_gsheet_auto_mail';
+
+  const APPS_SCRIPT_CODE = `// =========================================================================
+// WALTON BOM - GOOGLE SHEET AUTO-SYNC WEB APP (Bound to BOM Upload Task List)
+// Sheet GID: 2126555275 (Daily BOM Observation)
+// =========================================================================
+var TARGET_GID = "2126555275";
+
+function getTargetSheet_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var sheets = ss.getSheets();
+  for (var i = 0; i < sheets.length; i++) {
+    if (String(sheets[i].getSheetId()) === String(TARGET_GID)) {
+      return sheets[i];
+    }
+  }
+  return ss.getSheetByName("Daily BOM Observation") || ss.getActiveSheet();
+}
+
+function resolveColumns_(sheet) {
+  var lastCol = Math.max(sheet.getLastColumn(), 12);
+  var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
+  var map = {
+    slNo: 1,
+    org: 2,
+    unit: 3,
+    month: 4,
+    model: 5,
+    version: 6,
+    fgCode: 7,
+    remarks: 8,
+    mailSubject: 9,
+    observationDate: 10,
+    mailDate: 11,
+    status: 12
+  };
+  for (var c = 0; c < headers.length; c++) {
+    var h = String(headers[c] || "").trim().toLowerCase();
+    if (!h) continue;
+    if (h.indexOf("sl") === 0) map.slNo = c + 1;
+    else if (h === "org") map.org = c + 1;
+    else if (h === "unit") map.unit = c + 1;
+    else if (h === "month") map.month = c + 1;
+    else if (h === "model") map.model = c + 1;
+    else if (h === "version") map.version = c + 1;
+    else if (h.indexOf("fg") !== -1 && h.indexOf("code") !== -1) map.fgCode = c + 1;
+    else if (h.indexOf("remark") !== -1) map.remarks = c + 1;
+    else if (h.indexOf("mail") !== -1 && h.indexOf("subject") !== -1) map.mailSubject = c + 1;
+    else if (h.indexOf("observation") !== -1) map.observationDate = c + 1;
+    else if (h.indexOf("mail") !== -1 && h.indexOf("date") !== -1) map.mailDate = c + 1;
+    else if (h === "status") map.status = c + 1;
+  }
+  // Ensure Status column header exists at Col L (12)
+  if (String(headers[map.status - 1] || "").trim() === "") {
+    sheet.getRange(1, map.status).setValue("Status");
+  }
+  return map;
+}
+
+function getLastPopulatedRow_(sheet, cols) {
+  var maxRow = Math.max(sheet.getLastRow(), 1);
+  if (maxRow <= 1) return { lastRow: 1, maxSl: 0, values: [] };
+  var numCols = Math.max(cols.status, 12);
+  var vals = sheet.getRange(1, 1, maxRow, numCols).getValues();
+  var lastDataRow = 1;
+  var maxSl = 0;
+  for (var r = 1; r < vals.length; r++) {
+    var slVal = parseInt(vals[r][cols.slNo - 1], 10);
+    if (!isNaN(slVal) && slVal > maxSl) maxSl = slVal;
+    var fgVal = String(vals[r][cols.fgCode - 1] || "").trim();
+    var modVal = String(vals[r][cols.model - 1] || "").trim();
+    if (fgVal !== "" || modVal !== "") {
+      lastDataRow = r + 1;
+    }
+  }
+  return { lastRow: lastDataRow, maxSl: maxSl, values: vals };
+}
+
+function formatDateText_(val) {
+  if (!val) return "";
+  if (Object.prototype.toString.call(val) === "[object Date]" && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, Session.getScriptTimeZone(), "dd/MM/yyyy");
+  }
+  return String(val).trim();
+}
+
+function prepareRowFormatting_(sheet, srcRow, targetRow, numCols) {
+  if (srcRow <= 1 || targetRow <= srcRow) return;
+  try {
+    var srcRange = sheet.getRange(srcRow, 1, 1, numCols);
+    var dstRange = sheet.getRange(targetRow, 1, 1, numCols);
+    // Copy dropdown validations only if target cells don't already have them
+    var existingVals = dstRange.getDataValidations();
+    var srcValidations = srcRange.getDataValidations();
+    var hasAny = false;
+    for (var i = 0; i < existingVals[0].length; i++) {
+      if (existingVals[0][i] !== null) { hasAny = true; break; }
+    }
+    if (!hasAny) {
+      dstRange.setDataValidations(srcValidations);
+    }
+    srcRange.copyTo(dstRange, SpreadsheetApp.CopyPasteType.PASTE_FORMAT, false);
+  } catch (e) {}
+}
+
+function writeObservationCells_(sheet, rowIdx, cols, rowData, slNumber, isNew) {
+  if (isNew && slNumber) {
+    sheet.getRange(rowIdx, cols.slNo).setValue(slNumber);
+  }
+  if (rowData.org) sheet.getRange(rowIdx, cols.org).setValue(String(rowData.org).trim());
+  if (rowData.unit) sheet.getRange(rowIdx, cols.unit).setValue(String(rowData.unit).trim());
+  if (rowData.month) sheet.getRange(rowIdx, cols.month).setValue(String(rowData.month).trim());
+  if (rowData.model) sheet.getRange(rowIdx, cols.model).setValue(String(rowData.model).trim());
+  if (rowData.version) sheet.getRange(rowIdx, cols.version).setValue(String(rowData.version).trim());
+  if (rowData.fgCode) sheet.getRange(rowIdx, cols.fgCode).setValue(String(rowData.fgCode).trim());
+  if (rowData.remarks !== undefined && rowData.remarks !== null) {
+    sheet.getRange(rowIdx, cols.remarks).setValue(String(rowData.remarks).trim());
+  }
+  if (rowData.observationDate) {
+    var dCell = sheet.getRange(rowIdx, cols.observationDate);
+    dCell.setNumberFormat("@");
+    dCell.setValue(String(rowData.observationDate).trim());
+  }
+}
+
+function jsonOut_(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet(e) {
+  return handleRequest_({ action: "ping" });
+}
+
+function doPost(e) {
+  var body = {};
+  try {
+    if (e && e.postData && e.postData.contents) {
+      body = JSON.parse(e.postData.contents);
+    }
+  } catch (err) {
+    return jsonOut_({ ok: false, error: "Invalid JSON payload: " + err.message });
+  }
+  return handleRequest_(body);
+}
+
+function handleRequest_(body) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var sheet = getTargetSheet_();
+    var cols = resolveColumns_(sheet);
+    var action = String(body.action || "ping");
+
+    if (action === "ping") {
+      var info = getLastPopulatedRow_(sheet, cols);
+      var owner = "";
+      try { owner = ss.getOwner() ? ss.getOwner().getEmail() : ""; } catch (e) {}
+      var editors = [];
+      try { editors = ss.getEditors().map(function(u) { return u.getEmail(); }); } catch (e) {}
+      return jsonOut_({
+        ok: true,
+        sheetName: sheet.getName(),
+        gid: String(sheet.getSheetId()),
+        ownerEmail: owner,
+        editors: editors,
+        lastRow: info.lastRow,
+        lastSl: info.maxSl
+      });
+    }
+
+    if (action === "add_editor") {
+      var email = String(body.email || "").trim();
+      if (!email) return jsonOut_({ ok: false, error: "Email is required" });
+      ss.addEditor(email);
+      var editorsList = [];
+      try { editorsList = ss.getEditors().map(function(u) { return u.getEmail(); }); } catch (e) {}
+      return jsonOut_({ ok: true, addedEditor: email, editors: editorsList });
+    }
+
+    if (action === "upsert_observation") {
+      var row = body.row || {};
+      var fg = String(row.fgCode || "").trim();
+      if (!fg) return jsonOut_({ ok: false, error: "FG Code missing" });
+      var obsDate = String(row.observationDate || Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM/yyyy")).trim();
+      row.observationDate = obsDate;
+
+      var info = getLastPopulatedRow_(sheet, cols);
+      var vals = info.values;
+      var matchedRowIdx = -1;
+      for (var r = vals.length - 1; r >= 1; r--) {
+        var rFg = String(vals[r][cols.fgCode - 1] || "").trim();
+        var rDate = formatDateText_(vals[r][cols.observationDate - 1]);
+        if (rFg === fg && rDate === obsDate) {
+          matchedRowIdx = r + 1;
+          break;
+        }
+      }
+
+      if (matchedRowIdx > 1) {
+        writeObservationCells_(sheet, matchedRowIdx, cols, row, null, false);
+        return jsonOut_({
+          ok: true,
+          mode: "updated",
+          rowIndex: matchedRowIdx,
+          slNo: vals[matchedRowIdx - 1][cols.slNo - 1],
+          fgCode: fg
+        });
+      }
+
+      var nextRow = info.lastRow + 1;
+      var nextSl = info.maxSl + 1;
+      prepareRowFormatting_(sheet, info.lastRow, nextRow, Math.max(cols.status, 12));
+      writeObservationCells_(sheet, nextRow, cols, row, nextSl, true);
+      return jsonOut_({
+        ok: true,
+        mode: "inserted",
+        rowIndex: nextRow,
+        slNo: nextSl,
+        fgCode: fg
+      });
+    }
+
+    if (action === "mark_mailed") {
+      var mFg = String(body.fgCode || (body.row && body.row.fgCode) || "").trim();
+      if (!mFg) return jsonOut_({ ok: false, error: "FG Code missing for mark_mailed" });
+      var mSubject = String(body.mailSubject || "").trim();
+      var mDate = String(body.mailDate || Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM/yyyy")).trim();
+      var mStatus = String(body.status || "Send from Software").trim();
+      var prefObsDate = String(body.observationDate || "").trim();
+
+      var info2 = getLastPopulatedRow_(sheet, cols);
+      var vals2 = info2.values;
+      var targetIdx = -1;
+
+      // 1. Prefer matching FG Code + same observation date
+      if (prefObsDate) {
+        for (var i = vals2.length - 1; i >= 1; i--) {
+          if (String(vals2[i][cols.fgCode - 1] || "").trim() === mFg &&
+              formatDateText_(vals2[i][cols.observationDate - 1]) === prefObsDate) {
+            targetIdx = i + 1;
+            break;
+          }
+        }
+      }
+      // 2. Otherwise latest unmailed row for FG Code, or latest row for FG Code
+      if (targetIdx === -1) {
+        for (var j = vals2.length - 1; j >= 1; j--) {
+          if (String(vals2[j][cols.fgCode - 1] || "").trim() === mFg &&
+              String(vals2[j][cols.mailDate - 1] || "").trim() === "") {
+            targetIdx = j + 1;
+            break;
+          }
+        }
+      }
+      if (targetIdx === -1) {
+        for (var k = vals2.length - 1; k >= 1; k--) {
+          if (String(vals2[k][cols.fgCode - 1] || "").trim() === mFg) {
+            targetIdx = k + 1;
+            break;
+          }
+        }
+      }
+
+      // 3. If row still not in sheet, insert observation row first
+      if (targetIdx === -1 && body.row) {
+        targetIdx = info2.lastRow + 1;
+        var newSl = info2.maxSl + 1;
+        prepareRowFormatting_(sheet, info2.lastRow, targetIdx, Math.max(cols.status, 12));
+        writeObservationCells_(sheet, targetIdx, cols, body.row, newSl, true);
+      }
+
+      if (targetIdx > 1) {
+        if (mSubject) sheet.getRange(targetIdx, cols.mailSubject).setValue(mSubject);
+        var mdCell = sheet.getRange(targetIdx, cols.mailDate);
+        mdCell.setNumberFormat("@");
+        mdCell.setValue(mDate);
+        sheet.getRange(targetIdx, cols.status).setValue(mStatus);
+        return jsonOut_({
+          ok: true,
+          mode: "marked_mailed",
+          rowIndex: targetIdx,
+          fgCode: mFg,
+          status: mStatus
+        });
+      }
+      return jsonOut_({ ok: false, error: "Could not find or create row for FG " + mFg });
+    }
+
+    return jsonOut_({ ok: false, error: "Unknown action: " + action });
+  } finally {
+    lock.releaseLock();
+  }
+}`;
+
+  function getApiCandidates(endpoint) {
+    const urls = [];
+    const loc = window.location;
+    if (loc && (loc.protocol === 'http:' || loc.protocol === 'https:') && (loc.port === '8080' || loc.port === '8081')) {
+      urls.push(endpoint);
+    }
+    urls.push('http://localhost:8080' + endpoint);
+    urls.push('http://127.0.0.1:8080' + endpoint);
+    return [...new Set(urls)];
+  }
+
+  async function apiCall(endpoint, options) {
+    const opts = Object.assign({ cache: 'no-store' }, options || {});
+    const candidates = getApiCandidates(endpoint);
+    let lastErr = null;
+    for (const u of candidates) {
+      try {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const t = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+        const r = await fetch(u, Object.assign({}, opts, { signal: ctrl ? ctrl.signal : undefined }));
+        if (t) clearTimeout(t);
+        if (r.ok) return await r.json();
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    throw lastErr || new Error('Local server unavailable');
+  }
+
+  function getCachedWebhookUrl() {
+    try { return (localStorage.getItem(LS_WEBHOOK_KEY) || '').trim(); } catch (e) { return ''; }
+  }
+  function setCachedWebhookUrl(url) {
+    try { localStorage.setItem(LS_WEBHOOK_KEY, (url || '').trim()); } catch (e) {}
+  }
+
+  function isAutoReportSyncEnabled() {
+    try {
+      const v = localStorage.getItem(LS_AUTO_REPORT_KEY);
+      return v === null ? true : v === 'true';
+    } catch (e) { return true; }
+  }
+  function isAutoMailSyncEnabled() {
+    try {
+      const v = localStorage.getItem(LS_AUTO_MAIL_KEY);
+      return v === null ? true : v === 'true';
+    } catch (e) { return true; }
+  }
+
+  function formatShortMonth(d = new Date()) {
+    const m = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    return `${m[d.getMonth()]} ${String(d.getFullYear()).slice(-2)}`;
+  }
+
+  function formatDDMMYYYY(d = new Date()) {
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    return `${dd}/${mm}/${d.getFullYear()}`;
+  }
+
+  function cleanShortModelName(fullName) {
+    if (!fullName) return '';
+    return String(fullName)
+      .replace(/^WALTON\s+(?:Ceiling|Cassette|Split|Duct(?:ed)?|Floor\s*Standing|Package|Chiller|VRF|Commercial|Residential)?\s*(?:Type\s*)?(?:Air\s*Conditioner\s*)?/i, '')
+      .trim();
+  }
+
+  function detectSheetOrg(item) {
+    if (!item) return 'RAC';
+    const combined = `${item.ItemName || ''} ${item.Org || ''}`.toUpperCase();
+    if (/\b(WCM|WDM|WWM|WDC|VRF)\b/i.test(combined)) return 'VRF';
+    if (String(item.Org || '').toUpperCase() === 'CAC' || String(item.Org || '').toUpperCase() === 'CHILLER') return 'CAC';
+    if (/\b(WCI|WCN|WFI|CASSETTE|CEILING|DUCT|HEXACOMB|FREDDO|CORDELIA|CHILLER)\b/i.test(combined)) return 'CAC';
+    return 'RAC';
+  }
+
+  function detectSheetUnit(item) {
+    if (!item) return 'IDU';
+    const name = String(item.ItemName || '');
+    if (/\b(INDOOR|IDU)\b/i.test(name)) return 'IDU';
+    if (/\b(OUTDOOR|ODU)\b/i.test(name)) return 'ODU';
+    return 'IDU';
+  }
+
+  function formatCompactQty(val) {
+    const n = Number(val);
+    if (isNaN(n)) return '0';
+    if (Number.isInteger(n)) return String(n);
+    return String(Number(n.toFixed(5)));
+  }
+
+  function buildRowPayloadFromObs(selectedItem, floorObsData) {
+    if (!selectedItem || !floorObsData) return null;
+    const now = new Date();
+    const rows = Array.isArray(floorObsData.rows) ? floorObsData.rows : [];
+    const diffRows = rows.filter(r => r.status === 'EXCESS' || r.status === 'SAVINGS' || r.status === 'UNLISTED' || r.status === 'NOT_FOUND');
+    const sourceRows = diffRows.length > 0 ? diffRows : rows;
+    const remarkParts = sourceRows.map(r => {
+      const code = r.rmCode && r.rmCode !== 'Unlisted' ? `${r.rmCode} ` : '';
+      const name = String(r.rmName || 'Item').trim();
+      return `${code}${name}: BOM ${formatCompactQty(r.bomQty)} vs Phys ${formatCompactQty(r.physicalQty)}`;
+    });
+
+    return {
+      org: detectSheetOrg(selectedItem),
+      unit: detectSheetUnit(selectedItem),
+      month: formatShortMonth(now),
+      model: cleanShortModelName(selectedItem.ItemName) || `FG #${selectedItem.ItemCode}`,
+      version: selectedItem.Version || 'Standard',
+      fgCode: String(selectedItem.ItemCode || '').trim(),
+      remarks: remarkParts.join('; '),
+      mailSubject: '',
+      observationDate: formatDDMMYYYY(now),
+      mailDate: '',
+      status: ''
+    };
+  }
+
+  async function postToSheetWebhook(payload) {
+    // 1. Try local server proxy first (handles Apps Script redirects reliably & reads gsheet_sync_config.json)
+    try {
+      const proxyRes = await apiCall('/api/gsheet-push', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify(payload)
+      });
+      if (proxyRes && (proxyRes.ok || proxyRes.error)) {
+        return proxyRes;
+      }
+    } catch (e) {}
+
+    // 2. Direct browser fallback (works on GitHub Pages / file:// using localStorage webhook URL)
+    const directUrl = getCachedWebhookUrl();
+    if (!directUrl) {
+      return { ok: false, notConfigured: true, error: 'Google Sheet Apps Script URL not set yet.' };
+    }
+    const resp = await fetch(directUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify(payload)
+    });
+    return await resp.json();
+  }
+
+  async function syncObservationRow(selectedItem, floorObsData) {
+    const row = buildRowPayloadFromObs(selectedItem, floorObsData);
+    if (!row) return { ok: false, error: 'Missing observation data' };
+    return await postToSheetWebhook({
+      action: 'upsert_observation',
+      gid: DEFAULT_GID,
+      row
+    });
+  }
+
+  async function markMailedInSheet(selectedItem, floorObsData, mailSubject) {
+    if (!selectedItem) return { ok: false, error: 'No selected item' };
+    const now = new Date();
+    const row = floorObsData ? buildRowPayloadFromObs(selectedItem, floorObsData) : null;
+    return await postToSheetWebhook({
+      action: 'mark_mailed',
+      gid: DEFAULT_GID,
+      fgCode: String(selectedItem.ItemCode || '').trim(),
+      observationDate: formatDDMMYYYY(now),
+      mailSubject: mailSubject || '',
+      mailDate: formatDDMMYYYY(now),
+      status: 'Send from Software',
+      row
+    });
+  }
+
+  let _qrPollTimer = null;
+
+  function ensureModalInjected() {
+    if (document.getElementById('waGsheetModal')) return;
+    const modal = document.createElement('div');
+    modal.id = 'waGsheetModal';
+    modal.className = 'modal-overlay';
+    modal.style.cssText = 'display:none; position:fixed; inset:0; background:rgba(2,6,23,0.72); z-index:99999; align-items:center; justify-content:center; padding:16px; backdrop-filter:blur(6px);';
+    modal.innerHTML = `
+      <div style="background:#ffffff; color:#0f172a; width:100%; max-width:840px; max-height:92vh; overflow-y:auto; border-radius:16px; box-shadow:0 25px 60px rgba(2,6,23,0.45); border:1px solid #cbd5e1; font-family:Inter,Segoe UI,sans-serif;">
+        <div style="display:flex; align-items:center; justify-content:space-between; padding:16px 22px; background:linear-gradient(135deg,#0f172a 0%,#1e3a8a 100%); color:#ffffff; border-radius:16px 16px 0 0;">
+          <div>
+            <div style="font-size:16px; font-weight:800; display:flex; align-items:center; gap:8px;">
+              <span>🤖</span> WhatsApp Group + Dashboard → Google Sheet Auto-Sync
+            </div>
+            <div style="font-size:12px; color:#cbd5e1; margin-top:2px;">
+              Worker WhatsApp message &amp; R&amp;I Mail status automatically sync to BOM Upload Task List (GID: 2126555275)
+            </div>
+          </div>
+          <button type="button" id="btnCloseWaGsheetModal" style="background:rgba(255,255,255,0.16); border:none; color:#ffffff; width:32px; height:32px; border-radius:8px; font-size:18px; cursor:pointer;">✕</button>
+        </div>
+
+        <div style="padding:18px 22px; display:flex; flex-direction:column; gap:16px;">
+          <!-- Section 1: Google Sheet Apps Script Webhook -->
+          <div style="border:1.5px solid #cbd5e1; border-radius:12px; padding:14px 16px; background:#f8fafc;">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+              <strong style="font-size:13.5px; color:#0f172a;">1. Google Sheet Live Write Connection</strong>
+              <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                <a href="https://docs.google.com/spreadsheets/d/${DEFAULT_SHEET_ID}/edit#gid=${DEFAULT_GID}" target="_blank"
+                  style="font-size:11.5px; font-weight:700; color:#0284c7; background:#e0f2fe; padding:5px 10px; border-radius:6px; text-decoration:none;">
+                  📊 Open Google Sheet
+                </a>
+                <button type="button" id="btnCopyAppsScriptCode"
+                  style="font-size:11.5px; font-weight:700; color:#ffffff; background:#0284c7; border:none; padding:5px 11px; border-radius:6px; cursor:pointer;">
+                  📋 Copy Apps Script Code
+                </button>
+              </div>
+            </div>
+            <div style="font-size:11.5px; color:#475569; background:#ffffff; border:1px dashed #94a3b8; border-radius:8px; padding:8px 11px; margin-bottom:10px; line-height:1.45;">
+              <strong>১ মিনিটের সেটআপ:</strong> (১) ওপরের <strong>Open Google Sheet</strong> এ যান → <strong>Extensions → Apps Script</strong> খুলুন। (২) <strong>Copy Apps Script Code</strong> চেপে কোডটি পেস্ট করে Save করুন। (৩) <strong>Deploy → New deployment → Type: Web app → Execute as: Me → Who has access: Anyone → Deploy</strong> করে Web App URL নিচে পেস্ট করুন।
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input type="text" id="inpGsheetWebhookUrl" placeholder="Paste Google Apps Script Web App URL (https://script.google.com/macros/s/.../exec)"
+                style="flex:1; min-width:260px; padding:8px 11px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:12.5px; color:#0f172a; background:#ffffff;">
+              <button type="button" id="btnSaveTestGsheet"
+                style="padding:8px 15px; background:#16a34a; color:#ffffff; border:none; border-radius:8px; font-size:12.5px; font-weight:700; cursor:pointer; white-space:nowrap;">
+                ✓ Save &amp; Test
+              </button>
+            </div>
+            <div style="display:flex; gap:16px; flex-wrap:wrap; margin-top:10px; font-size:12px; color:#334155;">
+              <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                <input type="checkbox" id="chkAutoReportSync"> Auto-save row on <strong>Generate Report</strong>
+              </label>
+              <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                <input type="checkbox" id="chkAutoMailSync"> Auto-fill Mail Subject, Date &amp; <strong>Send from Software</strong> on <strong>Open in Outlook</strong>
+              </label>
+            </div>
+            <div id="gsheetTestStatus" style="margin-top:8px; font-size:12px;"></div>
+          </div>
+
+          <!-- Section 2: WhatsApp Group Auto-Listener -->
+          <div style="border:1.5px solid #cbd5e1; border-radius:12px; padding:14px 16px; background:#f8fafc;">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+              <strong style="font-size:13.5px; color:#0f172a;">2. WhatsApp Group Auto-Listener (PC Background Service)</strong>
+              <div style="display:flex; gap:6px; align-items:center;">
+                <span id="waStatusBadge" style="font-size:11px; font-weight:700; padding:3px 10px; border-radius:999px; background:#e2e8f0; color:#334155;">Checking...</span>
+                <button type="button" id="btnStartWaService" style="font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:6px; border:none; background:#15803d; color:#ffffff; cursor:pointer;">▶ Start / Connect</button>
+                <button type="button" id="btnLogoutWaService" style="font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:6px; border:1px solid #cbd5e1; background:#ffffff; color:#dc2626; cursor:pointer;">Reset QR</button>
+              </div>
+            </div>
+            <div id="waQrBox" style="display:none; text-align:center; padding:12px; background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; margin-bottom:10px;">
+              <div style="font-size:12.5px; font-weight:700; color:#0f172a; margin-bottom:6px;">WhatsApp Linked Devices থেকে এই QR কোড স্ক্যান করুন:</div>
+              <img id="waQrImg" src="" alt="WhatsApp QR" style="width:210px; height:210px; border:4px solid #ffffff; box-shadow:0 2px 10px rgba(0,0,0,0.12);">
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <label style="font-size:12px; font-weight:700; color:#334155;">Target Group:</label>
+              <select id="selWaGroup" style="flex:1; min-width:210px; padding:7px 10px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:12.5px; background:#ffffff; color:#0f172a;">
+                <option value="">(All Groups with FG Code messages)</option>
+              </select>
+              <input type="text" id="inpWaGroupName" placeholder="Or type Group Name keyword"
+                style="flex:1; min-width:180px; padding:7px 10px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:12.5px; background:#ffffff; color:#0f172a;">
+              <button type="button" id="btnSaveWaGroup"
+                style="padding:7px 14px; background:#0284c7; color:#ffffff; border:none; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer;">
+                Save Group
+              </button>
+            </div>
+            <div id="waRecentLogs" style="margin-top:10px; font-size:11.5px; color:#475569; max-height:135px; overflow-y:auto;"></div>
+          </div>
+
+          <!-- Section 3: Easy Ownership Transfer (App + Google Sheet) -->
+          <div style="border:1.5px solid #fde68a; border-radius:12px; padding:14px 16px; background:#fffbeb;">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+              <strong style="font-size:13.5px; color:#92400e;">3. Easy Ownership Transfer (App Owner + Google Sheet Owner)</strong>
+              <span id="sheetOwnerDisplay" style="font-size:11.5px; font-weight:700; color:#b45309;"></span>
+            </div>
+            <div style="font-size:11.5px; color:#78350f; margin-bottom:10px; line-height:1.45;">
+              ভবিষ্যতে নতুন কাউকে দায়িত্ব দিলে এখানে নাম ও Gmail দিন — এক ক্লিকে সে <strong>App-এর Owner</strong> ও <strong>Google Sheet-এর Editor/Owner</strong> অ্যাক্সেস পেয়ে যাবে।
+            </div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input type="text" id="inpNewOwnerName" placeholder="New Owner Name" style="width:170px; padding:7px 10px; border:1.5px solid #fcd34d; border-radius:8px; font-size:12.5px; background:#ffffff; color:#0f172a;">
+              <input type="email" id="inpNewOwnerEmail" placeholder="New Owner Gmail (e.g. colleague@gmail.com)" style="flex:1; min-width:220px; padding:7px 10px; border:1.5px solid #fcd34d; border-radius:8px; font-size:12.5px; background:#ffffff; color:#0f172a;">
+              <button type="button" id="btnGrantFullOwnership"
+                style="padding:7px 14px; background:#d97706; color:#ffffff; border:none; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer;">
+                👑 Grant Owner &amp; Sheet Access
+              </button>
+              <a href="https://docs.google.com/spreadsheets/d/${DEFAULT_SHEET_ID}/edit?usp=sharing" target="_blank"
+                style="padding:7px 12px; background:#ffffff; color:#92400e; border:1.5px solid #f59e0b; border-radius:8px; font-size:12px; font-weight:700; text-decoration:none;">
+                ↗ Transfer Primary Owner in Drive
+              </a>
+            </div>
+            <div id="ownershipTransferStatus" style="margin-top:8px; font-size:12px;"></div>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+
+    document.getElementById('btnCloseWaGsheetModal').onclick = closeModal;
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeModal(); });
+
+    document.getElementById('btnCopyAppsScriptCode').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(APPS_SCRIPT_CODE);
+        const st = document.getElementById('gsheetTestStatus');
+        st.innerHTML = '<span style="color:#15803d;font-weight:700;">✓ Apps Script Code copied! Paste it in Google Sheet → Extensions → Apps Script.</span>';
+      } catch (e) {
+        prompt('Copy this Apps Script Code:', APPS_SCRIPT_CODE);
+      }
+    };
+
+    document.getElementById('btnSaveTestGsheet').onclick = saveAndTestWebhook;
+    document.getElementById('btnStartWaService').onclick = () => controlWa('start');
+    document.getElementById('btnLogoutWaService').onclick = () => controlWa('logout');
+    document.getElementById('btnSaveWaGroup').onclick = saveWaGroup;
+    document.getElementById('btnGrantFullOwnership').onclick = grantFullOwnership;
+  }
+
+  async function saveAndTestWebhook() {
+    const inp = document.getElementById('inpGsheetWebhookUrl');
+    const st = document.getElementById('gsheetTestStatus');
+    const autoRep = document.getElementById('chkAutoReportSync').checked;
+    const autoMail = document.getElementById('chkAutoMailSync').checked;
+    const url = (inp.value || '').trim();
+
+    setCachedWebhookUrl(url);
+    try { localStorage.setItem(LS_AUTO_REPORT_KEY, String(autoRep)); } catch (e) {}
+    try { localStorage.setItem(LS_AUTO_MAIL_KEY, String(autoMail)); } catch (e) {}
+
+    st.innerHTML = '<span style="color:#0284c7;">⏳ Saving config &amp; testing Google Sheet connection...</span>';
+    try {
+      await apiCall('/api/gsheet-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify({
+          webhookUrl: url,
+          autoSyncOnGenerateReport: autoRep,
+          autoMarkMailOnOutlook: autoMail
+        })
+      });
+    } catch (e) {}
+
+    if (!url) {
+      st.innerHTML = '<span style="color:#b45309;">⚠️ Settings saved, but please paste your Apps Script Web App URL to connect Google Sheet.</span>';
+      return;
+    }
+
+    try {
+      const res = await postToSheetWebhook({ action: 'ping', gid: DEFAULT_GID });
+      if (res && res.ok) {
+        st.innerHTML = `<span style="color:#15803d;font-weight:700;">✓ Connected to "${res.sheetName}"! Last Sl #${res.lastSl} (Row ${res.lastRow}) • Owner: ${res.ownerEmail || 'Linked'}</span>`;
+        const ownerDisp = document.getElementById('sheetOwnerDisplay');
+        if (ownerDisp && res.ownerEmail) ownerDisp.textContent = `Current Sheet Owner: ${res.ownerEmail}`;
+      } else {
+        st.innerHTML = `<span style="color:#dc2626;font-weight:700;">❌ Connection failed: ${(res && res.error) || 'Check Web App permissions ("Anyone")'}</span>`;
+      }
+    } catch (e) {
+      st.innerHTML = `<span style="color:#dc2626;font-weight:700;">❌ Error: ${e.message}</span>`;
+    }
+  }
+
+  async function refreshWaStatus() {
+    const badge = document.getElementById('waStatusBadge');
+    const qrBox = document.getElementById('waQrBox');
+    const qrImg = document.getElementById('waQrImg');
+    const sel = document.getElementById('selWaGroup');
+    const logsBox = document.getElementById('waRecentLogs');
+    if (!badge) return;
+
+    try {
+      const res = await apiCall('/api/wa-status');
+      const st = res.state || {};
+      const status = st.status || (res.running ? 'starting' : 'stopped');
+
+      if (status === 'connected') {
+        badge.textContent = `🟢 Connected (${st.connectedUser || 'Active'})`;
+        badge.style.background = '#dcfce7';
+        badge.style.color = '#15803d';
+        qrBox.style.display = 'none';
+      } else if (status === 'qr_ready' && st.qrDataUrl) {
+        badge.textContent = '📷 Scan QR Code';
+        badge.style.background = '#fef3c7';
+        badge.style.color = '#b45309';
+        qrImg.src = st.qrDataUrl;
+        qrBox.style.display = 'block';
+      } else {
+        badge.textContent = res.running ? `⏳ ${status}` : '⚪ Stopped (Click Start)';
+        badge.style.background = '#e2e8f0';
+        badge.style.color = '#334155';
+        qrBox.style.display = 'none';
+      }
+
+      if (Array.isArray(st.groups) && st.groups.length > 0 && sel) {
+        const curVal = sel.value || (res.config && res.config.whatsappGroupId) || '';
+        const opts = ['<option value="">(All Groups with FG Code messages)</option>'];
+        st.groups.forEach(g => {
+          opts.push(`<option value="${String(g.id).replace(/"/g, '&quot;')}">${String(g.name).replace(/</g, '&lt;')}</option>`);
+        });
+        sel.innerHTML = opts.join('');
+        if (curVal) sel.value = curVal;
+      }
+
+      if (logsBox) {
+        const hist = Array.isArray(res.history) ? res.history : [];
+        if (hist.length === 0) {
+          logsBox.innerHTML = '<div style="color:#94a3b8;">No WhatsApp group messages auto-synced yet.</div>';
+        } else {
+          logsBox.innerHTML = hist.slice(0, 8).map(h => `
+            <div style="padding:4px 8px; border-bottom:1px solid #e2e8f0; display:flex; justify-content:space-between; gap:8px;">
+              <span><strong>FG ${h.fgCode}</strong> (${h.model}) — ${h.remarks}</span>
+              <span style="white-space:nowrap; color:${h.sheetResult && h.sheetResult.ok ? '#15803d' : '#dc2626'}; font-weight:700;">
+                ${h.sheetResult && h.sheetResult.ok ? '✓ Synced' : '⚠️ Pending'}
+              </span>
+            </div>
+          `).join('');
+        }
+      }
+    } catch (e) {
+      badge.textContent = '⚠️ Local Server Offline';
+      badge.style.background = '#fee2e2';
+      badge.style.color = '#b91c1c';
+    }
+  }
+
+  async function controlWa(action) {
+    try {
+      await apiCall('/api/wa-control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify({ action })
+      });
+      setTimeout(refreshWaStatus, 1500);
+    } catch (e) {
+      alert('Local server (start_server.bat) must be running to control WhatsApp listener.');
+    }
+  }
+
+  async function saveWaGroup() {
+    const sel = document.getElementById('selWaGroup');
+    const inp = document.getElementById('inpWaGroupName');
+    const gid = sel ? sel.value : '';
+    const gname = inp ? inp.value.trim() : '';
+    try {
+      await apiCall('/api/gsheet-config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify({ whatsappGroupId: gid, whatsappGroupName: gname, whatsappEnabled: true })
+      });
+      refreshWaStatus();
+    } catch (e) {
+      alert('Failed to save group: ' + e.message);
+    }
+  }
+
+  async function grantFullOwnership() {
+    const name = (document.getElementById('inpNewOwnerName').value || '').trim();
+    const email = (document.getElementById('inpNewOwnerEmail').value || '').trim().toLowerCase();
+    const out = document.getElementById('ownershipTransferStatus');
+    if (!email || !email.includes('@')) {
+      out.innerHTML = '<span style="color:#dc2626;font-weight:700;">Please enter a valid Gmail address.</span>';
+      return;
+    }
+    out.innerHTML = '<span style="color:#0284c7;">⏳ Granting App Owner &amp; Google Sheet Editor access...</span>';
+    const msgs = [];
+    try {
+      const rbacRes = await apiCall('/api/rbac/owners', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: name || email.split('@')[0], email })
+      });
+      if (rbacRes && rbacRes.status === 'success') {
+        msgs.push('✓ Added as Dashboard App Owner');
+      }
+    } catch (e) {
+      msgs.push('⚠️ App RBAC update skipped (local server offline)');
+    }
+    try {
+      const shRes = await postToSheetWebhook({ action: 'add_editor', gid: DEFAULT_GID, email });
+      if (shRes && shRes.ok) {
+        msgs.push('✓ Added as Google Sheet Editor (click "Transfer Primary Owner in Drive" to transfer full Drive ownership)');
+      } else {
+        msgs.push(`⚠️ Sheet Editor: ${(shRes && shRes.error) || 'Connect Apps Script URL first'}`);
+      }
+    } catch (e) {
+      msgs.push(`⚠️ Sheet Editor: ${e.message}`);
+    }
+    out.innerHTML = `<span style="color:#15803d;font-weight:700;">${msgs.join(' | ')}</span>`;
+  }
+
+  async function openModal() {
+    ensureModalInjected();
+    const modal = document.getElementById('waGsheetModal');
+    modal.style.display = 'flex';
+
+    const inpUrl = document.getElementById('inpGsheetWebhookUrl');
+    const chkRep = document.getElementById('chkAutoReportSync');
+    const chkMail = document.getElementById('chkAutoMailSync');
+    const inpGrp = document.getElementById('inpWaGroupName');
+
+    inpUrl.value = getCachedWebhookUrl();
+    chkRep.checked = isAutoReportSyncEnabled();
+    chkMail.checked = isAutoMailSyncEnabled();
+
+    try {
+      const cfg = await apiCall('/api/gsheet-config');
+      if (cfg) {
+        if (cfg.webhookUrl) {
+          inpUrl.value = cfg.webhookUrl;
+          setCachedWebhookUrl(cfg.webhookUrl);
+        }
+        if (typeof cfg.autoSyncOnGenerateReport === 'boolean') chkRep.checked = cfg.autoSyncOnGenerateReport;
+        if (typeof cfg.autoMarkMailOnOutlook === 'boolean') chkMail.checked = cfg.autoMarkMailOnOutlook;
+        if (inpGrp && cfg.whatsappGroupName) inpGrp.value = cfg.whatsappGroupName;
+      }
+    } catch (e) {}
+
+    refreshWaStatus();
+    if (_qrPollTimer) clearInterval(_qrPollTimer);
+    _qrPollTimer = setInterval(refreshWaStatus, 4000);
+  }
+
+  function closeModal() {
+    const modal = document.getElementById('waGsheetModal');
+    if (modal) modal.style.display = 'none';
+    if (_qrPollTimer) {
+      clearInterval(_qrPollTimer);
+      _qrPollTimer = null;
+    }
+  }
+
+  window.WaltonGsheetBridge = {
+    openModal,
+    closeModal,
+    syncObservationRow,
+    markMailedInSheet,
+    buildRowPayloadFromObs,
+    isAutoReportSyncEnabled,
+    isAutoMailSyncEnabled,
+    getCachedWebhookUrl
+  };
+})(window);
