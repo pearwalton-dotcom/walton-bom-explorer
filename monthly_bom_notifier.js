@@ -105,6 +105,10 @@
 
       try {
         var ts = Date.now();
+        var sCat = document.createElement('script');
+        sCat.src = 'active_bom_catalog.js?v=' + ts;
+        document.body.appendChild(sCat);
+
         var s = document.createElement('script');
         s.src = 'rm_where_used_data.js?v=' + ts;
         s.onload = function () {
