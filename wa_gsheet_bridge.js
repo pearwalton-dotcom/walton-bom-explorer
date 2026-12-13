@@ -641,6 +641,10 @@ function handleRequest_(body) {
               <select id="selWaGroup" style="flex:1; min-width:210px; padding:7px 10px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:12.5px; background:#ffffff; color:#0f172a;">
                 <option value="">(All Groups with FG Code messages)</option>
               </select>
+              <button type="button" id="btnRefreshWaGroups" title="Refresh WhatsApp Groups List"
+                style="padding:7px 10px; background:#e2e8f0; color:#0f172a; border:1px solid #cbd5e1; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer;">
+                🔄
+              </button>
               <input type="text" id="inpWaGroupName" placeholder="Or type Group Name keyword"
                 style="flex:1; min-width:180px; padding:7px 10px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:12.5px; background:#ffffff; color:#0f172a;">
               <button type="button" id="btnSaveWaGroup"
@@ -648,6 +652,7 @@ function handleRequest_(body) {
                 Save Group
               </button>
             </div>
+            <div id="waGroupSaveStatus" style="margin-top:6px; font-size:11.5px; display:none;"></div>
             <div id="waRecentLogs" style="margin-top:10px; font-size:11.5px; color:#475569; max-height:135px; overflow-y:auto;"></div>
           </div>
 
@@ -698,17 +703,38 @@ function handleRequest_(body) {
         showWaNotificationToast('WhatsApp Locked', `Already locked to ${_lastWaUser}. Log out first before connecting another account.`, 'warn');
         return;
       }
-      const needsRestart = ['starting', 'error', 'disconnected', 'loading', 'authenticating'].includes(_lastWaStatus);
+      const needsRestart = ['error', 'disconnected'].includes(_lastWaStatus);
       controlWa(needsRestart ? 'restart' : 'start');
     };
     document.getElementById('btnLogoutWaService').onclick = () => {
       if (_lastWaStatus === 'connected') {
         if (!confirm(`Log out from "${_lastWaUser}" WhatsApp? After logging out, any new user can scan QR to log in.`)) return;
         controlWa('logout');
+      } else if (_lastWaStatus === 'qr_ready') {
+        controlWa('refresh_qr');
       } else {
         controlWa('logout');
       }
     };
+    document.getElementById('selWaGroup').addEventListener('change', (e) => {
+      const selEl = e.target;
+      const inpEl = document.getElementById('inpWaGroupName');
+      if (!inpEl) return;
+      if (selEl.value) {
+        const opt = selEl.options[selEl.selectedIndex];
+        if (opt && opt.textContent) inpEl.value = opt.textContent.trim();
+      }
+    });
+    document.getElementById('inpWaGroupName').addEventListener('input', (e) => {
+      const selEl = document.getElementById('selWaGroup');
+      if (!selEl || !selEl.value) return;
+      const opt = selEl.options[selEl.selectedIndex];
+      const typed = (e.target.value || '').trim().toLowerCase();
+      if (!opt || (opt.textContent || '').trim().toLowerCase() !== typed) {
+        selEl.value = '';
+      }
+    });
+    document.getElementById('btnRefreshWaGroups').onclick = refreshWaGroupsNow;
     document.getElementById('btnSaveWaGroup').onclick = saveWaGroup;
     document.getElementById('btnGrantFullOwnership').onclick = grantFullOwnership;
   }
@@ -756,20 +782,103 @@ function handleRequest_(body) {
     }
   }
 
+  async function refreshWaGroupsNow() {
+    const grpSt = document.getElementById('waGroupSaveStatus');
+    const btn = document.getElementById('btnRefreshWaGroups');
+    if (btn) btn.disabled = true;
+    if (grpSt) {
+      grpSt.style.display = 'block';
+      grpSt.innerHTML = '<span style="color:#0284c7;">⏳ Fetching WhatsApp groups...</span>';
+    }
+    try {
+      const r = await apiCall('/api/wa-control', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        body: JSON.stringify({ action: 'refresh_groups' })
+      });
+      await refreshWaStatus();
+      if (grpSt) {
+        if (r && r.ok) {
+          grpSt.innerHTML = `<span style="color:#15803d;font-weight:700;">✓ Loaded ${r.count || 0} WhatsApp groups.</span>`;
+        } else {
+          grpSt.innerHTML = `<span style="color:#b45309;">⚠️ ${(r && r.error) || 'Connect WhatsApp first to load groups.'}</span>`;
+        }
+      }
+    } catch (e) {
+      if (grpSt) grpSt.innerHTML = `<span style="color:#dc2626;">❌ Local server offline</span>`;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function syncGroupDropdownUI(status, groups, config) {
+    const sel = document.getElementById('selWaGroup');
+    if (!sel) return;
+
+    if (status !== 'connected') {
+      if (_lastGroupsSig !== '__EMPTY__') {
+        _lastGroupsSig = '__EMPTY__';
+        sel.innerHTML = '<option value="">(All Groups with FG Code messages)</option>';
+      }
+      return;
+    }
+
+    if (!Array.isArray(groups) || groups.length === 0) {
+      if (_lastGroupsSig !== '__LOADING__') {
+        _lastGroupsSig = '__LOADING__';
+        sel.innerHTML = '<option value="">⏳ Loading WhatsApp groups...</option>';
+      }
+      const now = Date.now();
+      if (now - _lastAutoGroupRefreshTs > 3500) {
+        _lastAutoGroupRefreshTs = now;
+        apiCall('/api/wa-control', {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+          body: JSON.stringify({ action: 'refresh_groups' })
+        }).catch(() => {});
+      }
+      return;
+    }
+
+    const sig = groups.map(g => `${g.id}|${g.name}`).join('\n');
+    if (sig === _lastGroupsSig) return;
+    _lastGroupsSig = sig;
+
+    const inp = document.getElementById('inpWaGroupName');
+    const prevSelected = sel.value;
+    const cfgId = (config && config.whatsappGroupId) || '';
+    const cfgName = ((config && config.whatsappGroupName) || (inp && inp.value) || '').trim();
+
+    const opts = ['<option value="">(All Groups with FG Code messages)</option>'];
+    groups.forEach(g => {
+      opts.push(`<option value="${String(g.id).replace(/"/g, '&quot;')}">${String(g.name).replace(/</g, '&lt;')}</option>`);
+    });
+    sel.innerHTML = opts.join('');
+
+    let targetVal = prevSelected || cfgId;
+    if (!targetVal && cfgName) {
+      const lower = cfgName.toLowerCase();
+      const exact = groups.find(g => (g.name || '').trim().toLowerCase() === lower);
+      const partial = exact || groups.find(g => (g.name || '').toLowerCase().includes(lower));
+      if (partial) targetVal = partial.id;
+    }
+    if (targetVal) sel.value = targetVal;
+  }
+
   async function refreshWaStatus() {
-      const badge = document.getElementById('waStatusBadge');
-      const btnStart = document.getElementById('btnStartWaService');
-      const btnLogout = document.getElementById('btnLogoutWaService');
-      const qrBox = document.getElementById('waQrBox');
-      const qrImg = document.getElementById('waQrImg');
-      const linkedBanner = document.getElementById('waLinkedBanner');
-      const linkedText = document.getElementById('waLinkedBannerText');
-      const liveText = document.getElementById('waLiveStatusText');
-      const sel = document.getElementById('selWaGroup');
-      const logsBox = document.getElementById('waRecentLogs');
+    const badge = document.getElementById('waStatusBadge');
+    const btnStart = document.getElementById('btnStartWaService');
+    const btnLogout = document.getElementById('btnLogoutWaService');
+    const qrBox = document.getElementById('waQrBox');
+    const qrImg = document.getElementById('waQrImg');
+    const linkedBanner = document.getElementById('waLinkedBanner');
+    const linkedText = document.getElementById('waLinkedBannerText');
+    const liveText = document.getElementById('waLiveStatusText');
+    const logsBox = document.getElementById('waRecentLogs');
 
     try {
       const res = await apiCall('/api/wa-status');
+      _waStatusFailCount = 0;
       const st = res.state || {};
       const status = st.status || (res.running ? 'starting' : 'stopped');
       const who = st.connectedUser || 'Connected';
@@ -784,7 +893,6 @@ function handleRequest_(body) {
 
       // Fire visible notification when linking succeeds or logs out!
       if (status === 'connected') {
-        // Claim initial email ownership if already connected from prior session & user is viewing on local/owner
         if (!linkedEmail && myEmail && myEmail !== 'viewer@gmail.com' && window.RBAC && window.RBAC.isOwner && window.RBAC.isOwner()) {
           apiCall('/api/wa-control', {
             method: 'POST',
@@ -852,9 +960,18 @@ function handleRequest_(body) {
         badge.textContent = '📷 Scan QR Code';
         badge.style.background = '#fef3c7';
         badge.style.color = '#b45309';
-        if (btnStart) { btnStart.style.display = 'inline-flex'; btnStart.textContent = '▶ Start / Connect'; }
-        if (btnLogout) { btnLogout.style.display = 'inline-flex'; btnLogout.disabled = false; btnLogout.style.opacity = '1'; btnLogout.textContent = '🔄 Refresh QR'; }
-        if (qrImg) qrImg.src = st.qrDataUrl;
+        if (btnStart) btnStart.style.display = 'none';
+        if (btnLogout) {
+          btnLogout.style.display = 'inline-flex';
+          btnLogout.disabled = false;
+          btnLogout.style.opacity = '1';
+          btnLogout.style.cursor = 'pointer';
+          btnLogout.textContent = '🔄 Refresh QR';
+        }
+        if (qrImg && st.qrDataUrl !== _lastQrDataUrl) {
+          _lastQrDataUrl = st.qrDataUrl;
+          qrImg.src = st.qrDataUrl;
+        }
         if (qrBox) qrBox.style.display = 'block';
         if (linkedBanner) linkedBanner.style.display = 'none';
         if (liveText) {
@@ -867,7 +984,13 @@ function handleRequest_(body) {
         badge.style.background = '#e0f2fe';
         badge.style.color = '#0369a1';
         if (btnStart) btnStart.style.display = 'none';
-        if (btnLogout) { btnLogout.style.display = 'inline-flex'; btnLogout.disabled = false; btnLogout.style.opacity = '1'; btnLogout.textContent = 'Cancel / Reset'; }
+        if (btnLogout) {
+          btnLogout.style.display = 'inline-flex';
+          btnLogout.disabled = false;
+          btnLogout.style.opacity = '1';
+          btnLogout.style.cursor = 'pointer';
+          btnLogout.textContent = 'Cancel / Reset';
+        }
         if (qrBox) qrBox.style.display = 'none';
         if (linkedBanner) linkedBanner.style.display = 'none';
         if (liveText) {
@@ -875,11 +998,27 @@ function handleRequest_(body) {
           liveText.style.display = 'block';
         }
       } else {
-        badge.textContent = status === 'logged_out' ? '🔓 Logged Out — Preparing QR...' : (res.running ? `⏳ ${status}` : '⚪ Stopped (Click Start)');
+        const isBooting = res.running && (status === 'starting' || status === 'logged_out');
+        badge.textContent = status === 'logged_out'
+          ? '🔓 Preparing Fresh QR...'
+          : (isBooting ? '⏳ Generating QR...' : (res.running ? `⏳ ${status}` : '⚪ Stopped (Click Start)'));
         badge.style.background = status === 'error' ? '#fee2e2' : '#e2e8f0';
         badge.style.color = status === 'error' ? '#b91c1c' : '#334155';
-        if (btnStart) { btnStart.style.display = 'inline-flex'; btnStart.textContent = '▶ Start / Connect'; }
-        if (btnLogout) { btnLogout.style.display = 'inline-flex'; btnLogout.disabled = false; btnLogout.style.opacity = '1'; btnLogout.textContent = '🔄 Fresh QR'; }
+        if (btnStart) {
+          if (isBooting) {
+            btnStart.style.display = 'none';
+          } else {
+            btnStart.style.display = 'inline-flex';
+            btnStart.textContent = '▶ Start / Connect';
+          }
+        }
+        if (btnLogout) {
+          btnLogout.style.display = 'inline-flex';
+          btnLogout.disabled = false;
+          btnLogout.style.opacity = '1';
+          btnLogout.style.cursor = 'pointer';
+          btnLogout.textContent = '🔄 Fresh QR';
+        }
         if (qrBox) qrBox.style.display = 'none';
         if (linkedBanner) linkedBanner.style.display = 'none';
         if (liveText && st.message) {
@@ -888,15 +1027,7 @@ function handleRequest_(body) {
         }
       }
 
-      if (Array.isArray(st.groups) && st.groups.length > 0 && sel) {
-        const curVal = sel.value || (res.config && res.config.whatsappGroupId) || '';
-        const opts = ['<option value="">(All Groups with FG Code messages)</option>'];
-        st.groups.forEach(g => {
-          opts.push(`<option value="${String(g.id).replace(/"/g, '&quot;')}">${String(g.name).replace(/</g, '&lt;')}</option>`);
-        });
-        sel.innerHTML = opts.join('');
-        if (curVal) sel.value = curVal;
-      }
+      syncGroupDropdownUI(status, st.groups, res.config);
 
       if (logsBox) {
         const hist = Array.isArray(res.history) ? res.history : [];
@@ -914,7 +1045,8 @@ function handleRequest_(body) {
         }
       }
     } catch (e) {
-      if (badge) {
+      _waStatusFailCount += 1;
+      if (badge && (_lastGoodApiBase === null || _waStatusFailCount >= 2)) {
         badge.textContent = '⚠️ Local Server Offline';
         badge.style.background = '#fee2e2';
         badge.style.color = '#b91c1c';
@@ -929,45 +1061,65 @@ function handleRequest_(body) {
     const callerName = (window.RBAC && window.RBAC.currentUser && window.RBAC.currentUser.name) || '';
 
     if (badge) {
-      badge.textContent = action === 'logout' ? '🚪 Logging Out...' : '⚡ Connecting Fast...';
+      badge.textContent = action === 'logout'
+        ? '🚪 Logging Out...'
+        : (action === 'refresh_qr' ? '🔄 Refreshing QR...' : '⚡ Connecting Fast...');
       badge.style.background = '#e0f2fe';
       badge.style.color = '#0369a1';
     }
     if (liveText) {
-      liveText.textContent = action === 'logout' ? 'Logging out from WhatsApp & preparing fresh QR...' : 'Starting fast WhatsApp Web session...';
+      liveText.textContent = action === 'logout'
+        ? 'Logging out from WhatsApp & preparing fresh QR...'
+        : (action === 'refresh_qr' ? 'Requesting a fresh QR code...' : 'Starting fast WhatsApp Web session...');
       liveText.style.display = 'block';
     }
     try {
       const res = await apiCall('/api/wa-control', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-        body: JSON.stringify({ action, callerEmail, callerName })
+        body: JSON.stringify({ action, callerEmail, callerName }),
+        timeoutMs: 8000
       });
       if (res && res.ok === false && res.error) {
         showWaNotificationToast('WhatsApp Locked', res.error, 'warn');
         refreshWaStatus();
         return;
       }
-      setTimeout(refreshWaStatus, 800);
+      setTimeout(refreshWaStatus, 350);
+      setTimeout(refreshWaStatus, 1100);
       setTimeout(refreshWaStatus, 2200);
     } catch (e) {
-      alert('Local server (start_server.bat) must be running to control WhatsApp listener.');
+      const isRemoteHttps = window.location && window.location.protocol === 'https:' && !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname || '');
+      const extraHint = isRemoteHttps
+        ? '\n\nNote: Since you opened the GitHub Pages URL, make sure start_server.bat is running on THIS PC (and Chrome allows Local Network Access), or open http://localhost:8080/ directly.'
+        : '';
+      alert('Local server (start_server.bat) must be running to control WhatsApp listener.' + extraHint);
     }
   }
 
   async function saveWaGroup() {
     const sel = document.getElementById('selWaGroup');
     const inp = document.getElementById('inpWaGroupName');
+    const grpSt = document.getElementById('waGroupSaveStatus');
     const gid = sel ? sel.value : '';
     const gname = inp ? inp.value.trim() : '';
+    if (grpSt) {
+      grpSt.style.display = 'block';
+      grpSt.innerHTML = '<span style="color:#0284c7;">⏳ Saving target group...</span>';
+    }
     try {
       await apiCall('/api/gsheet-config', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
         body: JSON.stringify({ whatsappGroupId: gid, whatsappGroupName: gname, whatsappEnabled: true })
       });
+      if (grpSt) {
+        const label = gname || (gid ? 'Selected Group' : 'All Groups with FG Code messages');
+        grpSt.innerHTML = `<span style="color:#15803d;font-weight:700;">✓ Target group saved: "${String(label).replace(/</g, '&lt;')}"</span>`;
+      }
       refreshWaStatus();
     } catch (e) {
+      if (grpSt) grpSt.innerHTML = `<span style="color:#dc2626;">❌ Failed to save group: ${e.message}</span>`;
       alert('Failed to save group: ' + e.message);
     }
   }
