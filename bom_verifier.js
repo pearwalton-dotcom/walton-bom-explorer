@@ -324,6 +324,7 @@
     try { bindEvents(); } catch (e) { console.warn('bindEvents warning:', e); }
     try { bindDeviationEvents(); } catch (e) { console.warn('bindDeviationEvents warning:', e); }
     try { bindWhereUsedEvents(); } catch (e) { console.warn('bindWhereUsedEvents warning:', e); }
+    try { initWaEmailBin(); } catch (e) { console.warn('initWaEmailBin warning:', e); }
 
     const btnSyncStatus = document.getElementById('btnSyncStatus');
     if (btnSyncStatus) {
@@ -709,37 +710,43 @@
     const code = String(itemCode).trim();
     const ver = (version || '').trim();
     const targetActiveMonth = (allItems[0] && allItems[0].ActiveMonth) || '';
+    const isFileProtocol = typeof window !== 'undefined' && window.location && window.location.protocol === 'file:';
 
     let bom = getCachedBomByKey(code, ver);
     if (bom && bom.Components && bom.Components.length > 0) {
-      if (bom._freshLoaded || !targetActiveMonth || bom.ActiveMonth === targetActiveMonth) {
+      if (bom._freshLoaded || (isFileProtocol && (!targetActiveMonth || bom.ActiveMonth === targetActiveMonth))) {
         return bom;
       }
     }
-
-    const isFileProtocol = typeof window !== 'undefined' && window.location && window.location.protocol === 'file:';
 
     if (!isFileProtocol) {
       const candidateFiles = [];
       if (ver) {
         candidateFiles.push(`${code}_${ver}.json`);
       }
-      candidateFiles.push(`${code}_Standard.json`, `${code}_default.json`, `${code}.json`);
 
-      // Check availableBoms for exact or prefix matches
+      // Check availableBoms for exact version match before falling back to generic code.json
       if (availableBoms && availableBoms.size > 0) {
         for (const key of availableBoms) {
           if (ver && key.toLowerCase() === `${code}_${ver}`.toLowerCase()) {
             const fn = `${key}.json`;
             if (!candidateFiles.includes(fn)) candidateFiles.unshift(fn);
-          } else if (key.startsWith(`${code}_`)) {
+          }
+        }
+      }
+
+      candidateFiles.push(`${code}_Standard.json`, `${code}_default.json`, `${code}.json`);
+      if (availableBoms && availableBoms.size > 0) {
+        for (const key of availableBoms) {
+          if (key.startsWith(`${code}_`)) {
             const fn = `${key}.json`;
             if (!candidateFiles.includes(fn)) candidateFiles.push(fn);
           }
         }
       }
 
-      const cacheBust = encodeURIComponent(targetActiveMonth || 'live');
+      const syncedAt = (typeof RM_WHERE_USED_DATA !== 'undefined' && RM_WHERE_USED_DATA && RM_WHERE_USED_DATA.syncedAt) || '';
+      const cacheBust = encodeURIComponent((targetActiveMonth || 'live') + '_' + (syncedAt || '0'));
       for (const filename of candidateFiles) {
         try {
           const res = await fetch('boms/' + encodeURIComponent(filename) + '?v=' + cacheBust, { cache: 'no-store' });
@@ -3571,10 +3578,12 @@ Outdoor version : 2326
           if (resp.ok) {
             const data = await resp.json();
             if (data && data.success) {
-              // Automatically record Mail Subject, Mail Date & Status = "Send from Software" in Google Sheet
+              // Automatically record Mail Subject, Mail Date & Status = "Sent from Email" in Google Sheet
               if (window.WaltonGsheetBridge && window.WaltonGsheetBridge.isAutoMailSyncEnabled()) {
                 window.WaltonGsheetBridge.markMailedInSheet(selectedItem, currentFloorObsData, subject).catch(() => {});
               }
+              // Remove processed FG message from WhatsApp Email-Ready Bin (decreases 1 by 1)
+              consumeActiveEmailBinItem(selectedItem && selectedItem.ItemCode).catch(() => {});
               if (emailCopiedFeedback) {
                 emailCopiedFeedback.style.display = 'inline-block';
                 emailCopiedFeedback.style.background = '#f0fdf4';
@@ -5555,7 +5564,8 @@ Outdoor version : 2326
             emailCopiedFeedback.style.background = '#f0fdf4';
             emailCopiedFeedback.style.border = '1.5px solid #22c55e';
             emailCopiedFeedback.style.color = '#15803d';
-            emailCopiedFeedback.innerHTML = '✓ <strong>Sheet Updated:</strong> Mail Subject, Mail Date &amp; <strong>Send from Software</strong> saved!';
+            emailCopiedFeedback.innerHTML = '✓ <strong>Sheet Updated:</strong> Mail Subject, Mail Date &amp; <strong>Sent from Email</strong> saved!';
+            consumeActiveEmailBinItem(selectedItem && selectedItem.ItemCode).catch(() => {});
           } else if (res && res.notConfigured) {
             window.WaltonGsheetBridge.openModal();
           } else {
@@ -5625,6 +5635,225 @@ Outdoor version : 2326
       minimumFractionDigits: 0,
       maximumFractionDigits: decimals
     });
+  }
+
+  // -------------------------------------------------------------
+  // WhatsApp Group Email-Ready Bin (Queue & 1-by-1 Send Removal)
+  // -------------------------------------------------------------
+  let _waEmailBinItems = [];
+  let _activeEmailBinItemId = '';
+  let _waEmailBinPollTimer = null;
+  let _lastWaBinSig = '';
+
+  async function apiBinCall(method = 'GET', bodyObj = null) {
+    if (window.WaltonGsheetBridge) {
+      if (method === 'GET' && window.WaltonGsheetBridge.fetchEmailBin) {
+        return await window.WaltonGsheetBridge.fetchEmailBin();
+      }
+      if (method === 'POST' && bodyObj && bodyObj.action === 'complete' && window.WaltonGsheetBridge.completeEmailBinItem) {
+        return await window.WaltonGsheetBridge.completeEmailBinItem(bodyObj.id, bodyObj.fgCode);
+      }
+      if (method === 'POST' && bodyObj && bodyObj.action === 'dismiss' && window.WaltonGsheetBridge.dismissEmailBinItem) {
+        return await window.WaltonGsheetBridge.dismissEmailBinItem(bodyObj.id);
+      }
+    }
+    const opts = { method, cache: 'no-store' };
+    if (method === 'POST' && bodyObj) {
+      opts.headers = { 'Content-Type': 'text/plain;charset=UTF-8' };
+      opts.body = JSON.stringify(bodyObj);
+    }
+    const urls = ['/api/wa-email-bin', 'http://localhost:8080/api/wa-email-bin', 'http://127.0.0.1:8080/api/wa-email-bin'];
+    for (const u of urls) {
+      try {
+        const r = await fetch(u, opts);
+        if (r.ok) return await r.json();
+      } catch (e) {}
+    }
+    return null;
+  }
+
+  function formatBinEmailSubjectPreview(item) {
+    const fg = String((item && item.fgCode) || '').trim();
+    const matched = allItems.find(it =>
+      String(it.ItemCode).trim() === fg &&
+      (!item.version || String(it.Version || '').toLowerCase().includes(String(item.version).toLowerCase()))
+    ) || allItems.find(it => String(it.ItemCode).trim() === fg);
+    if (matched) {
+      const rel = getRelatedModels(matched, allItems);
+      const mid = [rel.seriesKey, rel.unit, rel.verSuffix].filter(Boolean).join('-');
+      const codes = rel.primarySiblings.map(it => String(it.ItemCode).trim());
+      return `RE: Regarding Physical BOM Trail Observation Report of ${mid} (Item Code: ${formatCodesWithAmpersand(codes)} )`;
+    }
+    const ver = (item && item.version) ? `-${item.version}` : '';
+    return `RE: Regarding Physical BOM Trail Observation Report of ${(item && item.model) || 'AC'}${ver} (Item Code: ${fg} )`;
+  }
+
+  function renderWaEmailBin(items) {
+    const badge = document.getElementById('waEmailBinCountBadge');
+    const sub = document.getElementById('waEmailBinSubtitle');
+    const listEl = document.getElementById('waEmailBinList');
+    if (!badge || !listEl) return;
+
+    const arr = Array.isArray(items) ? items : [];
+    const count = arr.length;
+    badge.textContent = `${count} Pending`;
+    badge.style.background = count > 0 ? '#d97706' : '#64748b';
+
+    if (sub) {
+      sub.textContent = count > 0
+        ? `${count} email-ready WhatsApp message${count === 1 ? '' : 's'} queued — sending removes each item 1-by-1`
+        : 'WhatsApp group FG messages queue here ready to email — sending removes them 1-by-1';
+    }
+
+    if (count === 0) {
+      listEl.style.display = 'none';
+      listEl.innerHTML = '';
+      return;
+    }
+
+    listEl.style.display = 'flex';
+    listEl.innerHTML = arr.map((it, idx) => {
+      const timeStr = it.receivedAt ? new Date(it.receivedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '';
+      const subj = formatBinEmailSubjectPreview(it);
+      const isActive = _activeEmailBinItemId && _activeEmailBinItemId === it.id;
+      const previewLine = (it.summaryPreview || it.rawMessage || '').replace(/\s+/g, ' ').slice(0, 140);
+      return `
+        <div data-bin-id="${escapeHtml(it.id)}" style="background: ${isActive ? '#fffbeb' : '#ffffff'}; border: 1.5px solid ${isActive ? '#f59e0b' : '#cbd5e1'}; border-radius: 8px; padding: 9px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
+          <div style="flex: 1; min-width: 240px;">
+            <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
+              <span style="background: #0284c7; color: #ffffff; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 800;">#${idx + 1} FG ${escapeHtml(it.fgCode)}</span>
+              <strong style="font-size: 12.5px; color: #0f172a;">${escapeHtml(it.model || '')}</strong>
+              ${it.version ? `<span style="font-size: 11px; background: #e0f2fe; color: #0369a1; padding: 1px 6px; border-radius: 4px; font-weight: 700;">${escapeHtml(it.version)}</span>` : ''}
+              <span style="font-size: 11px; color: #64748b;">👤 ${escapeHtml(it.sender || 'Worker')} ${timeStr ? '• ' + escapeHtml(timeStr) : ''}</span>
+              ${it.sheetSynced ? `<span style="font-size: 10.5px; background: #dcfce7; color: #15803d; padding: 1px 6px; border-radius: 4px; font-weight: 700;">✓ Sheet${it.sheetSlNo ? ' #' + escapeHtml(String(it.sheetSlNo)) : ''}</span>` : ''}
+            </div>
+            <div style="font-size: 11px; color: #1d4ed8; font-weight: 600; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 680px;" title="${escapeHtml(subj)}">
+              📧 ${escapeHtml(subj)}
+            </div>
+            <div style="font-size: 11px; color: #475569; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 680px;" title="${escapeHtml(it.rawMessage || '')}">
+              ${escapeHtml(previewLine)}
+            </div>
+          </div>
+          <div style="display: flex; gap: 6px; align-items: center; flex-shrink: 0;">
+            <button type="button" class="btn-bin-preview" data-bin-id="${escapeHtml(it.id)}" style="padding: 5px 10px; font-size: 11.5px; font-weight: 700; background: #1d4ed8; color: #ffffff; border: none; border-radius: 6px; cursor: pointer;" title="Load FG & preview email-ready table">
+              ✉️ Preview Email
+            </button>
+            <button type="button" class="btn-bin-outlook" data-bin-id="${escapeHtml(it.id)}" style="padding: 5px 10px; font-size: 11.5px; font-weight: 700; background: #0284c7; color: #ffffff; border: none; border-radius: 6px; cursor: pointer;" title="Open email-ready report in Outlook, mark Sent from Email in Sheet, and remove from Bin">
+              📧 Send Outlook
+            </button>
+            <button type="button" class="btn-bin-dismiss" data-bin-id="${escapeHtml(it.id)}" style="padding: 5px 8px; font-size: 11.5px; font-weight: 700; background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; border-radius: 6px; cursor: pointer;" title="Remove from bin without emailing">
+              ✕
+            </button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    listEl.querySelectorAll('.btn-bin-preview').forEach(btn => {
+      btn.onclick = () => {
+        const it = _waEmailBinItems.find(x => x.id === btn.getAttribute('data-bin-id'));
+        if (it) loadBinItemIntoWorkspace(it, 'preview');
+      };
+    });
+    listEl.querySelectorAll('.btn-bin-outlook').forEach(btn => {
+      btn.onclick = () => {
+        const it = _waEmailBinItems.find(x => x.id === btn.getAttribute('data-bin-id'));
+        if (it) loadBinItemIntoWorkspace(it, 'outlook');
+      };
+    });
+    listEl.querySelectorAll('.btn-bin-dismiss').forEach(btn => {
+      btn.onclick = () => dismissWaEmailBinItem(btn.getAttribute('data-bin-id'));
+    });
+  }
+
+  async function fetchAndRenderWaEmailBin(forceRender = false) {
+    try {
+      const res = await apiBinCall('GET');
+      if (!res || !res.ok) return;
+      const items = Array.isArray(res.pending) ? res.pending : [];
+      const sig = items.map(x => `${x.id}|${x.fgCode}|${x.sheetSynced}|${_activeEmailBinItemId === x.id}`).join('\n');
+      _waEmailBinItems = items;
+      if (forceRender || sig !== _lastWaBinSig) {
+        _lastWaBinSig = sig;
+        renderWaEmailBin(items);
+      }
+    } catch (e) {}
+  }
+
+  async function loadBinItemIntoWorkspace(binItem, mode = 'preview') {
+    if (!binItem) return;
+    _activeEmailBinItemId = binItem.id;
+    renderWaEmailBin(_waEmailBinItems);
+
+    if (txtFloorObsMsg) {
+      txtFloorObsMsg.value = binItem.rawMessage || `FG Code : ${binItem.fgCode}`;
+      try { updateFloorMsgBadge(); } catch (e) {}
+    }
+
+    await generateFloorDeviationReport();
+    if (!currentFloorObsData || !selectedItem) return;
+
+    // Ensure preset & recipients match the loaded model
+    const detectedKey = detectAppropriateRiPreset(selectedItem);
+    setActivePresetVisual(detectedKey);
+    if (riEmailTo && RI_EMAIL_PRESETS[detectedKey]) {
+      riEmailTo.value = RI_EMAIL_PRESETS[detectedKey].emails;
+    }
+    if (riEmailCc && !riEmailCc.value.trim()) {
+      riEmailCc.value = DEFAULT_RI_CC_EMAILS;
+    }
+    updateRiEmailSubject();
+    updateRiRecipientsCountBadges();
+
+    if (mode === 'outlook') {
+      await openInOutlookClient();
+    } else {
+      openRiEmailModal();
+    }
+  }
+
+  async function consumeActiveEmailBinItem(fgCode) {
+    const code = String(fgCode || '').trim();
+    const targetId = _activeEmailBinItemId || ((_waEmailBinItems.find(x => String(x.fgCode).trim() === code) || {}).id) || '';
+    if (!targetId && !code) return;
+    try {
+      const res = await apiBinCall('POST', { action: 'complete', id: targetId, fgCode: code });
+      if (res && res.ok) {
+        if (targetId && _activeEmailBinItemId === targetId) _activeEmailBinItemId = '';
+        _waEmailBinItems = Array.isArray(res.pending) ? res.pending : [];
+        _lastWaBinSig = '';
+        renderWaEmailBin(_waEmailBinItems);
+        if (window.WaltonGsheetBridge && window.WaltonGsheetBridge.refreshWaStatus) {
+          window.WaltonGsheetBridge.refreshWaStatus();
+        }
+      }
+    } catch (e) {}
+  }
+
+  async function dismissWaEmailBinItem(id) {
+    if (!id) return;
+    try {
+      const res = await apiBinCall('POST', { action: 'dismiss', id });
+      if (res && res.ok) {
+        if (_activeEmailBinItemId === id) _activeEmailBinItemId = '';
+        _waEmailBinItems = Array.isArray(res.pending) ? res.pending : [];
+        _lastWaBinSig = '';
+        renderWaEmailBin(_waEmailBinItems);
+        if (window.WaltonGsheetBridge && window.WaltonGsheetBridge.refreshWaStatus) {
+          window.WaltonGsheetBridge.refreshWaStatus();
+        }
+      }
+    } catch (e) {}
+  }
+
+  function initWaEmailBin() {
+    const btnRef = document.getElementById('btnRefreshWaEmailBin');
+    if (btnRef) btnRef.addEventListener('click', () => fetchAndRenderWaEmailBin(true));
+    fetchAndRenderWaEmailBin(true);
+    if (_waEmailBinPollTimer) clearInterval(_waEmailBinPollTimer);
+    _waEmailBinPollTimer = setInterval(() => {
+      fetchAndRenderWaEmailBin(false);
+    }, 5000);
   }
 
   // -------------------------------------------------------------
