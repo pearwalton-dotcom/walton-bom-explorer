@@ -124,7 +124,7 @@ function writeObservationCells_(sheet, rowIdx, cols, rowData, slNumber, isNew) {
   if (rowData.model) sheet.getRange(rowIdx, cols.model).setValue(String(rowData.model).trim());
   if (rowData.version) sheet.getRange(rowIdx, cols.version).setValue(String(rowData.version).trim());
   if (rowData.fgCode) sheet.getRange(rowIdx, cols.fgCode).setValue(String(rowData.fgCode).trim());
-  if (rowData.remarks !== undefined && rowData.remarks !== null) {
+  if (rowData.remarks !== undefined && rowData.remarks !== null && String(rowData.remarks).trim() !== "") {
     sheet.getRange(rowIdx, cols.remarks).setValue(String(rowData.remarks).trim());
   }
   if (rowData.observationDate) {
@@ -239,7 +239,7 @@ function handleRequest_(body) {
       if (!mFg) return jsonOut_({ ok: false, error: "FG Code missing for mark_mailed" });
       var mSubject = String(body.mailSubject || "").trim();
       var mDate = String(body.mailDate || Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd/MM/yyyy")).trim();
-      var mStatus = String(body.status || "Send from Software").trim();
+      var mStatus = String(body.status || "Sent from Email").trim();
       var prefObsDate = String(body.observationDate || "").trim();
 
       var info2 = getLastPopulatedRow_(sheet, cols);
@@ -411,15 +411,6 @@ function handleRequest_(body) {
   function buildRowPayloadFromObs(selectedItem, floorObsData) {
     if (!selectedItem || !floorObsData) return null;
     const now = new Date();
-    const rows = Array.isArray(floorObsData.rows) ? floorObsData.rows : [];
-    const diffRows = rows.filter(r => r.status === 'EXCESS' || r.status === 'SAVINGS' || r.status === 'UNLISTED' || r.status === 'NOT_FOUND');
-    const sourceRows = diffRows.length > 0 ? diffRows : rows;
-    const remarkParts = sourceRows.map(r => {
-      const code = r.rmCode && r.rmCode !== 'Unlisted' ? `${r.rmCode} ` : '';
-      const name = String(r.rmName || 'Item').trim();
-      return `${code}${name}: BOM ${formatCompactQty(r.bomQty)} vs Phys ${formatCompactQty(r.physicalQty)}`;
-    });
-
     return {
       org: detectSheetOrg(selectedItem),
       unit: detectSheetUnit(selectedItem),
@@ -427,7 +418,8 @@ function handleRequest_(body) {
       model: cleanShortModelName(selectedItem.ItemName) || `FG #${selectedItem.ItemCode}`,
       version: selectedItem.Version || 'Standard',
       fgCode: String(selectedItem.ItemCode || '').trim(),
-      remarks: remarkParts.join('; '),
+      // Keep Google Sheet Remarks column empty automatically as requested
+      remarks: '',
       mailSubject: '',
       observationDate: formatDDMMYYYY(now),
       mailDate: '',
@@ -482,7 +474,7 @@ function handleRequest_(body) {
       observationDate: formatDDMMYYYY(now),
       mailSubject: mailSubject || '',
       mailDate: formatDDMMYYYY(now),
-      status: 'Send from Software',
+      status: 'Sent from Email',
       row
     });
   }
@@ -533,19 +525,20 @@ function handleRequest_(body) {
     setTimeout(dismiss, 9000);
   }
 
-  function updateHeaderWaButton(status, st) {
+  function updateHeaderWaButton(status, st, binCount = 0) {
     const hdrBtn = document.getElementById('btnHeaderWaGsheetSync');
     if (!hdrBtn) return;
     if (!hdrBtn.dataset.baseLabel) {
       hdrBtn.dataset.baseLabel = hdrBtn.innerHTML;
     }
+    const binTag = binCount > 0 ? ` • 📬${binCount}` : '';
     if (status === 'connected') {
       const who = (st && st.connectedUser) ? ` (${st.connectedUser})` : '';
-      hdrBtn.innerHTML = `🟢 WA Linked${String(who).replace(/</g, '&lt;')}`;
-      hdrBtn.title = `WhatsApp Linked${who} — Auto-syncing FG messages & Sheet`;
+      hdrBtn.innerHTML = `🟢 WA Linked${String(who).replace(/</g, '&lt;')}${binTag}`;
+      hdrBtn.title = `WhatsApp Linked${who} — Auto-syncing FG messages & Sheet${binCount > 0 ? ` (${binCount} in Email Bin)` : ''}`;
       hdrBtn.style.boxShadow = '0 0 0 2px rgba(34,197,94,0.65)';
     } else if (status === 'qr_ready') {
-      hdrBtn.innerHTML = '📷 Scan WA QR';
+      hdrBtn.innerHTML = `📷 Scan WA QR${binTag}`;
       hdrBtn.title = 'Click to scan WhatsApp QR code';
       hdrBtn.style.boxShadow = '0 0 0 2px rgba(245,158,11,0.7)';
     } else if (status === 'authenticating' || status === 'loading') {
@@ -553,7 +546,7 @@ function handleRequest_(body) {
       hdrBtn.innerHTML = `⏳ WA Linking${pct}...`;
       hdrBtn.style.boxShadow = '0 0 0 2px rgba(56,189,248,0.65)';
     } else {
-      hdrBtn.innerHTML = hdrBtn.dataset.baseLabel;
+      hdrBtn.innerHTML = hdrBtn.dataset.baseLabel + binTag;
       hdrBtn.style.boxShadow = '';
     }
   }
@@ -610,7 +603,7 @@ function handleRequest_(body) {
                 <input type="checkbox" id="chkAutoReportSync"> Auto-save row on <strong>Generate Report</strong>
               </label>
               <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
-                <input type="checkbox" id="chkAutoMailSync"> Auto-fill Mail Subject, Date &amp; <strong>Send from Software</strong> on <strong>Open in Outlook</strong>
+                <input type="checkbox" id="chkAutoMailSync"> Auto-fill Mail Subject, Date &amp; <strong>Sent from Email</strong> on <strong>Open in Outlook</strong>
               </label>
             </div>
             <div id="gsheetTestStatus" style="margin-top:8px; font-size:12px;"></div>
@@ -889,7 +882,7 @@ function handleRequest_(body) {
       _lastWaStatus = status;
       _lastWaUser = who;
 
-      updateHeaderWaButton(status, st);
+      updateHeaderWaButton(status, st, Number(res.binCount || 0));
 
       // Fire visible notification when linking succeeds or logs out!
       if (status === 'connected') {
@@ -1221,6 +1214,26 @@ function handleRequest_(body) {
     }
   }
 
+  async function fetchEmailBin() {
+    return await apiCall('/api/wa-email-bin');
+  }
+
+  async function completeEmailBinItem(id, fgCode) {
+    return await apiCall('/api/wa-email-bin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({ action: 'complete', id: id || '', fgCode: fgCode || '' })
+    });
+  }
+
+  async function dismissEmailBinItem(id) {
+    return await apiCall('/api/wa-email-bin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({ action: 'dismiss', id: id || '' })
+    });
+  }
+
   window.WaltonGsheetBridge = {
     openModal,
     closeModal,
@@ -1231,6 +1244,9 @@ function handleRequest_(body) {
     isAutoMailSyncEnabled,
     getCachedWebhookUrl,
     refreshWaStatus,
-    showWaNotificationToast
+    showWaNotificationToast,
+    fetchEmailBin,
+    completeEmailBinItem,
+    dismissEmailBinItem
   };
 })(window);
