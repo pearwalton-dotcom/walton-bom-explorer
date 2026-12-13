@@ -306,29 +306,37 @@ function handleRequest_(body) {
   }
 }`;
 
+  let _lastGoodApiBase = null;
+
   function getApiCandidates(endpoint) {
     const urls = [];
     const loc = window.location;
     if (loc && (loc.protocol === 'http:' || loc.protocol === 'https:') && (loc.port === '8080' || loc.port === '8081')) {
-      urls.push(endpoint);
+      urls.push('');
     }
-    urls.push('http://localhost:8080' + endpoint);
-    urls.push('http://127.0.0.1:8080' + endpoint);
-    return [...new Set(urls)];
+    urls.push('http://localhost:8080');
+    urls.push('http://127.0.0.1:8080');
+    const uniqueBases = [...new Set(urls)];
+    if (_lastGoodApiBase !== null && uniqueBases.includes(_lastGoodApiBase)) {
+      return [_lastGoodApiBase + endpoint, ...uniqueBases.filter(b => b !== _lastGoodApiBase).map(b => b + endpoint)];
+    }
+    return uniqueBases.map(b => b + endpoint);
   }
 
   async function apiCall(endpoint, options) {
     const opts = Object.assign({ cache: 'no-store' }, options || {});
+    const timeoutMs = opts.timeoutMs || (endpoint.includes('gsheet-push') ? 22000 : 6000);
     const candidates = getApiCandidates(endpoint);
     let lastErr = null;
     for (const u of candidates) {
       try {
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const t = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+        const t = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
         const r = await fetch(u, Object.assign({}, opts, { signal: ctrl ? ctrl.signal : undefined }));
         if (t) clearTimeout(t);
         const ct = (r.headers && r.headers.get('content-type')) || '';
         if (r.ok || (ct.includes('application/json') && r.status < 500)) {
+          _lastGoodApiBase = u.slice(0, u.length - endpoint.length);
           return await r.json();
         }
       } catch (e) {
@@ -484,6 +492,10 @@ function handleRequest_(body) {
   let _lastWaStatus = '';
   let _lastWaUser = '';
   let _notifiedConnectedForUser = '';
+  let _lastQrDataUrl = '';
+  let _lastGroupsSig = '';
+  let _lastAutoGroupRefreshTs = 0;
+  let _waStatusFailCount = 0;
 
   function showWaNotificationToast(title, subtitle, variant = 'success') {
     let container = document.getElementById('waToastContainer');
