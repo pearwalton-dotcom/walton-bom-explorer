@@ -2645,7 +2645,7 @@ Outdoor version : 2326
         statusBadge = `<span class="diff-badge same" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; font-weight:800; font-size:11px; padding:3px 8px; border-radius:999px;">⚪ Match</span>`;
         qtyDiffHtml = `<span class="val-cost-zero">0.00</span>`;
         costDiffHtml = `<span class="val-cost-zero">৳0.00</span>`;
-      if (r.status === 'UNLISTED') {
+      } else if (r.status === 'UNLISTED') {
         tr.className = 'floor-row-unlisted';
         statusBadge = `<span class="diff-badge changed" style="background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-weight:800; font-size:11px; padding:3px 8px; border-radius:999px;">⚠️ Not in BOM</span>`;
         if (r.deltaQty > 0.000001) {
@@ -3458,9 +3458,9 @@ Outdoor version : 2326
       // Δ Qty formatting
       let deltaQtyHtml = '';
       if (r.deltaQty > 0.000001) {
-        deltaQtyHtml = `<strong style="color: #dc2626;">+${formatNum(r.deltaQty, 4)}</strong>`;
+        deltaQtyHtml = `<strong style="color: #dc2626;">+${formatNum(r.deltaQty, 6)}</strong>`;
       } else if (r.deltaQty < -0.000001) {
-        deltaQtyHtml = `<strong style="color: #16a34a;">${formatNum(r.deltaQty, 4)}</strong>`;
+        deltaQtyHtml = `<strong style="color: #16a34a;">${formatNum(r.deltaQty, 6)}</strong>`;
       } else {
         deltaQtyHtml = `<span style="color: #64748b;">0</span>`;
       }
