@@ -994,9 +994,10 @@
       if (input) input.value = '';
       if (nameInput) nameInput.value = '';
       if (typeof showToast === 'function') {
-        showToast(`👑 Added ${email} as Owner!`);
+        showToast(`👑 Added ${email} as Admin!`);
       }
       await this.refreshOwnersList();
+      await this.refreshAuditHistoryList();
     },
 
     removeOwner: async function(email) {
@@ -1129,6 +1130,7 @@
       }
       await this.refreshPendingRequestsList();
       await this.refreshOwnersList();
+      await this.refreshAuditHistoryList();
       this.fetchPendingRequests();
     },
 
