@@ -3653,14 +3653,14 @@
               </div>
             </div>
 
-            <!-- 12: Search & Draft Summary Strip + Date-wise Sort Control -->
-            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 7px; padding-top: 6px; border-top: 1px dashed rgba(2,132,199,0.28);">
-              <div id="waEmailBinSummary" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: #334155;">
+            <!-- 12: 5-Card KPI Summary Strip + Date-wise Sort Control -->
+            <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 9px;">
+              <div id="waEmailBinSummary" style="width: 100%; display: block; font-size: 11px; color: #334155;">
                 <span id="waEmailBinSubtitle" style="color: #64748b;">Select WhatsApp group(s) + Date/Time range, then click <strong>Fetch Messages</strong> to detect FG Codes &amp; generate Outlook Drafts.</span>
               </div>
-              <div style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px;">
+              <div style="display: flex; align-items: center; justify-content: flex-end; gap: 6px; font-size: 11px;">
                 <span style="font-weight: 700; color: #475569;">Sort:</span>
-                <select id="waBinSortSelect" style="font-size: 11px; font-weight: 700; color: #0f172a; background: #ffffff; border: 1px solid #93c5fd; border-radius: 5px; padding: 2px 6px; cursor: pointer;">
+                <select id="waBinSortSelect" style="font-size: 11px; font-weight: 700; color: #0f172a; background: #ffffff; border: 1px solid #c5daf4; border-radius: 6px; padding: 3px 8px; cursor: pointer;">
                   <option value="date_desc">📅 Date: Newest First</option>
                   <option value="date_asc">📅 Date: Oldest First</option>
                   <option value="saving_desc">💰 Highest Cost Saving</option>
@@ -4492,6 +4492,17 @@
 
     </div> <!-- End #viewFullBomViewer -->
 
+    <!-- Enterprise Footer -->
+    <footer class="erp-footer">
+      <div>
+        <strong>Walton Group</strong> <span style="margin: 0 6px; color: #cbd5e1;">|</span> Active BOM Explorer &amp; Deviation Analyzer
+      </div>
+      <div class="erp-footer-right">
+        <span class="erp-secure-chip">🛡️ Secure &amp; Compliant</span>
+        <span id="erpFooterMonth" style="color: #64748b;"></span>
+      </div>
+    </footer>
+
     <!-- Datalist for autocomplete -->
     <datalist id="catalogCodeList"></datalist>
   </div> <!-- End dashboard-card -->
@@ -4813,7 +4824,7 @@
   <script src="boms_manifest.js?v=20261220_154821"></script>
   <script src="bom_cache.js?v=20261117_02"></script>
   <script src="rm_group_mapping.js?v=20261028_09"></script>
-  <script src="bom_verifier.js?v=20261220_06"></script>
+  <script src="bom_verifier.js?v=20261220_07"></script>
   <script src="product_bom_analyzer.js?v=20261117_02"></script>
   <script src="gdrive_sync_snapshot.js?v=20261220_02"></script>
 <script src="monthly_bom_notifier.js?v=20261220_02"></script>
@@ -4827,6 +4838,64 @@
       if (window.ensureWhereUsedDataReady) {
         try { window.ensureWhereUsedDataReady(); } catch(e) {}
       }
+      // Lightweight ERP Header UI sync (purely presentational — zero business logic changes)
+      (function initErpHeaderUi() {
+        var avatarBtn = document.getElementById('erpAvatarBtn');
+        var dropdown = document.getElementById('erpProfileDropdown');
+        if (avatarBtn && dropdown) {
+          avatarBtn.addEventListener('click', function(ev) {
+            ev.stopPropagation();
+            dropdown.classList.toggle('open');
+          });
+          document.addEventListener('click', function(ev) {
+            if (!dropdown.contains(ev.target) && !avatarBtn.contains(ev.target)) {
+              dropdown.classList.remove('open');
+            }
+          });
+        }
+        function syncErpHeaderMeta() {
+          var luEl = document.getElementById('erpLastUpdatedText');
+          var ftMonth = document.getElementById('erpFooterMonth');
+          var snap = window.GDRIVE_SYNC_SNAPSHOT || (typeof window.RM_WHERE_USED_DATA !== 'undefined' ? window.RM_WHERE_USED_DATA : null);
+          if (luEl && snap && (snap.timestamp || snap.syncedAt)) {
+            luEl.textContent = String(snap.timestamp || snap.syncedAt).slice(0, 16);
+          } else if (luEl && luEl.textContent === '—') {
+            var now = new Date();
+            luEl.textContent = now.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+          }
+          if (ftMonth && snap && (snap.recentMonth || snap.activeMonth)) {
+            ftMonth.textContent = 'Source: ' + (snap.recentMonth || snap.activeMonth);
+          }
+          // Sync notification bell badge with active pending WA count
+          var dot = document.getElementById('erpNotifDot');
+          var pendingBadge = document.getElementById('waEmailBinCountBadge');
+          if (dot && pendingBadge) {
+            var m = String(pendingBadge.textContent || '').match(/\d+/);
+            var n = m ? parseInt(m[0], 10) : 0;
+            dot.textContent = n > 99 ? '99+' : String(n);
+            dot.classList.toggle('visible', n > 0);
+          }
+          // Populate profile initials from current user if available
+          try {
+            var pEmail = '';
+            var qs = new URLSearchParams(window.location.search);
+            pEmail = qs.get('user') || localStorage.getItem('walton_user_email') || '';
+            var nameEl = document.getElementById('erpProfileName');
+            var initEl = document.getElementById('erpAvatarInitials');
+            if (pEmail) {
+              var clean = pEmail.split('@')[0].replace(/[._-]+/g, ' ').trim();
+              if (nameEl) nameEl.textContent = clean || pEmail;
+              if (initEl) {
+                var parts = clean.split(/\s+/);
+                initEl.textContent = ((parts[0] || 'W')[0] + (parts[1] ? parts[1][0] : (parts[0] || 'B')[1] || '')).toUpperCase();
+              }
+            }
+          } catch (e) {}
+        }
+        syncErpHeaderMeta();
+        setTimeout(syncErpHeaderMeta, 800);
+        setInterval(syncErpHeaderMeta, 3000);
+      })();
     });
   </script>
   <script src="full_bom_viewer.js?v=20261209_01"></script>
