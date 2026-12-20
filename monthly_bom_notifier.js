@@ -700,66 +700,128 @@
       if (modal) modal.style.display = 'none';
     },
 
+    showGDriveError: function (msg) {
+      var banner = document.getElementById('gdriveErrorBanner');
+      var details = document.getElementById('gdriveErrorDetails');
+      if (!banner || !details) return;
+      if (msg) {
+        banner.style.display = 'block';
+        details.textContent = msg;
+      } else {
+        banner.style.display = 'none';
+        details.textContent = '';
+      }
+    },
+
     loadGDriveMonths: async function () {
       var self = this;
       var sel = document.getElementById('gdriveMonthSelect');
       var badge = document.getElementById('gdriveRecentDetectedBadge');
-      var btn = document.getElementById('btnTriggerGDriveSync');
       var refreshBtn = document.getElementById('btnRefreshDriveMonths');
+      var urlInput = document.getElementById('gdriveFolderUrlInput');
+      var folderUrl = urlInput ? urlInput.value.trim() : '';
       if (refreshBtn) refreshBtn.innerHTML = '<span>⏳</span> Loading...';
+      if (badge) badge.textContent = '⏳ Scanning Drive...';
 
       try {
-        var res = await fetchApiWithFallback('/api/gdrive-months');
-        if (res.ok) {
-          var data = await res.json();
-          if (data && data.status === 'success' && data.months && data.months.length > 0) {
-            var recentMonth = data.recentMonth || data.months[0].name;
-            if (badge) {
-              badge.textContent = '🌟 Recent: ' + recentMonth;
-            }
-
-            if (sel) {
-              sel.innerHTML = '<option value="auto">🌟 Auto-detect Recent Month (' + recentMonth + ')</option>';
-              data.months.forEach(function (m) {
-                var opt = document.createElement('option');
-                opt.value = m.name;
-                opt.textContent = '📅 ' + m.name + (m.isRecent ? ' (Recent Folder)' : '');
-                if (m.isRecent) opt.selected = true;
-                sel.appendChild(opt);
-              });
-            }
-
-            self.updateSyncButtonLabel(recentMonth);
-            if (Array.isArray(data.recentFiles)) {
-              self.renderGDriveFiles(data.recentFiles, recentMonth);
-            } else {
-              self.loadGDriveFiles(recentMonth);
-            }
+        var endpoint = '/api/gdrive-months' + (folderUrl ? ('?url=' + encodeURIComponent(folderUrl)) : '');
+        var res = await fetchApiWithFallback(endpoint);
+        if (!res.ok) throw new Error('Server HTTP ' + res.status);
+        var data = await res.json();
+        if (data && data.status === 'success' && Array.isArray(data.months) && data.months.length > 0) {
+          var recentMonth = data.recentMonth || data.months[0].name;
+          self._gdriveRecentMonth = recentMonth;
+          if (badge) {
+            badge.textContent = '🌟 Latest: ' + recentMonth;
           }
+
+          if (sel) {
+            sel.innerHTML = '<option value="auto" selected>🌟 Auto-detect Latest Month (' + recentMonth + ')</option>';
+            data.months.forEach(function (m) {
+              var opt = document.createElement('option');
+              opt.value = m.name;
+              opt.textContent = '📅 ' + m.name + (m.isRecent ? ' (Latest Folder)' : '') + (m.modifiedDate ? (' — ' + m.modifiedDate) : '');
+              sel.appendChild(opt);
+            });
+          }
+
+          self.updateSyncButtonLabel(recentMonth);
+          if (data.recentFilesError) {
+            self.showGDriveError('Could not read files inside "' + recentMonth + '": ' + data.recentFilesError);
+          } else if (data.lastSyncSummary && Array.isArray(data.lastSyncSummary.fileErrors) && data.lastSyncSummary.fileErrors.length > 0) {
+            self.showGDriveError(data.lastSyncSummary.fileErrors.join(' | '));
+          } else {
+            self.showGDriveError('');
+          }
+
+          if (Array.isArray(data.recentFiles)) {
+            self.renderGDriveFiles(data.recentFiles, recentMonth, '', data.lastSyncSummary || null);
+          } else {
+            self.loadGDriveFiles(recentMonth);
+          }
+        } else {
+          var errMsg = (data && data.message) ? data.message : 'No month folders found in Google Drive.';
+          if (badge) badge.textContent = '⚠️ Drive Unavailable';
+          self.showGDriveError(errMsg);
+          self.renderGDriveFiles([], self._gdriveRecentMonth || 'Latest Folder', errMsg);
         }
       } catch (e) {
         console.warn('Could not load Google Drive months live:', e);
-        self.renderGDriveFiles([], '');
+        var netMsg = 'Google Drive discovery failed: ' + (e.message || 'Local server unreachable');
+        if (badge) badge.textContent = '⚠️ Offline / Error';
+        self.showGDriveError(netMsg);
+        self.renderGDriveFiles([], self._gdriveRecentMonth || 'Latest Folder', netMsg);
       } finally {
         if (refreshBtn) refreshBtn.innerHTML = '<span>🔄</span> Refresh';
       }
     },
 
-    renderGDriveFiles: function (files, monthLabel) {
+    renderGDriveFiles: function (files, monthLabel, errorMsg, syncSummary) {
       var listEl = document.getElementById('gdriveFolderFilesList');
       var titleEl = document.getElementById('gdriveFilesTitle');
       var countEl = document.getElementById('gdriveFilesCountBadge');
+      var recSumEl = document.getElementById('gdriveFilesRecordSummary');
       if (!listEl) return;
 
+      var resolvedLabel = (monthLabel && monthLabel.toLowerCase() !== 'auto')
+        ? monthLabel
+        : (this._gdriveRecentMonth || 'Latest Folder');
+
       if (titleEl) {
-        titleEl.textContent = monthLabel ? ('Files in "' + monthLabel + '" Folder') : 'Files in Selected Folder';
+        titleEl.textContent = 'Files in "' + resolvedLabel + '" Folder';
       }
       var arr = Array.isArray(files) ? files : [];
       if (countEl) {
-        countEl.textContent = arr.length + (arr.length === 1 ? ' file' : ' files');
+        var impCnt = arr.filter(function (f) { return f.importStatus === 'Imported'; }).length;
+        var dupCnt = arr.filter(function (f) { return f.importStatus === 'Exact Duplicate'; }).length;
+        var errCnt = arr.filter(function (f) { return f.importStatus === 'Error'; }).length;
+        var summaryTxt = arr.length + (arr.length === 1 ? ' file' : ' files');
+        if (impCnt > 0 || dupCnt > 0 || errCnt > 0) {
+          var parts = [];
+          if (impCnt > 0) parts.push(impCnt + ' imported');
+          if (dupCnt > 0) parts.push(dupCnt + ' exact mirror');
+          if (errCnt > 0) parts.push(errCnt + ' error');
+          summaryTxt += ' (' + parts.join(', ') + ')';
+        }
+        countEl.textContent = summaryTxt;
+      }
+      if (recSumEl) {
+        if (syncSummary && (syncSummary.totalModels || syncSummary.totalRecords)) {
+          var mTxt = Number(syncSummary.totalModels || 0).toLocaleString();
+          var rTxt = Number(syncSummary.totalRecords || 0).toLocaleString();
+          recSumEl.textContent = '• ' + mTxt + ' models' + (Number(syncSummary.totalRecords || 0) > 0 ? (' / ' + rTxt + ' BOM rows') : '');
+        } else {
+          recSumEl.textContent = '';
+        }
       }
       if (arr.length === 0) {
-        listEl.innerHTML = '<div class="gdrive-files-empty">No files found or Drive is unreachable.</div>';
+        var escEmpty = function (s) {
+          return String(s || '').replace(/[&<>"']/g, function (c) {
+            return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+          });
+        };
+        listEl.innerHTML = '<div class="gdrive-files-empty" style="color:' + (errorMsg ? '#ef4444' : '') + ';">' +
+          escEmpty(errorMsg || 'No files found in this folder.') + '</div>';
         return;
       }
 
@@ -772,21 +834,49 @@
       listEl.innerHTML = arr.map(function (f) {
         var icon = f.isFolder ? '📁' : (f.tag === 'RAC' || f.tag === 'CAC' || f.tag === 'Chiller' ? '📗' : '📄');
         var tagCls = 'gdrive-file-tag tag-' + esc((f.tag || 'file').toLowerCase());
-        var syncChip = f.localSynced
-          ? '<span class="gdrive-file-synced" title="Already downloaded into All Active BOM">✓ Synced</span>'
+
+        var stLabel = f.importStatus || (f.localSynced ? 'Imported' : 'Pending');
+        var stBadge = '';
+        if (!f.isFolder) {
+          if (stLabel === 'Imported') {
+            stBadge = '<span style="font-size:10px; padding:1px 6px; border-radius:4px; background:rgba(16,185,129,0.16); color:#059669; font-weight:700;" title="' + esc(f.note || 'Imported') + '">✓ Imported</span>';
+          } else if (stLabel === 'Exact Duplicate') {
+            stBadge = '<span style="font-size:10px; padding:1px 6px; border-radius:4px; background:rgba(59,130,246,0.14); color:#2563eb; font-weight:700;" title="' + esc(f.note || 'Exact SHA-256 mirror') + '">≡ Exact Mirror</span>';
+          } else if (stLabel === 'Error') {
+            stBadge = '<span style="font-size:10px; padding:1px 6px; border-radius:4px; background:rgba(239,68,68,0.16); color:#dc2626; font-weight:700;" title="' + esc(f.error || 'Failed to read') + '">✕ Error</span>';
+          } else if (stLabel === 'Updated (Sync Needed)') {
+            stBadge = '<span style="font-size:10px; padding:1px 6px; border-radius:4px; background:rgba(245,158,11,0.18); color:#b45309; font-weight:700;" title="' + esc(f.note || 'Updated on Drive') + '">↻ Updated</span>';
+          } else {
+            stBadge = '<span style="font-size:10px; padding:1px 6px; border-radius:4px; background:rgba(100,116,139,0.15); color:#475569; font-weight:600;" title="' + esc(f.note || stLabel) + '">' + esc(stLabel) + '</span>';
+          }
+        }
+
+        var dateHtml = f.modifiedDate
+          ? '<span style="font-size:10px; color:#64748b; white-space:nowrap;" title="Uploaded / Modified Date on Google Drive">🕒 ' + esc(f.modifiedDate) + '</span>'
           : '';
+        var subNote = '';
+        if (f.error) {
+          subNote = '<div style="font-size:10px; color:#dc2626; margin-top:2px;">Error: ' + esc(f.error) + '</div>';
+        } else if (f.note && (stLabel === 'Imported' || stLabel === 'Exact Duplicate')) {
+          subNote = '<div style="font-size:10px; color:#64748b; margin-top:1px;">' + esc(f.note) + '</div>';
+        }
+
         return (
-          '<div class="gdrive-file-row">' +
-          '  <div class="gdrive-file-main">' +
-          '    <span class="gdrive-file-icon">' + icon + '</span>' +
-          '    <span class="gdrive-file-name" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
-          '    <span class="' + tagCls + '">' + esc(f.tag || 'File') + '</span>' +
-          '    ' + syncChip +
+          '<div class="gdrive-file-row" style="flex-direction:column; align-items:stretch; gap:2px; padding:7px 10px;">' +
+          '  <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+          '    <div class="gdrive-file-main" style="min-width:180px;">' +
+          '      <span class="gdrive-file-icon">' + icon + '</span>' +
+          '      <span class="gdrive-file-name" title="' + esc(f.name) + '">' + esc(f.name) + '</span>' +
+          '      <span class="' + tagCls + '">' + esc(f.tag || 'File') + '</span>' +
+          '      ' + stBadge +
+          '    </div>' +
+          '    <div class="gdrive-file-actions" style="gap:8px;">' +
+          '      ' + dateHtml +
+          '      <span class="gdrive-file-size">' + esc(f.sizeLabel || '--') + '</span>' +
+          '      <a href="' + esc(f.viewUrl) + '" target="_blank" rel="noopener noreferrer" class="gdrive-file-view-btn" title="View ' + esc(f.name) + ' in Google Drive">👁️ View</a>' +
+          '    </div>' +
           '  </div>' +
-          '  <div class="gdrive-file-actions">' +
-          '    <span class="gdrive-file-size">' + esc(f.sizeLabel || '--') + '</span>' +
-          '    <a href="' + esc(f.viewUrl) + '" target="_blank" rel="noopener noreferrer" class="gdrive-file-view-btn" title="View ' + esc(f.name) + ' in Google Drive">👁️ View</a>' +
-          '  </div>' +
+          '  ' + subNote +
           '</div>'
         );
       }).join('');
@@ -803,6 +893,7 @@
       var monthVal = typeof monthOverride === 'string' && monthOverride
         ? monthOverride
         : (sel ? sel.value : 'auto');
+      var displayMonth = (monthVal && monthVal !== 'auto') ? monthVal : (self._gdriveRecentMonth || 'Latest Folder');
       var folderUrl = urlInput ? urlInput.value.trim() : '';
 
       if (reloadBtn) reloadBtn.innerHTML = '<span>⏳</span> Loading...';
@@ -815,18 +906,24 @@
         if (folderUrl) qs.push('url=' + encodeURIComponent(folderUrl));
         var endpoint = '/api/gdrive-files' + (qs.length ? ('?' + qs.join('&')) : '');
         var res = await fetchApiWithFallback(endpoint);
-        if (res.ok) {
-          var data = await res.json();
-          if (data && data.status === 'success') {
-            self.renderGDriveFiles(data.files || [], data.month || monthVal);
-          } else {
-            self.renderGDriveFiles([], monthVal);
+        if (!res.ok) throw new Error('Server HTTP ' + res.status);
+        var data = await res.json();
+        if (data && data.status === 'success') {
+          var resolvedName = data.month || displayMonth;
+          if (monthVal === 'auto' && data.month) {
+            self._gdriveRecentMonth = data.month;
+            self.updateSyncButtonLabel(data.month);
           }
+          self.renderGDriveFiles(data.files || [], resolvedName, '', data.lastSyncSummary || null);
         } else {
-          self.renderGDriveFiles([], monthVal);
+          var errMsg = (data && data.message) ? data.message : 'Unable to read files from Google Drive.';
+          self.showGDriveError(errMsg);
+          self.renderGDriveFiles([], displayMonth, errMsg);
         }
       } catch (e) {
-        self.renderGDriveFiles([], monthVal);
+        var netMsg = 'Failed to load files: ' + (e.message || 'Drive or local server unreachable');
+        self.showGDriveError(netMsg);
+        self.renderGDriveFiles([], displayMonth, netMsg);
       } finally {
         if (reloadBtn) reloadBtn.innerHTML = '<span>👁️</span> Reload List';
       }
@@ -835,7 +932,7 @@
     onMonthSelectChange: function () {
       var sel = document.getElementById('gdriveMonthSelect');
       var val = sel ? sel.value : 'auto';
-      var monthText = val === 'auto' ? 'Recent Month' : val;
+      var monthText = val === 'auto' ? (this._gdriveRecentMonth || 'Latest Month') : val;
       this.updateSyncButtonLabel(monthText);
       this.loadGDriveFiles(val);
     },
@@ -863,14 +960,19 @@
       if (!st) return;
       if (badge) {
         if (st.status === 'completed') {
-          var monthLabel = st.recentMonth || 'December 2026';
-          var modelsCount = (st.totalModels || (st.details && st.details.totalModels) || '3,718');
-          badge.textContent = '✓ 100% Synced & Linked (' + monthLabel + ')';
+          var monthLabel = st.recentMonth || self._gdriveRecentMonth || 'Latest Month';
+          var modelsCount = Number(st.totalModels || (st.details && st.details.totalModels) || 0).toLocaleString();
+          var recordsCount = Number(st.totalRecords || (st.details && st.details.totalRecords) || 0);
+          var fCnt = Number(st.fileCount || (st.details && st.details.fileCount) || 0);
+          badge.textContent = '✓ Synced (' + monthLabel + ')';
           badge.style.background = '#10b981';
           if (banner) banner.style.display = 'block';
           if (details) {
-            details.innerHTML = '<strong>' + (st.message || ('Google Drive থেকে Chiller.xls, CAC.xls, ও RAC.xls সম্পূর্ণভাবে সিঙ্ক সম্পন্ন হয়েছে! মোট ' + modelsCount + 'টি মডেল আপডেট হয়েছে।')) + '</strong>';
+            var extraRec = recordsCount > 0 ? (' • ' + recordsCount.toLocaleString() + ' BOM rows') : '';
+            var extraFiles = fCnt > 0 ? (fCnt + ' Drive files • ') : '';
+            details.innerHTML = '<strong>' + (st.message || (extraFiles + modelsCount + ' models' + extraRec + ' synced from ' + monthLabel + '!')) + '</strong>';
           }
+          self.showGDriveError('');
           if (pCont) pCont.style.display = 'block';
           if (pBar) {
             pBar.style.width = '100%';
@@ -881,11 +983,11 @@
             pPct.style.color = '#10b981';
           }
           if (pLbl) {
-            pLbl.textContent = '✓ 100% Synced & Linked (' + monthLabel + ' - ' + modelsCount + ' Models)';
+            pLbl.textContent = '✓ 100% Synced (' + monthLabel + ' — ' + modelsCount + ' Models' + (recordsCount > 0 ? (', ' + recordsCount.toLocaleString() + ' Rows') : '') + ')';
             pLbl.style.color = '#10b981';
           }
           if (btn) {
-            btn.innerHTML = '<span>✓</span> 100% Synced with Google Drive';
+            btn.innerHTML = '<span>🔄</span> Re-sync ' + monthLabel;
             btn.disabled = false;
             btn.style.background = 'linear-gradient(135deg, #10b981 0%, #059669 100%)';
           }
@@ -978,9 +1080,11 @@
 
       var folderUrl = folderInput ? folderInput.value.trim() : 'https://drive.google.com/drive/folders/1A5sOmWQjhHPVVdWQ3TM3temaGDugz4zX';
       var month = monthSelect ? monthSelect.value : 'auto';
+      var hudLabel = month === 'auto' ? (self._gdriveRecentMonth || 'Latest') : month;
 
       self.isProcessingSync = true;
-      self.updateTelemetryHud({ status: 'syncing', currentMonthShort: (month === 'auto' ? 'Nov' : month.substring(0, 3)) + ' 2026' });
+      self.showGDriveError('');
+      self.updateTelemetryHud({ status: 'syncing', currentMonthShort: hudLabel });
 
       if (banner) banner.style.display = 'none';
       if (badge) {
@@ -1103,12 +1207,13 @@
               self._gdrivePollInterval = null;
               self.isProcessingSync = false;
 
-              var monthLabel = st.recentMonth || 'December 2026';
-              var modelsCount = (st.totalModels || (st.details && st.details.totalModels) || '3,718');
+              var monthLabel = st.recentMonth || self._gdriveRecentMonth || 'Latest Month';
+              var modelsCount = Number(st.totalModels || (st.details && st.details.totalModels) || 0).toLocaleString();
+              var recordsCount = Number(st.totalRecords || (st.details && st.details.totalRecords) || 0);
 
               // Prominent success notifications - user requested 100% notification!
               if (typeof showToast === 'function') {
-                showToast("🎉 100% Synced with Google Drive! " + monthLabel + " BOMs (" + modelsCount + " Models) Updated & Verified.", 'success', 9000);
+                showToast("🎉 100% Synced with Google Drive! " + monthLabel + " (" + modelsCount + " Models" + (recordsCount > 0 ? (", " + recordsCount.toLocaleString() + " BOM Rows") : "") + ") Updated & Verified.", 'success', 9000);
               }
 
               // Subtle pleasant audio chime
@@ -1127,10 +1232,11 @@
               } catch (audioErr) { }
 
               // Update Header Telemetry HUD & hot-reload Tab 2 Modification + Tab 3 Cross Verification
+              self._gdriveRecentMonth = monthLabel;
               self.currentStatus = {
                 status: 'up_to_date',
                 isUpToDate: true,
-                currentMonthShort: (monthLabel ? monthLabel.substring(0, 3) : 'Dec') + ' 2026',
+                currentMonthShort: monthLabel,
                 recentMonth: monthLabel,
                 totalModels: modelsCount
               };
