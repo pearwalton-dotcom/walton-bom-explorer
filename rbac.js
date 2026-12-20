@@ -6,6 +6,17 @@
   const DEFAULT_PRIMARY_OWNER = 'pearwalton@gmail.com';
   const STORAGE_KEY = 'walton_rbac_user';
   const STORAGE_OWNERS_KEY = 'walton_rbac_owners_list';
+  const STORAGE_GUEST_PREVIEW_KEY = 'walton_rbac_guest_preview';
+
+  const TOPIC_CATALOG = [
+    { id: 'observation', label: 'BOM Observation Dashboard', icon: '📊', isDefault: true },
+    { id: 'monthly_cost_saving', label: 'Monthly Cost Saving Summary (WhatsApp)', icon: '💰', isDefault: false },
+    { id: 'wa_observations', label: 'WhatsApp Observation Messages (Date-wise)', icon: '📬', isDefault: false },
+    { id: 'modification', label: 'BOM Modification Report', icon: '📝', isDefault: false },
+    { id: 'cross_verification', label: 'Active BOM Cross Verification', icon: '⚖️', isDefault: false },
+    { id: 'page2_tracking', label: 'Page 2: Daily Tracking', icon: '📅', isDefault: false },
+    { id: 'exports_sync', label: 'Export, Outlook Draft & Sheet Sync', icon: '📤', isDefault: false }
+  ];
 
   // Master Known Owners List (Default seed)
   const KNOWN_OWNERS = [
@@ -18,6 +29,10 @@
   const RBAC = {
     currentUser: null,
     owners: [...KNOWN_OWNERS],
+    allowedTopics: ['observation'],
+    topicCatalog: [...TOPIC_CATALOG],
+    topicUsers: [],
+    isGuest: false,
     pendingRequests: [],
     activeUsers: [],
     _lastActivityAt: Date.now(),
@@ -98,26 +113,82 @@
         this.owners = [...KNOWN_OWNERS];
       }
 
+      // Check URL query flags for Shareable Guest Link (?mode=guest / ?guest=1) or specific user (?user=email)
+      let urlParams = null;
+      try { urlParams = new URLSearchParams(window.location.search || ''); } catch (e) {}
+      const urlGuestMode = urlParams && (urlParams.get('mode') === 'guest' || urlParams.get('guest') === '1' || urlParams.get('access') === 'guest');
+      const urlUserEmail = urlParams ? (urlParams.get('user') || '').trim().toLowerCase() : '';
+      const storedGuestPreview = (() => { try { return localStorage.getItem(STORAGE_GUEST_PREVIEW_KEY) === '1'; } catch (e) { return false; } })();
+
+      const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+
       // Determine initial user
       let saved = null;
       try {
         saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
       } catch (e) {}
 
-      const isLocalhost = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
-      
-      if (!saved || saved.email === 'viewer@gmail.com') {
-        saved = { 
-          email: 'pearul54636@gmail.com', 
-          name: 'Pear (You)', 
-          role: 'owner', 
-          isOwner: true 
+      if (urlGuestMode || storedGuestPreview) {
+        saved = {
+          email: 'guest@waltonbd.com',
+          name: 'Guest Viewer',
+          role: 'guest',
+          isOwner: false,
+          isGuest: true,
+          allowedTopics: ['observation']
         };
+        this.isGuest = true;
+        this.allowedTopics = ['observation'];
+        if (urlGuestMode) {
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(saved)); } catch (e) {}
+        }
+      } else if (urlUserEmail && urlUserEmail.includes('@')) {
+        const isOwner = this.isOwnerEmail(urlUserEmail);
+        saved = {
+          email: urlUserEmail,
+          name: urlUserEmail.split('@')[0],
+          role: isOwner ? 'owner' : 'guest',
+          isOwner: isOwner,
+          isGuest: !isOwner,
+          allowedTopics: isOwner ? TOPIC_CATALOG.map(t => t.id) : ['observation']
+        };
+        this.isGuest = !isOwner;
+        this.allowedTopics = saved.allowedTopics;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
+      } else if (!saved || saved.email === 'viewer@gmail.com' || saved.email === 'guest@waltonbd.com') {
+        if (isLocalhost && !urlGuestMode && !storedGuestPreview) {
+          saved = {
+            email: 'pearul54636@gmail.com',
+            name: 'Pear (You)',
+            role: 'owner',
+            isOwner: true,
+            isGuest: false,
+            allowedTopics: TOPIC_CATALOG.map(t => t.id)
+          };
+          this.isGuest = false;
+          this.allowedTopics = TOPIC_CATALOG.map(t => t.id);
+        } else {
+          // New non-local visitors default to GUEST MODE until Owner assigns topics!
+          saved = {
+            email: 'guest@waltonbd.com',
+            name: 'Guest Viewer',
+            role: 'guest',
+            isOwner: false,
+            isGuest: true,
+            allowedTopics: ['observation']
+          };
+          this.isGuest = true;
+          this.allowedTopics = ['observation'];
+        }
         localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
       } else {
-        const isOwner = this.isOwnerEmail(saved.email) || isLocalhost;
-        saved.role = isOwner ? 'owner' : 'viewer';
+        const isOwner = this.isOwnerEmail(saved.email);
+        saved.role = isOwner ? 'owner' : (saved.role === 'viewer' && Array.isArray(saved.allowedTopics) && saved.allowedTopics.length > 1 ? 'viewer' : 'guest');
         saved.isOwner = isOwner;
+        saved.isGuest = !isOwner && saved.role === 'guest';
+        saved.allowedTopics = isOwner ? TOPIC_CATALOG.map(t => t.id) : (Array.isArray(saved.allowedTopics) && saved.allowedTopics.length ? [...new Set(['observation', ...saved.allowedTopics])] : ['observation']);
+        this.isGuest = saved.isGuest;
+        this.allowedTopics = saved.allowedTopics;
         localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
       }
 
@@ -162,17 +233,30 @@
       console.log(`[RBAC] Initialized as ${this.currentUser.role.toUpperCase()}: ${this.currentUser.email}`);
     },
 
+    hasTopic: function(topicId) {
+      if (this.isOwner()) return true;
+      const t = String(topicId || '').trim().toLowerCase();
+      if (!t || t === 'observation') return true; // Guest Mode always allows BOM Observation Dashboard
+      const list = Array.isArray(this.allowedTopics) ? this.allowedTopics : ['observation'];
+      return list.includes(t);
+    },
+
+    isGuestMode: function() {
+      if (this.isOwner()) return false;
+      return Boolean(this.isGuest || (Array.isArray(this.allowedTopics) && this.allowedTopics.length <= 1));
+    },
+
     isOwner: function() {
-      if (!this.currentUser) return true;
+      if (!this.currentUser) return false;
+      if (this.currentUser.isGuest === true || this.currentUser.role === 'guest') return false;
+      if (this.currentUser.email === 'guest@waltonbd.com' || this.currentUser.email === 'viewer@gmail.com') return false;
       if (this.currentUser.role === 'owner' || this.currentUser.isOwner === true) return true;
       if (this.isOwnerEmail(this.currentUser.email)) return true;
-      if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') return true;
-      if (this.currentUser.email === 'pearul54636@gmail.com' || this.currentUser.email === 'pearwalton@gmail.com') return true;
       return false;
     },
 
     getUserEmail: function() {
-      return (this.currentUser && this.currentUser.email) ? this.currentUser.email.trim().toLowerCase() : 'pearul54636@gmail.com';
+      return (this.currentUser && this.currentUser.email) ? this.currentUser.email.trim().toLowerCase() : 'guest@waltonbd.com';
     },
 
     syncWithBackend: async function() {
@@ -188,25 +272,60 @@
             this.owners = data.ownerList.map(o => (o || '').trim().toLowerCase());
             localStorage.setItem(STORAGE_OWNERS_KEY, JSON.stringify(this.owners));
           }
+          if (Array.isArray(data.topicCatalog) && data.topicCatalog.length > 0) {
+            this.topicCatalog = data.topicCatalog;
+          }
 
-          // Role is determined authoritatively, but never demote verified primary owners due to transient proxy/tunnel network latency
-          const isMasterOwner = this.isOwnerEmail(email) || (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') || email === 'pearul54636@gmail.com' || email === 'pearwalton@gmail.com';
-          const serverIsOwner = isMasterOwner || Boolean(data.isOwner);
+          const isGuestEmail = (email === 'guest@waltonbd.com' || email === 'viewer@gmail.com');
           const wasOwner = this.currentUser && (this.currentUser.role === 'owner' || this.currentUser.isOwner);
+          const prevTopicsSig = (this.allowedTopics || []).join(',');
 
-          this.currentUser.role = serverIsOwner ? 'owner' : 'viewer';
-          this.currentUser.isOwner = serverIsOwner;
+          if (isGuestEmail) {
+            this.currentUser.role = 'guest';
+            this.currentUser.isOwner = false;
+            this.currentUser.isGuest = true;
+            this.isGuest = true;
+            this.allowedTopics = ['observation'];
+          } else {
+            const isMasterOwner = this.isOwnerEmail(email) || email === 'pearul54636@gmail.com' || email === 'pearwalton@gmail.com';
+            const serverIsOwner = isMasterOwner || Boolean(data.isOwner);
+            this.currentUser.isOwner = serverIsOwner;
+            if (serverIsOwner) {
+              this.currentUser.role = 'owner';
+              this.currentUser.isGuest = false;
+              this.isGuest = false;
+              this.allowedTopics = (this.topicCatalog || TOPIC_CATALOG).map(t => t.id);
+            } else {
+              const topics = Array.isArray(data.allowedTopics) && data.allowedTopics.length > 0
+                ? [...new Set(['observation', ...data.allowedTopics])]
+                : ['observation'];
+              this.allowedTopics = topics;
+              this.isGuest = Boolean(data.isGuest !== undefined ? data.isGuest : topics.length <= 1);
+              this.currentUser.isGuest = this.isGuest;
+              this.currentUser.role = this.isGuest ? 'guest' : 'viewer';
+            }
+          }
+          this.currentUser.allowedTopics = [...this.allowedTopics];
           localStorage.setItem(STORAGE_KEY, JSON.stringify(this.currentUser));
           this.applyPermissions();
 
-          // Alert user in real-time if role changed
-          if (wasOwner && !serverIsOwner) {
+          // Broadcast topic permissions change for any listening iframes / modules
+          try {
+            window.dispatchEvent(new CustomEvent('walton-rbac-updated', { detail: { isOwner: this.isOwner(), isGuest: this.isGuestMode(), allowedTopics: this.allowedTopics } }));
+          } catch (e) {}
+
+          // Alert user in real-time if role or topics changed
+          if (wasOwner && !this.currentUser.isOwner && !isGuestEmail) {
             if (typeof showToast === 'function') {
-              showToast(`⚠️ Access Notice: Owner access revoked for ${email}. Switched to Viewer mode.`);
+              showToast(`⚠️ Access Notice: Owner access revoked for ${email}. Switched to restricted mode.`);
             }
-          } else if (!wasOwner && serverIsOwner) {
+          } else if (!wasOwner && this.currentUser.isOwner) {
             if (typeof showToast === 'function') {
               showToast(`👑 Congratulations! You are now an Authorized Owner.`);
+            }
+          } else if (prevTopicsSig && prevTopicsSig !== this.allowedTopics.join(',') && !this.currentUser.isOwner) {
+            if (typeof showToast === 'function') {
+              showToast(`🔐 Topic permissions updated (${this.allowedTopics.length} topic(s) allowed).`);
             }
           }
         }
@@ -217,7 +336,8 @@
 
     applyPermissions: function() {
       const isOwner = this.isOwner();
-      const role = isOwner ? 'owner' : 'viewer';
+      const isGuest = this.isGuestMode();
+      const role = isOwner ? 'owner' : (isGuest ? 'guest' : 'viewer');
 
       // 1. Update Header Role Badge & Optional Circular Avatar
       const badge = document.getElementById('rbacUserBadge');
@@ -227,7 +347,7 @@
       const title = document.getElementById('rbacRoleTitle');
       const emailEl = document.getElementById('rbacUserEmail');
       if (badge) {
-        badge.className = `rbac-role-badge ${role}`;
+        badge.className = `rbac-role-badge ${isGuest ? 'viewer' : role}`;
       }
       const myAvatar = this.currentUser && this.currentUser.avatarUrl ? String(this.currentUser.avatarUrl).trim() : '';
       if (avatarWrap && avatarImg && myAvatar) {
@@ -238,44 +358,77 @@
         if (avatarWrap) avatarWrap.style.display = 'none';
         if (icon) {
           icon.style.display = '';
-          icon.textContent = isOwner ? '👑' : '👁️';
+          icon.textContent = isOwner ? '👑' : (isGuest ? '👤' : '👁️');
         }
       }
-      if (title) title.textContent = isOwner ? 'OWNER' : 'VIEWER';
-      if (emailEl) emailEl.textContent = this.currentUser.email || (isOwner ? DEFAULT_PRIMARY_OWNER : 'viewer@gmail.com');
+      if (title) {
+        const topicCount = Array.isArray(this.allowedTopics) ? this.allowedTopics.length : 1;
+        title.textContent = isOwner ? 'OWNER' : (isGuest ? 'GUEST MODE' : `VIEWER (${topicCount})`);
+      }
+      if (emailEl) emailEl.textContent = (this.currentUser && this.currentUser.email) || (isOwner ? DEFAULT_PRIMARY_OWNER : 'guest@waltonbd.com');
 
-      // 2. Tab & Page Navigation Restrictions (Page 2 & Tabs 2 & 3 hidden for Viewers)
+      // 2. Topic-wise Tab & Page Navigation Restrictions
+      const allowMod = this.hasTopic('modification');
+      const allowCross = this.hasTopic('cross_verification') || this.hasTopic('wa_observations') || this.hasTopic('monthly_cost_saving');
+      const allowPage2 = this.hasTopic('page2_tracking');
+      const allowExports = this.hasTopic('exports_sync');
+
       const tabMod = document.getElementById('tabBtnModification');
       const tabCross = document.getElementById('tabBtnCrossVerification');
       const btnPage2 = document.getElementById('btnPage2');
       const tabBtnPage2 = document.getElementById('tabBtnPage2');
       const pageNavDivider = document.getElementById('pageNavDivider');
 
-      if (tabMod) tabMod.style.display = isOwner ? '' : 'none';
-      if (tabCross) tabCross.style.display = isOwner ? '' : 'none';
+      if (tabMod) tabMod.style.display = allowMod ? '' : 'none';
+      if (tabCross) tabCross.style.display = allowCross ? '' : 'none';
       if (btnPage2) {
-        btnPage2.style.display = isOwner ? 'inline-flex' : 'none';
-        btnPage2.style.visibility = isOwner ? 'visible' : 'hidden';
+        btnPage2.style.display = allowPage2 ? 'inline-flex' : 'none';
+        btnPage2.style.visibility = allowPage2 ? 'visible' : 'hidden';
       }
-      if (tabBtnPage2) tabBtnPage2.style.display = isOwner ? '' : 'none';
-      if (pageNavDivider) pageNavDivider.style.display = isOwner ? 'inline' : 'none';
+      if (tabBtnPage2) tabBtnPage2.style.display = allowPage2 ? '' : 'none';
+      if (pageNavDivider) pageNavDivider.style.display = allowPage2 ? 'inline' : 'none';
 
-      // Do NOT forcefully hijack page navigation or click tabs.
-      // If a non-owner navigates to Page 2, Page 2's own controller displays the Access Denied card.
+      // Show sleek Guest Mode / Restricted Access Banner when not Owner
+      let guestBanner = document.getElementById('rbacGuestModeBanner');
+      if (!isOwner) {
+        if (!guestBanner) {
+          guestBanner = document.createElement('div');
+          guestBanner.id = 'rbacGuestModeBanner';
+          guestBanner.style.cssText = 'background:linear-gradient(90deg,#1e3a8a 0%,#0f172a 100%); color:#e2e8f0; padding:6px 16px; font-size:12px; display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap; border-bottom:1.5px solid #38bdf8; z-index:9990;';
+          const host = document.querySelector('.container') || document.body;
+          host.insertBefore(guestBanner, host.firstChild);
+        }
+        const previewActive = (() => { try { return localStorage.getItem(STORAGE_GUEST_PREVIEW_KEY) === '1'; } catch (e) { return false; } })();
+        const allowedLabels = (this.allowedTopics || ['observation']).map(id => {
+          const f = (this.topicCatalog || TOPIC_CATALOG).find(x => x.id === id);
+          return f ? `${f.icon} ${f.label}` : id;
+        }).join(' • ');
+        guestBanner.style.display = 'flex';
+        guestBanner.innerHTML = `
+          <span><strong>${isGuest ? '👤 Guest Mode Active' : '👁️ Restricted User Access'}</strong> — Allowed: ${this.escapeHtml(allowedLabels)}</span>
+          <span style="display:flex; gap:8px; align-items:center;">
+            <button type="button" onclick="window.RBAC.openRequestAccessModal('Additional Dashboard Topics', 'topic_access', 'Topic-wise Access Control')" style="background:#0284c7; color:#fff; border:none; padding:3px 10px; border-radius:5px; font-size:11px; font-weight:700; cursor:pointer;">🔑 Request More Topics</button>
+            <button type="button" onclick="window.RBAC.openLoginSwitchModal()" style="background:rgba(255,255,255,0.12); color:#e2e8f0; border:1px solid rgba(255,255,255,0.28); padding:3px 10px; border-radius:5px; font-size:11px; font-weight:600; cursor:pointer;">Sign In</button>
+            ${previewActive ? `<button type="button" onclick="window.RBAC.exitGuestPreview()" style="background:#f59e0b; color:#0f172a; border:none; padding:3px 10px; border-radius:5px; font-size:11px; font-weight:800; cursor:pointer;">👑 Return to Owner</button>` : ''}
+          </span>
+        `;
+      } else if (guestBanner) {
+        guestBanner.style.display = 'none';
+      }
 
       // 3. Top-Right Google Drive Sync Button
       const btnGDrive = document.getElementById('btnHeaderGDriveSync');
       if (btnGDrive) {
-        if (!isOwner) {
+        if (!allowExports) {
           btnGDrive.classList.add('rbac-locked');
-          btnGDrive.title = '🔒 Owner Only: Sync & Reload Active BOMs from Google Drive (Click to Request Access)';
+          btnGDrive.title = '🔒 Restricted: Export & Sync Topic Required (Click to Request Access)';
         } else {
           btnGDrive.classList.remove('rbac-locked');
           btnGDrive.title = 'Sync & Reload Active BOMs live from Google Drive';
         }
       }
 
-      // 4. Top-Right Share Link Button
+      // 4. Top-Right Share Link Button (Owner only)
       const btnShare = document.getElementById('btnHeaderShare');
       if (btnShare) {
         if (!isOwner) {
@@ -287,43 +440,45 @@
         }
       }
 
-      // 5. Sub-Header Sync Sheet Button
+      // 5. Sub-Header Sync Sheet & WA Header Button
       const btnSyncSheet = document.getElementById('btnSyncModal');
       if (btnSyncSheet) {
-        if (!isOwner) {
+        if (!allowExports) {
           btnSyncSheet.classList.add('rbac-locked');
-          btnSyncSheet.title = '🔒 Owner Only: Google Sheet Live Sync (Click to Request Access)';
+          btnSyncSheet.title = '🔒 Restricted: Google Sheet Live Sync (Click to Request Access)';
         } else {
           btnSyncSheet.classList.remove('rbac-locked');
           btnSyncSheet.title = 'Connect & Refresh Live Google Sheet Data';
         }
       }
+      const btnWaHdr = document.getElementById('btnHeaderWaGsheetSync');
+      if (btnWaHdr) {
+        btnWaHdr.style.display = (isOwner || allowExports) ? '' : 'none';
+      }
 
-      // 5b. Google Slide Ultra-HD Export & Quick Dispatch Buttons (Invisible / Locked for Viewers)
+      // 5b. Google Slide Ultra-HD Export & Quick Dispatch Buttons
       const btnSlideExport = document.getElementById('btnSlideExport');
       const btnQuickOutlook = document.getElementById('btnQuickOutlookShare');
       const btnQuickWhatsApp = document.getElementById('btnQuickWhatsAppShare');
       if (btnSlideExport) {
-        if (!isOwner) {
-          btnSlideExport.style.display = 'none'; // Invisible for Viewers
+        if (!allowExports) {
+          btnSlideExport.style.display = 'none';
           btnSlideExport.classList.add('rbac-locked');
-          btnSlideExport.title = '🔒 Owner Only: Google Slide HD Export (Click to Request Access)';
           if (btnQuickOutlook) btnQuickOutlook.style.display = 'none';
           if (btnQuickWhatsApp) btnQuickWhatsApp.style.display = 'none';
         } else {
           btnSlideExport.style.display = 'inline-flex';
           btnSlideExport.classList.remove('rbac-locked');
-          btnSlideExport.title = 'Capture Ultra-HD Screenshot for Google Slides (Copies to Clipboard & Downloads PNG)';
           if (btnQuickOutlook) btnQuickOutlook.style.display = 'inline-flex';
           if (btnQuickWhatsApp) btnQuickWhatsApp.style.display = 'inline-flex';
         }
       }
 
-      // 6. Drilldown Google Sheet Button Restriction (Hidden/Locked for Viewers)
+      // 6. Drilldown Google Sheet Button Restriction
       const openSheetBtn = document.getElementById('drillDownOpenSheetBtn');
       const sheetLockedBadge = document.getElementById('drillDownSheetLockedBadge');
       if (openSheetBtn) {
-        if (isOwner) {
+        if (allowExports) {
           openSheetBtn.style.display = 'inline-flex';
           openSheetBtn.classList.remove('rbac-locked');
           if (sheetLockedBadge) sheetLockedBadge.style.display = 'none';
@@ -333,6 +488,19 @@
           openSheetBtn.classList.add('rbac-locked');
           if (sheetLockedBadge) sheetLockedBadge.style.display = 'inline-flex';
         }
+      }
+
+      // 7. Notify embedded Cross Verifier iframe of latest topic permissions
+      const crossFrame = document.querySelector('iframe[src*="bom_cross_verifier"]');
+      if (crossFrame && crossFrame.contentWindow) {
+        try {
+          crossFrame.contentWindow.postMessage({
+            type: 'walton-rbac-topics',
+            isOwner,
+            isGuest,
+            allowedTopics: [...(this.allowedTopics || ['observation'])]
+          }, '*');
+        } catch (e) {}
       }
     },
 
