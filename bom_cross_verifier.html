@@ -3034,30 +3034,78 @@
       border-top-color: #1e293b !important;
     }
   </style>
+  <link rel="stylesheet" href="bom_explorer_modern.css?v=20261220_01">
 </head>
 <body>
 
   <div class="dashboard-card">
     
     <!-- Top Header -->
-    <div class="verifier-header">
-      <div class="verifier-title">
-        <h1>
-          <span>Walton Active BOM Explorer & Deviation Analyzer</span>
-          <span class="badge" id="badgeTotalItems">3,739 Items</span>
-          <span class="badge" id="badgeActiveMonth" style="background:rgba(16,185,129,0.18); color:#10b981; border:1px solid #10b981; font-weight:800; margin-left:6px;">📅 Active Month: November 2026</span>
-        </h1>
-        <div style="font-size: 13px; color: var(--text-muted); margin-top: 4px;">
-          Compare Before vs After BOM Versions, Track Deviations (Added, Removed, Changed) & Cross-Verify Floor Observations
+    <div class="verifier-header erp-modern-header">
+      <div class="erp-brand-wrap">
+        <div class="erp-walton-logo" aria-label="Walton">
+          <svg width="34" height="22" viewBox="0 0 38 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+            <path d="M2 3L8.5 21H13L19 7.5L25 21H29.5L36 3H31.2L27 15.2L21.3 3H16.7L11 15.2L6.8 3H2Z" fill="#0B5ED7"/>
+            <path d="M16.7 3L19 7.5L21.3 3H16.7Z" fill="#38BDF8"/>
+          </svg>
+          <span class="erp-walton-wordmark">WALTON</span>
+        </div>
+        <div class="verifier-title" style="min-width: 0;">
+          <h1>
+            <span>Active BOM Explorer &amp; Deviation Analyzer</span>
+            <span class="badge" id="badgeTotalItems">3,739 Items</span>
+            <span class="badge" id="badgeActiveMonth">📅 Active Month: —</span>
+          </h1>
+          <div class="erp-header-subtitle">
+            Compare Before vs After BOM Versions, Track Deviations (Added, Removed, Changed) &amp; Cross-Verify Floor Observations
+          </div>
         </div>
       </div>
-      <div class="header-actions">
-        <button id="btnSyncActiveBoms" class="btn-nav" type="button" onclick="triggerActiveBomReload()" title="Sync and reload all active BOMs from 'All Active BOM' folder" style="cursor: pointer; background: #0284c7; color: white; border-color: #0284c7; font-weight: 700;">
-          <span>🔄 Sync 'All Active BOM' Folder</span>
+
+      <div class="erp-header-right">
+        <div class="erp-last-updated-box" title="Latest Active BOM Synchronization Timestamp">
+          <span style="font-size: 14px;">🗓️</span>
+          <div>
+            <div class="erp-lu-label">Last Updated</div>
+            <div class="erp-lu-val" id="erpLastUpdatedText">—</div>
+          </div>
+        </div>
+        <button type="button" class="erp-icon-btn erp-embedded-keep" id="erpHeaderRefreshBtn" onclick="if(document.getElementById('btnRefreshWaEmailBin')){document.getElementById('btnRefreshWaEmailBin').click();}" title="Refresh WhatsApp Bin &amp; Active BOM view">
+          ↻
         </button>
-        <button id="standaloneThemeBtn" class="btn-nav" onclick="toggleStandaloneTheme()" title="Switch Theme Mode" style="cursor: pointer;">
-          <span>🌙 DARK</span>
+        <button type="button" class="erp-icon-btn erp-embedded-keep" id="erpNotifBellBtn" onclick="var el=document.getElementById('waEmailBinSection');if(el){el.scrollIntoView({behavior:'smooth',block:'start'});}" title="Pending WhatsApp Floor Observations">
+          🔔
+          <span class="erp-notif-dot" id="erpNotifDot">0</span>
         </button>
+        <div class="erp-avatar-wrap erp-embedded-keep">
+          <button type="button" class="erp-avatar-btn" id="erpAvatarBtn" title="Account &amp; Quick Controls">
+            <span class="erp-avatar-circle" id="erpAvatarInitials">WB</span>
+            <span style="font-size: 10px; color: #64748b;">▾</span>
+          </button>
+          <div class="erp-profile-dropdown" id="erpProfileDropdown">
+            <div class="erp-profile-meta">
+              <div class="erp-profile-name" id="erpProfileName">Walton BOM User</div>
+              <div class="erp-profile-role" id="erpProfileRole">Enterprise ERP Workspace</div>
+            </div>
+            <button type="button" class="erp-profile-action" onclick="if(window.MonthlyBomNotifier){window.MonthlyBomNotifier.openGDriveSyncModal();}">
+              ☁️ Google Drive Sync Status
+            </button>
+            <button type="button" class="erp-profile-action" onclick="toggleStandaloneTheme();">
+              🌓 Toggle Light / Dark Theme
+            </button>
+            <button type="button" class="erp-profile-action" onclick="if(window.triggerActiveBomReload){triggerActiveBomReload();}">
+              🔄 Reload Active BOM Folder
+            </button>
+          </div>
+        </div>
+        <div class="header-actions">
+          <button id="btnSyncActiveBoms" class="btn-nav" type="button" onclick="triggerActiveBomReload()" title="Sync and reload all active BOMs from 'All Active BOM' folder" style="cursor: pointer; background: #1565d8; color: white; border-color: #1565d8; font-weight: 700;">
+            <span>🔄 Sync Active BOM</span>
+          </button>
+          <button id="standaloneThemeBtn" class="btn-nav" onclick="toggleStandaloneTheme()" title="Switch Theme Mode" style="cursor: pointer;">
+            <span>🌙 DARK</span>
+          </button>
+        </div>
       </div>
     </div>
 
@@ -3487,15 +3535,17 @@
       <!-- Single Explorer Grid -->
       <div class="verifier-grid">
         <div class="catalog-panel">
-          <div style="display: flex; justify-content: space-between; align-items: center; padding-bottom: 10px; border-bottom: 1px solid #e2e8f0; font-size: 13px; font-weight: 600;">
-            <span>Active Models</span>
-            <span id="pageIndicator" style="font-size: 12px; color: #64748b;">Page 1</span>
-          </div>
-          <div class="catalog-list" id="catalogListContainer"></div>
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 12px; padding-top: 10px; border-top: 1px solid #e2e8f0;">
-            <button id="btnPrevPage" class="btn" style="padding: 4px 10px; font-size: 12px;">&laquo; Prev</button>
-            <span id="pageSummary" style="font-size: 12px; color: #64748b;">1 / 145</span>
-            <button id="btnNextPage" class="btn" style="padding: 4px 10px; font-size: 12px;">Next &raquo;</button>
+          <div class="erp-models-card">
+            <div class="erp-models-header">
+              <span>Active Models</span>
+              <span id="pageIndicator" style="font-size: 11px; color: #64748b; font-weight: 600;">Page 1</span>
+            </div>
+            <div class="catalog-list" id="catalogListContainer"></div>
+            <div class="erp-models-pager">
+              <button id="btnPrevPage" class="btn">&laquo; Prev</button>
+              <span id="pageSummary" style="font-size: 11.5px; color: #475569; font-weight: 700;">1 / 145</span>
+              <button id="btnNextPage" class="btn">Next &raquo;</button>
+            </div>
           </div>
 
           <!-- Floor Observation Input Box (Marked in Orange by User) -->
@@ -3539,13 +3589,15 @@
 
         <div class="workspace-panel" id="workspacePanel">
           <!-- WhatsApp Group Email-Ready Bin & Date/Time Scanner -->
-          <div id="waEmailBinSection" style="margin-bottom: 14px; border: 1.5px solid #0284c7; border-radius: 10px; background: linear-gradient(135deg, rgba(2,132,199,0.08) 0%, rgba(16,185,129,0.06) 100%); padding: 10px 14px; position: relative;">
-            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+          <div id="waEmailBinSection" style="margin-bottom: 14px; position: relative;">
+            <div class="erp-wa-toolbar" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
               <!-- Left + Right of 0 Pending: Badge + Date Filter + Time Filter -->
               <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
-                <span style="font-size: 16px;">📬</span>
-                <strong style="font-size: 13.5px; color: #0284c7; white-space: nowrap;">WhatsApp Email-Ready Bin</strong>
-                <span id="waEmailBinCountBadge" style="background: #64748b; color: #ffffff; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap;">0 Pending</span>
+                <span class="erp-wa-title-pill">
+                  <span style="font-size: 13px;">💬</span>
+                  <strong style="white-space: nowrap;">WhatsApp Email-Ready Bin</strong>
+                  <span id="waEmailBinCountBadge" style="background: #f59e0b; color: #ffffff; white-space: nowrap;">0 Pending</span>
+                </span>
 
                 <!-- 03 & 04: Start/End Date + Start/End Time Filter right beside "0 Pending" -->
                 <div id="waBinDateTimeBar" style="display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; background: #ffffff; border: 1px solid #93c5fd; border-radius: 7px; padding: 3px 6px; box-shadow: 0 1px 2px rgba(2,132,199,0.08);">

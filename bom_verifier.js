@@ -6766,32 +6766,70 @@ Outdoor version : 2326
     const range = getActiveWaBinFilterRange();
 
     if (!scan && totalStored === 0 && draftedTotal === 0 && sentTotal === 0) {
-      sumEl.innerHTML = `<span id="waEmailBinSubtitle" style="color:#64748b;">Select WhatsApp group(s) + Date/Time range (right of <strong>0 Pending</strong>), then click <strong>Fetch Messages</strong> to detect FG Codes &amp; create Outlook Drafts.</span>`;
+      sumEl.innerHTML = `<span id="waEmailBinSubtitle" style="color:#64748b;">Select WhatsApp group(s) + Date/Time range, then click <strong>Fetch Messages</strong> to detect FG Codes &amp; create Outlook Drafts.</span>`;
       return;
     }
 
-    const parts = [];
-    if (range.activeDateFilter) {
-      parts.push(`<span style="background:#0284c7;color:#ffffff;padding:2px 8px;border-radius:999px;font-weight:700;">📅 Showing ${pendingShown} of ${totalStored}</span>`);
-    } else {
-      parts.push(`<span style="background:#475569;color:#ffffff;padding:2px 8px;border-radius:999px;font-weight:700;">📅 All Dates: ${totalStored}</span>`);
-    }
-    if (scan) {
-      parts.push(`<span style="background:#e0f2fe;color:#0369a1;padding:2px 7px;border-radius:999px;font-weight:700;">📨 Messages in Range: ${scan.totalInRange || 0}</span>`);
-      parts.push(`<span style="background:#dbeafe;color:#1d4ed8;padding:2px 7px;border-radius:999px;font-weight:700;">🎯 FG Detected: ${scan.fgMessagesFound || 0}</span>`);
-      parts.push(`<span style="background:#fef3c7;color:#b45309;padding:2px 7px;border-radius:999px;font-weight:700;">🛡️ Duplicates Skipped: ${scan.duplicatesSkipped || 0}</span>`);
-    }
-    parts.push(`<span style="background:${pendingShown > 0 ? '#ffedd5' : '#f1f5f9'};color:${pendingShown > 0 ? '#c2410c' : '#475569'};padding:2px 7px;border-radius:999px;font-weight:700;">⏳ Pending: ${pendingShown}</span>`);
-    parts.push(`<span style="background:#dcfce7;color:#15803d;padding:2px 7px;border-radius:999px;font-weight:700;">📝 Drafts Created: ${draftedBin}${draftedTotal > draftedBin ? ` (Total ${draftedTotal})` : ''}</span>`);
-    if (sentTotal > 0) {
-      parts.push(`<span style="background:#f3e8ff;color:#6d28d9;padding:2px 7px;border-radius:999px;font-weight:700;">✅ Sent: ${sentTotal}</span>`);
-    }
-    if (scan && scan.scannedAt) {
-      const t = new Date(scan.scannedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-      const grpTxt = Array.isArray(scan.groupsScanned) && scan.groupsScanned.length > 0 ? ` • ${scan.groupsScanned.length} grp` : '';
-      parts.push(`<span style="color:#64748b;font-size:10.5px;">Last scan: ${escapeHtml(t)}${grpTxt}</span>`);
-    }
-    sumEl.innerHTML = parts.join('');
+    const msgCount = scan ? (scan.totalInRange || 0) : totalStored;
+    const fgCount = scan ? (scan.fgMessagesFound || 0) : totalStored;
+    const dupCount = scan ? (scan.duplicatesSkipped || 0) : 0;
+    const draftedLabel = draftedTotal > draftedBin ? `${draftedBin} / ${draftedTotal}` : `${draftedBin}`;
+    const lastScanTxt = scan && scan.scannedAt
+      ? new Date(scan.scannedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      : '';
+    const grpTxt = scan && Array.isArray(scan.groupsScanned) && scan.groupsScanned.length > 0
+      ? ` • ${scan.groupsScanned.length} grp`
+      : '';
+    const rangeTxt = range.activeDateFilter
+      ? `Showing ${pendingShown} of ${totalStored} stored`
+      : `All Dates: ${totalStored} stored`;
+
+    sumEl.innerHTML = `
+      <div style="width:100%;">
+        <div class="erp-kpi-row">
+          <div class="erp-kpi-card kpi-blue" title="Messages scanned in the selected date/time range">
+            <span class="erp-kpi-icon">💬</span>
+            <div class="erp-kpi-body">
+              <div class="erp-kpi-val">${msgCount}</div>
+              <div class="erp-kpi-label">Messages in Range</div>
+            </div>
+          </div>
+          <div class="erp-kpi-card kpi-purple" title="Messages with detected FG Codes">
+            <span class="erp-kpi-icon">🎯</span>
+            <div class="erp-kpi-body">
+              <div class="erp-kpi-val">${fgCount}</div>
+              <div class="erp-kpi-label">FG Detected</div>
+            </div>
+          </div>
+          <div class="erp-kpi-card kpi-amber" title="Duplicate messages or drafts skipped automatically">
+            <span class="erp-kpi-icon">🛡️</span>
+            <div class="erp-kpi-body">
+              <div class="erp-kpi-val">${dupCount}</div>
+              <div class="erp-kpi-label">Duplicates Skipped</div>
+            </div>
+          </div>
+          <div class="erp-kpi-card kpi-green" title="Observations waiting in the active filtered view">
+            <span class="erp-kpi-icon">⏳</span>
+            <div class="erp-kpi-body">
+              <div class="erp-kpi-val">${pendingShown}</div>
+              <div class="erp-kpi-label">Pending</div>
+            </div>
+          </div>
+          <div class="erp-kpi-card kpi-violet" title="Outlook Drafts created for observations">
+            <span class="erp-kpi-icon">📝</span>
+            <div class="erp-kpi-body">
+              <div class="erp-kpi-val">${draftedLabel}</div>
+              <div class="erp-kpi-label">Drafts Created</div>
+            </div>
+          </div>
+        </div>
+        <div class="erp-kpi-meta-strip">
+          <span class="erp-kpi-meta-pill">📅 ${escapeHtml(rangeTxt)}</span>
+          ${sentTotal > 0 ? `<span class="erp-kpi-meta-pill" style="background:#f3e8ff;color:#6d28d9;">✅ Sent: ${sentTotal}</span>` : ''}
+          ${lastScanTxt ? `<span>Last scan: ${escapeHtml(lastScanTxt)}${escapeHtml(grpTxt)}</span>` : ''}
+        </div>
+      </div>
+    `;
   }
 
   function renderWaEmailBin(items) {
@@ -6864,9 +6902,9 @@ Outdoor version : 2326
           lastHeading = heading;
           const dc = dateCounts.get(heading) || 1;
           htmlChunks.push(`
-            <div style="display:flex; align-items:center; justify-content:space-between; background:#e2e8f0; color:#0f172a; padding:4px 10px; border-radius:6px; font-size:11px; font-weight:800; margin-top:${idx === 0 ? '0' : '4px'};">
+            <div class="erp-date-group-header" style="margin-top:${idx === 0 ? '0' : '6px'};">
               <span>📅 ${escapeHtml(heading)}</span>
-              <span style="background:#0f172a; color:#ffffff; padding:1px 7px; border-radius:999px; font-size:10px;">${dc} Observation${dc === 1 ? '' : 's'}</span>
+              <span class="erp-date-group-count">${dc} Observation${dc === 1 ? '' : 's'}</span>
             </div>
           `);
         }
@@ -6883,39 +6921,40 @@ Outdoor version : 2326
       const sv = Number(ca.totalSavingBdt) || 0;
       const ic = Number(ca.totalIncreaseBdt) || 0;
       const previewLine = (it.summaryPreview || it.rawMessage || '').replace(/\s+/g, ' ').slice(0, 160);
+      const cardStateCls = isActive ? 'erp-obs-card is-active' : (isDrafted ? 'erp-obs-card is-drafted' : 'erp-obs-card');
       htmlChunks.push(`
-        <div data-bin-id="${escapeHtml(it.id)}" style="background: ${isActive ? '#fffbeb' : (isDrafted ? '#f0fdf4' : '#ffffff')}; border: 1.5px solid ${isActive ? '#f59e0b' : (isDrafted ? '#86efac' : '#cbd5e1')}; border-radius: 8px; padding: 9px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
-          <div style="flex: 1; min-width: 240px;">
-            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
-              <span style="background: #0284c7; color: #ffffff; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 800;">#${idx + 1} FG ${escapeHtml(it.fgCode)}</span>
-              <strong style="font-size: 12.5px; color: #0f172a;">${escapeHtml(it.model || '')}</strong>
-              ${it.version ? `<span style="font-size: 10.5px; background: #e0f2fe; color: #0369a1; padding: 1px 6px; border-radius: 4px; font-weight: 700;">${escapeHtml(it.version)}</span>` : ''}
-              ${it.groupName ? `<span style="font-size: 10.5px; background: #f1f5f9; color: #334155; padding: 1px 6px; border-radius: 4px; font-weight: 700;">👥 ${escapeHtml(it.groupName)}</span>` : ''}
-              <span style="font-size: 10.5px; color: #64748b;">👤 ${escapeHtml(it.sender || 'Worker')} ${dateTimeStr ? '• ' + escapeHtml(dateTimeStr) : ''}</span>
-              ${(showCost && sv > 0.01) ? `<span style="font-size: 10.5px; background: #dcfce7; color: #15803d; padding: 1px 7px; border-radius: 999px; font-weight: 800;">💰 Save ${formatBdt(sv)}</span>` : ''}
-              ${(showCost && ic > 0.01) ? `<span style="font-size: 10.5px; background: #fef3c7; color: #b45309; padding: 1px 7px; border-radius: 999px; font-weight: 700;">⚠️ +${formatBdt(ic)}</span>` : ''}
-              ${isDrafted ? `<span style="font-size: 10.5px; background: #dcfce7; color: #15803d; padding: 1px 7px; border-radius: 999px; font-weight: 800;">📝 Draft Saved</span>` : ''}
-              ${it.sheetSynced ? `<span style="font-size: 10.5px; background: #dcfce7; color: #15803d; padding: 1px 6px; border-radius: 4px; font-weight: 700;">✓ Sheet${it.sheetSlNo ? ' #' + escapeHtml(String(it.sheetSlNo)) : ''}</span>` : ''}
+        <div class="${cardStateCls}" data-bin-id="${escapeHtml(it.id)}">
+          <div class="erp-obs-info">
+            <div class="erp-obs-top">
+              <span class="erp-obs-id-badge">#${idx + 1} FG ${escapeHtml(it.fgCode)}</span>
+              <strong class="erp-obs-model">${escapeHtml(it.model || '')}</strong>
+              ${it.version ? `<span class="erp-obs-ver-badge">${escapeHtml(it.version)}</span>` : ''}
+              ${it.groupName ? `<span class="erp-obs-team-badge">👥 ${escapeHtml(it.groupName)}</span>` : ''}
+              <span class="erp-obs-meta">👤 ${escapeHtml(it.sender || 'Worker')} ${dateTimeStr ? '• ' + escapeHtml(dateTimeStr) : ''}</span>
+              ${(showCost && sv > 0.01) ? `<span style="font-size: 10px; background: #dcfce7; color: #15803d; border: 1px solid #86efac; padding: 1px 7px; border-radius: 999px; font-weight: 800;">💰 Save ${formatBdt(sv)}</span>` : ''}
+              ${(showCost && ic > 0.01) ? `<span style="font-size: 10px; background: #fef3c7; color: #b45309; border: 1px solid #fcd34d; padding: 1px 7px; border-radius: 999px; font-weight: 700;">⚠️ +${formatBdt(ic)}</span>` : ''}
+              ${isDrafted ? `<span style="font-size: 10px; background: #dcfce7; color: #15803d; padding: 1px 7px; border-radius: 999px; font-weight: 800;">📝 Draft Saved</span>` : ''}
+              ${it.sheetSynced ? `<span style="font-size: 10px; background: #dcfce7; color: #15803d; padding: 1px 6px; border-radius: 4px; font-weight: 700;">✓ Sheet${it.sheetSlNo ? ' #' + escapeHtml(String(it.sheetSlNo)) : ''}</span>` : ''}
             </div>
-            <div style="font-size: 11px; color: #1d4ed8; font-weight: 600; margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 760px;" title="${escapeHtml(subj)}">
+            <div class="erp-obs-subject" title="${escapeHtml(subj)}">
               📧 ${escapeHtml(subj)}
             </div>
-            <div style="font-size: 11px; color: #475569; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 760px;" title="${escapeHtml(it.rawMessage || '')}">
+            <div class="erp-obs-desc" title="${escapeHtml(it.rawMessage || '')}">
               ${escapeHtml(previewLine)}
             </div>
           </div>
           ${canExport ? `
-          <div style="display: flex; gap: 5px; align-items: center; flex-shrink: 0; flex-wrap: wrap;">
-            <button type="button" class="btn-bin-preview" data-bin-id="${escapeHtml(it.id)}" style="padding: 5px 9px; font-size: 11px; font-weight: 700; background: #1d4ed8; color: #ffffff; border: none; border-radius: 6px; cursor: pointer;" title="Review & Edit email before saving draft or sending">
+          <div class="erp-obs-actions">
+            <button type="button" class="btn-bin-preview" data-bin-id="${escapeHtml(it.id)}" style="background: #1d5ed8; color: #ffffff; border: none; cursor: pointer;" title="Review & Edit email before saving draft or sending">
               👁️ Review &amp; Edit
             </button>
-            <button type="button" class="btn-bin-draft" data-bin-id="${escapeHtml(it.id)}" style="padding: 5px 9px; font-size: 11px; font-weight: 700; background: ${isDrafted ? '#64748b' : '#15803d'}; color: #ffffff; border: none; border-radius: 6px; cursor: pointer;" title="${isDrafted ? 'Draft already created (click to re-create with confirmation)' : 'Save directly to Microsoft Outlook Drafts folder'}">
+            <button type="button" class="btn-bin-draft" data-bin-id="${escapeHtml(it.id)}" style="background: ${isDrafted ? '#64748b' : '#15803d'}; color: #ffffff; border: none; cursor: pointer;" title="${isDrafted ? 'Draft already created (click to re-create with confirmation)' : 'Save directly to Microsoft Outlook Drafts folder'}">
               ${isDrafted ? '📝 Re-Draft' : '📝 Save Draft'}
             </button>
-            <button type="button" class="btn-bin-outlook" data-bin-id="${escapeHtml(it.id)}" style="padding: 5px 9px; font-size: 11px; font-weight: 700; background: #0284c7; color: #ffffff; border: none; border-radius: 6px; cursor: pointer;" title="Open email-ready report in Outlook, mark Sent from Email in Sheet, and remove from Bin">
+            <button type="button" class="btn-bin-outlook" data-bin-id="${escapeHtml(it.id)}" style="background: #0284c7; color: #ffffff; border: none; cursor: pointer;" title="Open email-ready report in Outlook, mark Sent from Email in Sheet, and remove from Bin">
               📧 Send Outlook
             </button>
-            <button type="button" class="btn-bin-dismiss" data-bin-id="${escapeHtml(it.id)}" style="padding: 5px 8px; font-size: 11px; font-weight: 700; background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; border-radius: 6px; cursor: pointer;" title="Remove from bin without emailing">
+            <button type="button" class="btn-bin-dismiss" data-bin-id="${escapeHtml(it.id)}" style="cursor: pointer;" title="Remove from bin without emailing">
               ✕
             </button>
           </div>` : ''}
