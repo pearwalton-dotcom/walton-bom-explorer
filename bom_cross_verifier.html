@@ -3600,12 +3600,42 @@
               </div>
             </div>
 
-            <!-- 12: Search & Draft Summary Strip -->
-            <div id="waEmailBinSummary" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 7px; padding-top: 6px; border-top: 1px dashed rgba(2,132,199,0.28); font-size: 11px; color: #334155;">
-              <span id="waEmailBinSubtitle" style="color: #64748b;">Select WhatsApp group(s) + Date/Time range, then click <strong>Fetch Messages</strong> to detect FG Codes &amp; generate Outlook Drafts.</span>
+            <!-- 12: Search & Draft Summary Strip + Date-wise Sort Control -->
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-top: 7px; padding-top: 6px; border-top: 1px dashed rgba(2,132,199,0.28);">
+              <div id="waEmailBinSummary" style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 11px; color: #334155;">
+                <span id="waEmailBinSubtitle" style="color: #64748b;">Select WhatsApp group(s) + Date/Time range, then click <strong>Fetch Messages</strong> to detect FG Codes &amp; generate Outlook Drafts.</span>
+              </div>
+              <div style="display: inline-flex; align-items: center; gap: 5px; font-size: 11px;">
+                <span style="font-weight: 700; color: #475569;">Sort:</span>
+                <select id="waBinSortSelect" style="font-size: 11px; font-weight: 700; color: #0f172a; background: #ffffff; border: 1px solid #93c5fd; border-radius: 5px; padding: 2px 6px; cursor: pointer;">
+                  <option value="date_desc">📅 Date: Newest First</option>
+                  <option value="date_asc">📅 Date: Oldest First</option>
+                  <option value="saving_desc">💰 Highest Cost Saving</option>
+                </select>
+              </div>
             </div>
+
+            <!-- 2: Monthly Cost Saving Summary (BDT) Card -->
+            <div id="waMonthlyCostSavingCard" style="margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: linear-gradient(135deg, #ecfdf5 0%, #f0f9ff 100%); border: 1.5px solid #6ee7b7; display: flex; flex-direction: column; gap: 6px;">
+              <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+                <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+                  <strong style="font-size: 12px; color: #065f46; white-space: nowrap;">💰 Monthly Cost Saving Summary</strong>
+                  <select id="waCostMonthSelect" style="font-size: 11px; font-weight: 700; color: #065f46; background: #ffffff; border: 1px solid #6ee7b7; border-radius: 5px; padding: 2px 6px; cursor: pointer;"></select>
+                  <span id="waCostTotalSavingPill" style="background: #15803d; color: #ffffff; padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 800;">Saved: ৳0.00</span>
+                  <span id="waCostTotalIncreasePill" style="background: #fef3c7; color: #b45309; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;">Increase: ৳0.00</span>
+                  <span id="waCostNetPill" style="background: #e0f2fe; color: #0369a1; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 700;">Net: ৳0.00</span>
+                  <span id="waCostObsCountPill" style="font-size: 10.5px; color: #475569; font-weight: 700;">0 saving obs</span>
+                </div>
+                <button type="button" id="btnToggleCostDetails" style="font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 5px; border: 1px solid #10b981; background: #ffffff; color: #065f46; cursor: pointer;">
+                  📊 View Saving Details ▾
+                </button>
+              </div>
+              <div id="waCostSavingDetailsWrap" style="display: none; overflow-x: auto; max-height: 230px; overflow-y: auto; border-top: 1px solid #a7f3d0; padding-top: 6px;"></div>
+            </div>
+
             <div id="waBinProgressBar" style="display: none; margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: #e0f2fe; border: 1px solid #7dd3fc; color: #0369a1; font-size: 11.5px; font-weight: 700;"></div>
-            <div id="waEmailBinList" style="display: none; margin-top: 9px; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto;"></div>
+            <div id="waBinRestrictedNotice" style="display: none; margin-top: 8px; padding: 10px 14px; border-radius: 8px; background: #fef2f2; border: 1.5px solid #fca5a5; color: #991b1b; font-size: 12px; font-weight: 700;"></div>
+            <div id="waEmailBinList" style="display: none; margin-top: 9px; flex-direction: column; gap: 7px; max-height: 410px; overflow-y: auto;"></div>
           </div>
           <div class="empty-state" id="emptyState">
             <h3 style="font-size: 15px; font-weight: 600; color: #475569;">Select a Model from the Left Panel</h3>
@@ -4713,7 +4743,7 @@
   <script src="boms_manifest.js?v=20261213_172634"></script>
   <script src="bom_cache.js?v=20261117_02"></script>
   <script src="rm_group_mapping.js?v=20261028_09"></script>
-  <script src="bom_verifier.js?v=20261220_01"></script>
+  <script src="bom_verifier.js?v=20261220_02"></script>
   <script src="product_bom_analyzer.js?v=20261117_02"></script>
   <script src="monthly_bom_notifier.js?v=20261213_01"></script>
   <script src="system_version.js?v=20261209_04"></script>
