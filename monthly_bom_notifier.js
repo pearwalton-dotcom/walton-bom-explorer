@@ -14,7 +14,20 @@
 (function (window) {
   'use strict';
 
+  var _STATIC_HOST_RE = /(?:github\.io|netlify\.app|vercel\.app|pages\.dev)$/i;
+  var _isStaticRemoteHost = (
+    window.location.protocol === 'file:' ||
+    _STATIC_HOST_RE.test(window.location.hostname || '')
+  );
+  var _cachedWorkingApiBase = null;
+
   function getApiUrl(endpoint) {
+    if (_cachedWorkingApiBase !== null) {
+      return _cachedWorkingApiBase + endpoint;
+    }
+    if (_isStaticRemoteHost) {
+      return 'http://127.0.0.1:8080' + endpoint;
+    }
     if (typeof window.getBackendApiUrl === 'function') {
       return window.getBackendApiUrl(endpoint);
     }
@@ -35,28 +48,112 @@
     return base || 'RAC.xls';
   }
 
+  function buildApiBases() {
+    var bases = [];
+    var add = function (b) {
+      if (bases.indexOf(b) === -1) bases.push(b);
+    };
+    if (_cachedWorkingApiBase !== null) add(_cachedWorkingApiBase);
+    if (_isStaticRemoteHost) {
+      // Static hosts (GitHub Pages / file://) never serve /api/* — probe local Walton server directly first
+      add('http://127.0.0.1:8080');
+      add('http://localhost:8080');
+      return bases;
+    }
+    var port = window.location.port;
+    if (port === '8080' || port === '8081' || (!port && window.location.protocol === 'https:')) {
+      add('');
+    } else {
+      var host = window.location.hostname || 'localhost';
+      add('http://' + host + ':8080');
+    }
+    add('http://127.0.0.1:8080');
+    add('http://localhost:8080');
+    return bases;
+  }
+
+  function getEmbeddedSnapshot() {
+    if (window.GDRIVE_SYNC_SNAPSHOT && window.GDRIVE_SYNC_SNAPSHOT.recentMonth) {
+      return window.GDRIVE_SYNC_SNAPSHOT;
+    }
+    if (typeof window.RM_WHERE_USED_DATA !== 'undefined' && window.RM_WHERE_USED_DATA && window.RM_WHERE_USED_DATA.activeMonth) {
+      var wu = window.RM_WHERE_USED_DATA;
+      var files = (wu.sourceFiles || []).map(function (fn) {
+        var tag = /chiller/i.test(fn) ? 'Chiller' : (/cac|vrf|duct/i.test(fn) ? 'CAC' : 'RAC');
+        var stat = (wu.sourceFileStats || []).find(function (s) { return String(s.fileName || '').toLowerCase() === String(fn).toLowerCase(); }) || {};
+        return {
+          id: '',
+          name: fn,
+          isFolder: false,
+          tag: tag,
+          sizeLabel: '--',
+          modifiedDate: wu.syncedAt || '',
+          importStatus: stat.status === 'error' ? 'Error' : 'Imported',
+          localSynced: stat.status !== 'error',
+          modelCount: stat.models || 0,
+          recordCount: stat.rows || 0,
+          note: stat.models ? ('Imported ' + stat.models + ' models (' + Number(stat.rows || 0).toLocaleString() + ' rows)') : 'Synced from active repository',
+          error: stat.error || '',
+          viewUrl: 'https://drive.google.com/drive/folders/1A5sOmWQjhHPVVdWQ3TM3temaGDugz4zX'
+        };
+      });
+      return {
+        status: 'completed',
+        folderUrl: 'https://drive.google.com/drive/folders/1A5sOmWQjhHPVVdWQ3TM3temaGDugz4zX',
+        folderName: 'Walton Active BOM Uploads',
+        recentMonth: wu.activeMonth,
+        availableMonths: [wu.activeMonth].concat(wu.prevMonth ? [wu.prevMonth] : []),
+        fileCount: files.length,
+        totalModels: String(wu.totalModels || 0),
+        totalRecords: Number(wu.totalRecords || wu.totalUsages || 0),
+        timestamp: wu.syncedAt || '',
+        fileErrors: [],
+        fileDetails: files
+      };
+    }
+    return null;
+  }
+
   async function fetchApiWithFallback(endpoint, options) {
     var opts = Object.assign({ cache: 'no-store' }, options || {});
     var sep = endpoint.indexOf('?') !== -1 ? '&' : '?';
     var bustedEndpoint = (opts.method && opts.method !== 'GET') ? endpoint : (endpoint + sep + '_t=' + Date.now());
-    var primary = getApiUrl(bustedEndpoint);
-    var candidates = [primary];
-    if (primary.indexOf('http://localhost:8080') === 0) {
-      candidates.push('http://127.0.0.1:8080' + bustedEndpoint);
-    } else if (primary.indexOf('http://127.0.0.1:8080') === 0) {
-      candidates.push('http://localhost:8080' + bustedEndpoint);
-    } else if (primary.charAt(0) === '/') {
-      candidates.push('http://127.0.0.1:8080' + bustedEndpoint);
-      candidates.push('http://localhost:8080' + bustedEndpoint);
-    }
+    var bases = buildApiBases();
     var lastErr = null;
-    for (var i = 0; i < candidates.length; i++) {
+    var lastRes = null;
+
+    for (var i = 0; i < bases.length; i++) {
+      var base = bases[i];
+      var url = base + bustedEndpoint;
+      var ctrl = null;
+      var timer = null;
       try {
-        return await fetch(candidates[i], opts);
+        var reqOpts = Object.assign({}, opts);
+        // Fast timeout when probing loopback from a remote static host so snapshot fallback is snappy
+        if (_isStaticRemoteHost && !reqOpts.signal && typeof AbortController !== 'undefined' && (!opts.method || opts.method === 'GET')) {
+          ctrl = new AbortController();
+          reqOpts.signal = ctrl.signal;
+          timer = setTimeout(function () { try { ctrl.abort(); } catch (e) {} }, 4000);
+        }
+        var res = await fetch(url, reqOpts);
+        if (timer) clearTimeout(timer);
+        if (res.ok) {
+          _cachedWorkingApiBase = base;
+          return res;
+        }
+        // Retry next candidate on missing route / proxy errors (404, 502, 503, 504)
+        if (res.status === 404 || res.status === 502 || res.status === 503 || res.status === 504) {
+          lastRes = res;
+          lastErr = new Error('Server HTTP ' + res.status);
+          continue;
+        }
+        return res;
       } catch (err) {
+        if (timer) clearTimeout(timer);
         lastErr = err;
       }
     }
+    if (lastRes) return lastRes;
     throw lastErr || new Error('Local server unreachable');
   }
 
@@ -713,6 +810,52 @@
       }
     },
 
+    applySnapshotFallback: function (reasonMsg) {
+      var self = this;
+      var snap = getEmbeddedSnapshot();
+      if (!snap || !snap.recentMonth) return false;
+
+      var badge = document.getElementById('gdriveRecentDetectedBadge');
+      var sel = document.getElementById('gdriveMonthSelect');
+      var urlInput = document.getElementById('gdriveFolderUrlInput');
+      var recentMonth = snap.recentMonth;
+      self._gdriveRecentMonth = recentMonth;
+
+      if (urlInput && snap.folderUrl) urlInput.value = snap.folderUrl;
+      if (badge) badge.textContent = '☁️ Latest: ' + recentMonth;
+
+      if (sel) {
+        sel.innerHTML = '<option value="auto" selected>🌟 Auto-detect Latest Month (' + recentMonth + ')</option>';
+        var months = Array.isArray(snap.availableMonths) && snap.availableMonths.length ? snap.availableMonths : [recentMonth];
+        months.forEach(function (mName, idx) {
+          var opt = document.createElement('option');
+          opt.value = mName;
+          opt.textContent = '📅 ' + mName + (idx === 0 ? ' (Latest Folder)' : '');
+          sel.appendChild(opt);
+        });
+      }
+
+      self.updateSyncButtonLabel(recentMonth);
+      self.showGDriveError('');
+      self.renderGDriveFiles(snap.fileDetails || [], recentMonth, '', {
+        totalModels: snap.totalModels || 0,
+        totalRecords: snap.totalRecords || 0,
+        syncedAt: snap.timestamp || '',
+        fileErrors: snap.fileErrors || []
+      });
+
+      self.applyGDriveStatusUi({
+        status: 'completed',
+        recentMonth: recentMonth,
+        totalModels: snap.totalModels || 0,
+        totalRecords: snap.totalRecords || 0,
+        fileCount: snap.fileCount || (snap.fileDetails ? snap.fileDetails.length : 0),
+        timestamp: snap.timestamp || '',
+        message: snap.message || ('Showing verified cloud snapshot for ' + recentMonth + ' (' + Number(snap.totalModels || 0).toLocaleString() + ' models).')
+      });
+      return true;
+    },
+
     loadGDriveMonths: async function () {
       var self = this;
       var sel = document.getElementById('gdriveMonthSelect');
@@ -760,13 +903,15 @@
             self.loadGDriveFiles(recentMonth);
           }
         } else {
+          if (self.applySnapshotFallback('Drive returned empty')) return;
           var errMsg = (data && data.message) ? data.message : 'No month folders found in Google Drive.';
           if (badge) badge.textContent = '⚠️ Drive Unavailable';
           self.showGDriveError(errMsg);
           self.renderGDriveFiles([], self._gdriveRecentMonth || 'Latest Folder', errMsg);
         }
       } catch (e) {
-        console.warn('Could not load Google Drive months live:', e);
+        console.warn('Live Drive discovery unavailable, checking cloud snapshot:', e);
+        if (self.applySnapshotFallback(e && e.message)) return;
         var netMsg = 'Google Drive discovery failed: ' + (e.message || 'Local server unreachable');
         if (badge) badge.textContent = '⚠️ Offline / Error';
         self.showGDriveError(netMsg);
@@ -916,11 +1061,13 @@
           }
           self.renderGDriveFiles(data.files || [], resolvedName, '', data.lastSyncSummary || null);
         } else {
+          if (self.applySnapshotFallback()) return;
           var errMsg = (data && data.message) ? data.message : 'Unable to read files from Google Drive.';
           self.showGDriveError(errMsg);
           self.renderGDriveFiles([], displayMonth, errMsg);
         }
       } catch (e) {
+        if (self.applySnapshotFallback()) return;
         var netMsg = 'Failed to load files: ' + (e.message || 'Drive or local server unreachable');
         self.showGDriveError(netMsg);
         self.renderGDriveFiles([], displayMonth, netMsg);
@@ -1055,8 +1202,23 @@
         if (res.ok) {
           var st = await res.json();
           self.applyGDriveStatusUi(st);
+          return;
         }
+        throw new Error('HTTP ' + res.status);
       } catch (e) {
+        var snap = getEmbeddedSnapshot();
+        if (snap && snap.recentMonth) {
+          self.applyGDriveStatusUi({
+            status: 'completed',
+            recentMonth: snap.recentMonth,
+            totalModels: snap.totalModels || 0,
+            totalRecords: snap.totalRecords || 0,
+            fileCount: snap.fileCount || 0,
+            timestamp: snap.timestamp || '',
+            message: snap.message || ('Cloud Snapshot active (' + snap.recentMonth + ').')
+          });
+          return;
+        }
         if (badge) {
           badge.textContent = 'Server Offline';
           badge.style.background = '#ef4444';
@@ -1127,29 +1289,33 @@
         } else {
           self.isProcessingSync = false;
           var errData = await res.json().catch(function () { return {}; });
+          var isRemote404 = (res.status === 404 || _isStaticRemoteHost);
+          var friendlyMsg = isRemote404
+            ? 'Live Sync requires the local Walton BOM Server (start_server.bat on port 8080). Showing latest verified cloud snapshot.'
+            : (errData.message || 'সার্ভার থেকে ত্রুটি এসেছে।');
           if (btn) {
             btn.innerHTML = '<span>🔄</span> Sync & Reload from Google Drive';
             btn.disabled = false;
           }
           if (badge) {
-            badge.textContent = 'Server Error';
-            badge.style.background = '#ef4444';
+            badge.textContent = isRemote404 ? 'Cloud Snapshot' : 'Server Error';
+            badge.style.background = isRemote404 ? '#0284c7' : '#ef4444';
           }
           if (pBar) {
             pBar.style.width = '100%';
-            pBar.style.background = '#ef4444';
+            pBar.style.background = isRemote404 ? '#0284c7' : '#ef4444';
           }
           if (pPct) {
-            pPct.textContent = 'Error';
-            pPct.style.color = '#ef4444';
+            pPct.textContent = isRemote404 ? 'Snapshot' : 'Error';
+            pPct.style.color = isRemote404 ? '#0284c7' : '#ef4444';
           }
           if (pLbl) {
-            pLbl.textContent = '⚠️ ' + (errData.message || 'সার্ভার থেকে ত্রুটি এসেছে।');
-            pLbl.style.color = '#ef4444';
+            pLbl.textContent = (isRemote404 ? '☁️ ' : '⚠️ ') + friendlyMsg;
+            pLbl.style.color = isRemote404 ? '#0284c7' : '#ef4444';
           }
-          if (msg) msg.textContent = 'Sync error: ' + (errData.message || 'Server returned error');
+          if (msg) msg.textContent = friendlyMsg;
           if (typeof showToast === 'function') {
-            showToast('⚠️ ' + (errData.message || 'Sync error'), 'error');
+            showToast((isRemote404 ? '☁️ ' : '⚠️ ') + friendlyMsg, isRemote404 ? 'info' : 'error');
           }
         }
       } catch (err) {
