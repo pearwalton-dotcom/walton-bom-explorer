@@ -1332,14 +1332,16 @@
       if (kpiCostDiffPct) kpiCostDiffPct.textContent = `${diffSign}${diffPct.toFixed(2)}% variance`;
 
       if (kpiCostDiffCard && kpiCostDiff) {
+        kpiCostDiffCard.classList.remove('is-increase', 'is-savings', 'is-neutral');
+        kpiCostDiffCard.style.borderLeft = '';
         if (costDiff > 0.01) {
-          kpiCostDiffCard.style.borderLeft = '4px solid #ef4444';
+          kpiCostDiffCard.classList.add('is-increase');
           kpiCostDiff.style.color = '#b91c1c';
         } else if (costDiff < -0.01) {
-          kpiCostDiffCard.style.borderLeft = '4px solid #10b981';
-          kpiCostDiff.style.color = '#047857';
+          kpiCostDiffCard.classList.add('is-savings');
+          kpiCostDiff.style.color = '#15803d';
         } else {
-          kpiCostDiffCard.style.borderLeft = '4px solid #64748b';
+          kpiCostDiffCard.classList.add('is-neutral');
           kpiCostDiff.style.color = (document.documentElement.getAttribute('data-theme') === 'light') ? '#0f172a' : '#ffffff';
         }
       }
@@ -1417,8 +1419,45 @@
     return escapeHtml(str).replace(regex, '<mark class="search-highlight">$1</mark>');
   }
 
+  // Purely presentational pagination state for Deviation Details table (zero change to business logic / exports)
+  let _devCurrentPage = 1;
+  let _devRowsPerPage = 50;
+  let _devLastFilterSig = '';
+  let _devPaginationBound = false;
+
+  function _bindDevPaginationOnce() {
+    if (_devPaginationBound) return;
+    _devPaginationBound = true;
+    const prevBtn = document.getElementById('btnDevPrevPage');
+    const nextBtn = document.getElementById('btnDevNextPage');
+    const sizeSel = document.getElementById('devRowsPerPageSelect');
+    if (prevBtn) {
+      prevBtn.addEventListener('click', () => {
+        if (_devCurrentPage > 1) {
+          _devCurrentPage--;
+          renderDeviationTable();
+        }
+      });
+    }
+    if (nextBtn) {
+      nextBtn.addEventListener('click', () => {
+        _devCurrentPage++;
+        renderDeviationTable();
+      });
+    }
+    if (sizeSel) {
+      sizeSel.addEventListener('change', () => {
+        const v = sizeSel.value;
+        _devRowsPerPage = (v === 'ALL') ? 0 : (parseInt(v, 10) || 50);
+        _devCurrentPage = 1;
+        renderDeviationTable();
+      });
+    }
+  }
+
   function renderDeviationTable() {
     if (!currentDeviationData || !deviationTableBody) return;
+    _bindDevPaginationOnce();
     deviationTableBody.innerHTML = '';
 
     const rawSearch = (filterRmNameDesc ? filterRmNameDesc.value : '') ||
@@ -1468,20 +1507,34 @@
       );
     }
 
+    // Reset page when filter signature changes
+    const filterSig = [currentDevFilter, currentCategoryFilter, currentCostFilter, currentRmGroupFilter, searchQuery, list.length, isGroupedView ? 'G' : 'F'].join('|');
+    if (filterSig !== _devLastFilterSig) {
+      _devLastFilterSig = filterSig;
+      _devCurrentPage = 1;
+    }
+
     if (devMatchCountText) {
       if (searchQuery) {
-        devMatchCountText.innerHTML = `Showing <strong style="color: #2563eb;">${list.length}</strong> of ${currentDeviationData.deviations.length} components matching <span style="background: #dbeafe; color: #1e40af; padding: 2px 7px; border-radius: 4px; font-size: 12px; font-weight: 600;">"${escapeHtml(rawSearch)}"</span>`;
+        devMatchCountText.innerHTML = `Showing <strong style="color: #1565d8;">${list.length}</strong> of ${currentDeviationData.deviations.length} components matching <span style="background: #dbeafe; color: #1e40af; padding: 2px 7px; border-radius: 4px; font-size: 12px; font-weight: 600;">"${escapeHtml(rawSearch)}"</span>`;
       } else {
-        devMatchCountText.textContent = `Showing ${list.length} of ${currentDeviationData.deviations.length} components matching active slicers`;
+        devMatchCountText.innerHTML = `Showing <strong style="color: #1565d8;">${list.length}</strong> of ${currentDeviationData.deviations.length} components matching active slicers`;
       }
     }
 
+    const pgPrev = document.getElementById('btnDevPrevPage');
+    const pgNext = document.getElementById('btnDevNextPage');
+    const pgInfo = document.getElementById('devPageInfoText');
+
     if (list.length === 0) {
+      if (pgInfo) pgInfo.textContent = 'Page 0 of 0';
+      if (pgPrev) pgPrev.disabled = true;
+      if (pgNext) pgNext.disabled = true;
       deviationTableBody.innerHTML = `
         <tr>
-          <td colspan="11" style="text-align: center; padding: 36px; color: #64748b; font-size: 13.5px;">
+          <td colspan="12" style="text-align: center; padding: 36px; color: #64748b; font-size: 13.5px;">
             🔍 No components found matching <strong style="color: #0f172a;">"${escapeHtml(rawSearch || 'selected slicers')}"</strong>.<br>
-            <button onclick="document.getElementById('btnClearRmNameFilter') ? document.getElementById('btnClearRmNameFilter').click() : document.getElementById('btnResetSlicers').click()" style="margin-top: 10px; padding: 6px 14px; background: #2563eb; color: #ffffff; border: none; border-radius: 6px; cursor: pointer; font-weight: 600; font-size: 12.5px;">
+            <button onclick="document.getElementById('btnClearRmNameFilter') ? document.getElementById('btnClearRmNameFilter').click() : document.getElementById('btnResetSlicers').click()" style="margin-top: 10px; padding: 6px 14px; background: #1565d8; color: #ffffff; border: none; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 12.5px;">
               ✕ Clear Search Filter
             </button>
           </td>
@@ -1492,18 +1545,18 @@
 
     function createRow(d) {
       const tr = document.createElement('tr');
-      if (d.type === 'ADDED') tr.className = 'diff-added'; // Vivid Green Mark
+      if (d.type === 'ADDED') tr.className = 'diff-added';
       else if (d.type === 'REMOVED') tr.className = 'diff-removed';
       else if (d.type === 'CHANGED') tr.className = 'diff-changed';
 
       // Change Type Badge
       let badgeHtml = '';
-      if (d.type === 'ADDED') badgeHtml = '<span class="diff-badge added">🟢 Added</span>';
-      else if (d.type === 'REMOVED') badgeHtml = '<span class="diff-badge removed">🔴 Removed</span>';
-      else if (d.type === 'CHANGED') badgeHtml = '<span class="diff-badge changed">🟡 Qty Changed</span>';
-      else badgeHtml = '<span class="diff-badge same">⚪ Unchanged</span>';
+      if (d.type === 'ADDED') badgeHtml = '<span class="diff-badge added">● Added</span>';
+      else if (d.type === 'REMOVED') badgeHtml = '<span class="diff-badge removed">● Removed</span>';
+      else if (d.type === 'CHANGED') badgeHtml = '<span class="diff-badge changed">● Qty Changed</span>';
+      else badgeHtml = '<span class="diff-badge same">● Unchanged</span>';
 
-      // Delta Qty formatting with high contrast classes
+      // Delta Qty formatting
       let deltaQtyHtml = '';
       if (d.type === 'ADDED') {
         deltaQtyHtml = `<span class="val-qty-added">+${formatNum(d.afterQty, 4)}</span>`;
@@ -1517,7 +1570,7 @@
         deltaQtyHtml = '<span class="val-cost-zero">0</span>';
       }
 
-      // Cost Impact formatting with high contrast classes
+      // Cost Impact formatting
       let costImpactHtml = '';
       if (d.costImpact > 0.005) {
         costImpactHtml = `<span class="val-cost-increase">+৳${formatNum(d.costImpact, 2)}</span>`;
@@ -1527,24 +1580,64 @@
         costImpactHtml = '<span class="val-cost-zero">৳0.00</span>';
       }
 
+      const safeCode = escapeHtml(d.rmCode || '');
       tr.innerHTML = `
-        <td class="center-cell" style="padding: 9px 10px;">${badgeHtml}</td>
-        <td style="padding: 9px 10px;">${getGroupBadge(d.rmGroup)}</td>
-        <td class="center-cell" style="padding: 9px 10px;"><strong class="rm-code-cell">${highlightMatchText(d.rmCode, searchQuery)}</strong></td>
-        <td style="padding: 9px 10px; font-weight: 500;">${highlightMatchText(d.rmName, searchQuery)}</td>
-        <td class="center-cell" style="padding: 9px 10px;"><span class="category-pill">${highlightMatchText(d.majorCategory || '-', searchQuery)}</span></td>
-        <td class="center-cell" style="padding: 9px 10px;">${d.uom}</td>
-        <td class="num-cell dev-before-qty" style="padding: 9px 10px;">${d.beforeQty !== null ? formatNum(d.beforeQty, 4) : '-'}</td>
-        <td class="num-cell dev-after-qty" style="padding: 9px 10px;">${d.afterQty !== null ? formatNum(d.afterQty, 4) : '-'}</td>
-        <td class="num-cell" style="padding: 9px 10px;">${deltaQtyHtml}</td>
-        <td class="num-cell dev-price" style="padding: 9px 10px;">৳${formatNum(d.price, 2)}</td>
-        <td class="num-cell" style="padding: 9px 10px;">${costImpactHtml}</td>
+        <td class="center-cell">${badgeHtml}</td>
+        <td>${getGroupBadge(d.rmGroup)}</td>
+        <td class="center-cell"><strong class="rm-code-cell">${highlightMatchText(d.rmCode, searchQuery)}</strong></td>
+        <td style="font-weight: 500; max-width: 380px;" title="${escapeHtml(d.rmName || '')}">${highlightMatchText(d.rmName, searchQuery)}</td>
+        <td class="center-cell"><span class="category-pill">${highlightMatchText(d.majorCategory || '-', searchQuery)}</span></td>
+        <td class="center-cell">${escapeHtml(d.uom || '')}</td>
+        <td class="num-cell dev-before-qty" style="text-align: right;">${d.beforeQty !== null ? formatNum(d.beforeQty, 4) : '-'}</td>
+        <td class="num-cell dev-after-qty" style="text-align: right;">${d.afterQty !== null ? formatNum(d.afterQty, 4) : '-'}</td>
+        <td class="num-cell" style="text-align: right;">${deltaQtyHtml}</td>
+        <td class="num-cell dev-price" style="text-align: right;">৳${formatNum(d.price, 2)}</td>
+        <td class="num-cell" style="text-align: right;">${costImpactHtml}</td>
+        <td class="center-cell" style="white-space: nowrap;">
+          <button type="button" class="erp-tbl-action-btn" data-copy-rm="${safeCode}" title="Copy RM Code ${safeCode}">📋</button>
+          <button type="button" class="erp-tbl-action-btn" data-wu-rm="${safeCode}" title="Find ${safeCode} in RM Where-Used" style="margin-left: 3px;">🔬</button>
+        </td>
       `;
       return tr;
     }
 
+    const bindRowActions = () => {
+      deviationTableBody.querySelectorAll('[data-copy-rm]').forEach(btn => {
+        btn.onclick = () => {
+          const code = btn.getAttribute('data-copy-rm');
+          if (!code) return;
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(code).catch(() => {});
+          }
+          if (typeof showToast === 'function') showToast(`Copied RM Code: ${code}`);
+          else {
+            const old = btn.textContent;
+            btn.textContent = '✓';
+            setTimeout(() => { btn.textContent = old; }, 900);
+          }
+        };
+      });
+      deviationTableBody.querySelectorAll('[data-wu-rm]').forEach(btn => {
+        btn.onclick = () => {
+          const code = btn.getAttribute('data-wu-rm');
+          if (!code) return;
+          if (typeof window.switchView === 'function') window.switchView('whereused');
+          const wuInput = document.getElementById('wuSearchInput') || document.getElementById('searchWhereUsedRm');
+          if (wuInput) {
+            wuInput.value = code;
+            wuInput.dispatchEvent(new Event('input', { bubbles: true }));
+            const wuBtn = document.getElementById('btnSearchWhereUsed');
+            if (wuBtn) wuBtn.click();
+          }
+        };
+      });
+    };
+
     if (isGroupedView) {
-      // Group items by rmGroup
+      if (pgInfo) pgInfo.textContent = `Grouped view (${list.length} items)`;
+      if (pgPrev) pgPrev.disabled = true;
+      if (pgNext) pgNext.disabled = true;
+
       const groupsMap = new Map();
       list.forEach(d => {
         const g = d.rmGroup || 'Other';
@@ -1568,31 +1661,39 @@
         const headerTr = document.createElement('tr');
         headerTr.className = 'group-header-row';
         headerTr.innerHTML = `
-          <td colspan="11" style="background: ${conf.bg}; border-left: 6px solid ${conf.color}; padding: 10px 14px;">
+          <td colspan="12" style="background: ${conf.bg}; border-left: 6px solid ${conf.color}; padding: 10px 14px;">
             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-              <span style="font-size: 13.5px; font-weight: 800; color: ${conf.color}; display: inline-flex; align-items: center; gap: 6px;">
+              <span style="font-size: 13px; font-weight: 800; color: ${conf.color}; display: inline-flex; align-items: center; gap: 6px;">
                 ${conf.icon} ${conf.label} Subsystem
-                <span style="font-size: 11.5px; font-weight: 700; background: #ffffff; color: ${conf.color}; padding: 2px 9px; border-radius: 12px; border: 1px solid ${conf.border}; margin-left: 6px;">
+                <span style="font-size: 11px; font-weight: 700; background: #ffffff; color: ${conf.color}; padding: 2px 9px; border-radius: 12px; border: 1px solid ${conf.border}; margin-left: 6px;">
                   ${items.length} ${items.length === 1 ? 'component' : 'components'}
                 </span>
               </span>
-              <span style="font-size: 12.5px; font-weight: 700; color: ${impactColor};">
+              <span style="font-size: 12px; font-weight: 700; color: ${impactColor};">
                 Subsystem Cost Impact: ${impactSign}৳${formatNum(groupCostImpact, 2)}
               </span>
             </div>
           </td>
         `;
         deviationTableBody.appendChild(headerTr);
-
-        items.forEach(d => {
-          deviationTableBody.appendChild(createRow(d));
-        });
+        items.forEach(d => deviationTableBody.appendChild(createRow(d)));
       });
     } else {
-      list.forEach(d => {
-        deviationTableBody.appendChild(createRow(d));
-      });
+      const perPage = _devRowsPerPage > 0 ? _devRowsPerPage : list.length;
+      const totalPages = Math.max(1, Math.ceil(list.length / perPage));
+      if (_devCurrentPage > totalPages) _devCurrentPage = totalPages;
+      if (_devCurrentPage < 1) _devCurrentPage = 1;
+
+      const startIdx = (_devCurrentPage - 1) * perPage;
+      const pageItems = list.slice(startIdx, startIdx + perPage);
+
+      if (pgInfo) pgInfo.textContent = `Page ${_devCurrentPage} of ${totalPages}`;
+      if (pgPrev) pgPrev.disabled = (_devCurrentPage <= 1);
+      if (pgNext) pgNext.disabled = (_devCurrentPage >= totalPages);
+
+      pageItems.forEach(d => deviationTableBody.appendChild(createRow(d)));
     }
+    bindRowActions();
   }
 
   // -------------------------------------------------------------
