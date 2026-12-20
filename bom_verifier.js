@@ -2650,9 +2650,313 @@ Outdoor version : 2326
         <td class="num-cell">${qtyDiffHtml}</td>
         <td class="num-cell" style="color: #64748b;">৳${formatNum(r.price, 2)}</td>
         <td class="num-cell">${costDiffHtml}</td>
+        <td class="center-cell">
+          <button type="button" class="btn-floor-row-remove" data-row-idx="${currentFloorObsData && Array.isArray(currentFloorObsData.rows) ? currentFloorObsData.rows.indexOf(r) : -1}"
+            style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; border-radius:5px; padding:3px 7px; font-size:10.5px; font-weight:700; cursor:pointer; white-space:nowrap;"
+            title="Remove this row from table & email (can restore from Deleted History)">
+            🗑 Remove
+          </button>
+        </td>
       `;
+      const btnRem = tr.querySelector('.btn-floor-row-remove');
+      if (btnRem) {
+        btnRem.onclick = () => {
+          const idx = parseInt(btnRem.getAttribute('data-row-idx'), 10);
+          if (!isNaN(idx) && idx >= 0) removeFloorObsRow(idx);
+        };
+      }
       floorReportTableBody.appendChild(tr);
     });
+    renderDeletedRowsHistoryUI();
+  }
+
+  // -------------------------------------------------------------
+  // Individual Row Remove, Edit, Recalculate & Back History / Restore
+  // -------------------------------------------------------------
+  const LS_DELETED_ROWS_KEY = 'walton_bom_deleted_rows_v1';
+  let _deletedFloorObsRowsMap = (() => {
+    try { return JSON.parse(localStorage.getItem(LS_DELETED_ROWS_KEY) || '{}') || {}; } catch (e) { return {}; }
+  })();
+  let _riTableEditMode = false;
+  let _floorHistOpen = false;
+  let _riHistOpen = false;
+
+  function persistDeletedRowsMap() {
+    try { localStorage.setItem(LS_DELETED_ROWS_KEY, JSON.stringify(_deletedFloorObsRowsMap)); } catch (e) {}
+  }
+
+  function getActiveObsReportKey() {
+    if (selectedItem) return `${String(selectedItem.ItemCode || '').trim()}|${String(selectedItem.Version || '').trim()}`;
+    if (currentFloorObsData) return `${String(currentFloorObsData.itemCode || '').trim()}|${String(currentFloorObsData.version || '').trim()}`;
+    return 'default';
+  }
+
+  function getDeletedRowsForActiveReport() {
+    const key = getActiveObsReportKey();
+    if (!Array.isArray(_deletedFloorObsRowsMap[key])) _deletedFloorObsRowsMap[key] = [];
+    return _deletedFloorObsRowsMap[key];
+  }
+
+  function getLatestBomSourceLabel() {
+    const wu = window.RM_WHERE_USED_DATA || {};
+    const month = wu.activeMonth || 'Latest Active BOM';
+    const files = Array.isArray(wu.sourceFiles) && wu.sourceFiles.length ? wu.sourceFiles.join(', ') : 'All Active BOM files';
+    return `${month} (${files})`;
+  }
+
+  function recalculateFloorObsTotals() {
+    if (!currentFloorObsData || !Array.isArray(currentFloorObsData.rows)) return;
+    let totalBomCost = 0;
+    let totalObsCost = 0;
+    let excessCount = 0;
+    let savingsCount = 0;
+    let matchCount = 0;
+    let unlistedCount = 0;
+
+    currentFloorObsData.rows.forEach(r => {
+      if (!r) return;
+      const bQty = Number(r.bomQty) || 0;
+      const pQty = Number(r.physicalQty) || 0;
+      const price = Number(r.price) || 0;
+      r.bomQty = bQty;
+      r.physicalQty = pQty;
+      r.price = price;
+      r.deltaQty = pQty - bQty;
+      r.costDeviation = r.deltaQty * price;
+
+      if (r.status === 'NOT_FOUND' && price <= 0 && bQty <= 0) {
+        unlistedCount++;
+      } else if (r.status === 'UNLISTED' || (bQty === 0 && r.status !== 'MATCH' && r.status !== 'NOT_FOUND')) {
+        unlistedCount++;
+        totalObsCost += pQty * price;
+      } else {
+        totalBomCost += bQty * price;
+        totalObsCost += pQty * price;
+        if (Math.abs(r.deltaQty) < 0.000001) {
+          r.status = 'MATCH';
+          matchCount++;
+        } else if (r.deltaQty > 0) {
+          r.status = 'EXCESS';
+          excessCount++;
+        } else {
+          r.status = 'SAVINGS';
+          savingsCount++;
+        }
+      }
+    });
+
+    const netCostDeviation = totalObsCost - totalBomCost;
+    const diffPct = totalBomCost > 0 ? (netCostDeviation / totalBomCost) * 100 : 0;
+    currentFloorObsData.kpis = { totalBomCost, totalObsCost, netCostDeviation, diffPct };
+    currentFloorObsData.counts = {
+      all: currentFloorObsData.rows.length,
+      diff: excessCount + savingsCount + unlistedCount,
+      excess: excessCount,
+      savings: savingsCount,
+      match: matchCount,
+      unlisted: unlistedCount
+    };
+
+    // Update KPI cards on screen if present
+    const elBom = document.getElementById('floorKpiBomCost');
+    const elObs = document.getElementById('floorKpiObsCost');
+    const elNet = document.getElementById('floorKpiNetCost');
+    if (elBom) elBom.textContent = `৳${formatNum(totalBomCost, 2)}`;
+    if (elObs) elObs.textContent = `৳${formatNum(totalObsCost, 2)}`;
+    if (elNet) {
+      const sign = netCostDeviation > 0.005 ? '+' : (netCostDeviation < -0.005 ? '-' : '');
+      elNet.textContent = `${sign}৳${formatNum(Math.abs(netCostDeviation), 2)}`;
+    }
+  }
+
+  function removeFloorObsRow(rowIndex) {
+    if (!currentFloorObsData || !Array.isArray(currentFloorObsData.rows)) return;
+    if (rowIndex < 0 || rowIndex >= currentFloorObsData.rows.length) return;
+    const target = currentFloorObsData.rows[rowIndex];
+    const ok = confirm(
+      `Remove this row from the table & email?\n\n` +
+      `Item Code: ${target.rmCode}\n` +
+      `Description: ${target.rmName}\n\n` +
+      `Tip: You can restore it anytime to its exact original position from "Deleted History".`
+    );
+    if (!ok) return;
+
+    const cloned = JSON.parse(JSON.stringify(target));
+    const hist = getDeletedRowsForActiveReport();
+    hist.unshift({
+      row: cloned,
+      originalIndex: rowIndex,
+      slBefore: rowIndex + 1,
+      deletedAt: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+    });
+    if (hist.length > 100) hist.length = 100;
+    persistDeletedRowsMap();
+
+    currentFloorObsData.rows.splice(rowIndex, 1);
+    recalculateFloorObsTotals();
+    try { renderFloorReportTable(currentFloorObsData.rows); } catch (e) {}
+    try { renderRiEmailPreview(); } catch (e) {}
+    renderDeletedRowsHistoryUI();
+  }
+
+  function restoreFloorObsRow(histIdx) {
+    if (!currentFloorObsData || !Array.isArray(currentFloorObsData.rows)) return;
+    const hist = getDeletedRowsForActiveReport();
+    if (histIdx < 0 || histIdx >= hist.length) return;
+    const entry = hist.splice(histIdx, 1)[0];
+    persistDeletedRowsMap();
+
+    const insertAt = Math.max(0, Math.min(Number(entry.originalIndex) || 0, currentFloorObsData.rows.length));
+    currentFloorObsData.rows.splice(insertAt, 0, entry.row);
+    recalculateFloorObsTotals();
+    try { renderFloorReportTable(currentFloorObsData.rows); } catch (e) {}
+    try { renderRiEmailPreview(); } catch (e) {}
+    renderDeletedRowsHistoryUI();
+  }
+
+  function restoreAllFloorObsRows() {
+    if (!currentFloorObsData || !Array.isArray(currentFloorObsData.rows)) return;
+    const hist = getDeletedRowsForActiveReport();
+    if (!hist.length) return;
+    // Sort ascending by originalIndex so every row returns to its exact original position
+    const sorted = hist.splice(0, hist.length).sort((a, b) => (a.originalIndex || 0) - (b.originalIndex || 0));
+    sorted.forEach(entry => {
+      const insertAt = Math.max(0, Math.min(Number(entry.originalIndex) || 0, currentFloorObsData.rows.length));
+      currentFloorObsData.rows.splice(insertAt, 0, entry.row);
+    });
+    persistDeletedRowsMap();
+    recalculateFloorObsTotals();
+    try { renderFloorReportTable(currentFloorObsData.rows); } catch (e) {}
+    try { renderRiEmailPreview(); } catch (e) {}
+    renderDeletedRowsHistoryUI();
+  }
+
+  function clearFloorObsDeletedHistory() {
+    const hist = getDeletedRowsForActiveReport();
+    if (!hist.length) return;
+    if (!confirm(`Permanently clear ${hist.length} deleted row(s) from history?`)) return;
+    hist.length = 0;
+    persistDeletedRowsMap();
+    renderDeletedRowsHistoryUI();
+  }
+
+  function buildDeletedHistoryTableHtml(hist, prefix) {
+    if (!hist.length) return '<div style="font-size:11.5px; color:#64748b; padding:4px;">No deleted rows in history.</div>';
+    const rowsHtml = hist.map((entry, idx) => {
+      const r = entry.row || {};
+      return `
+        <tr style="border-bottom:1px solid #fde68a; background:#ffffff;">
+          <td style="padding:4px 7px; text-align:center; font-weight:700; color:#92400e;">#${entry.slBefore || (entry.originalIndex + 1)}</td>
+          <td style="padding:4px 7px; font-weight:700; color:#0284c7; font-family:monospace;">${escapeHtml(r.rmCode || '')}</td>
+          <td style="padding:4px 7px; color:#0f172a;">${escapeHtml(r.rmName || '')}</td>
+          <td style="padding:4px 7px; text-align:center;">${escapeHtml(r.uom || 'PCS')}</td>
+          <td style="padding:4px 7px; text-align:right;">${formatNum(r.bomQty, 4)}</td>
+          <td style="padding:4px 7px; text-align:right; font-weight:700;">${formatNum(r.physicalQty, 4)}</td>
+          <td style="padding:4px 7px; text-align:right;">৳${formatNum(r.price, 2)}</td>
+          <td style="padding:4px 7px; text-align:center; color:#64748b; white-space:nowrap;">${escapeHtml(entry.deletedAt || '')}</td>
+          <td style="padding:4px 7px; text-align:center;">
+            <button type="button" class="${prefix}-restore-btn" data-hist-idx="${idx}" style="background:#15803d; color:#fff; border:none; border-radius:4px; padding:3px 8px; font-size:10.5px; font-weight:700; cursor:pointer; white-space:nowrap;">↩ Restore</button>
+          </td>
+        </tr>
+      `;
+    }).join('');
+    return `
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
+        <strong style="font-size:11.5px; color:#92400e;">↩ Deleted Items History (${hist.length}) — Restores to original position</strong>
+        <div style="display:flex; gap:6px;">
+          <button type="button" class="${prefix}-restore-all" style="background:#15803d; color:#fff; border:none; border-radius:5px; padding:3px 9px; font-size:10.5px; font-weight:700; cursor:pointer;">↩ Restore All</button>
+          <button type="button" class="${prefix}-clear-hist" style="background:#fff; color:#dc2626; border:1px solid #fca5a5; border-radius:5px; padding:3px 9px; font-size:10.5px; font-weight:700; cursor:pointer;">🗑 Clear History</button>
+        </div>
+      </div>
+      <table style="width:100%; border-collapse:collapse; font-size:11px; font-family:Calibri,Arial,sans-serif;">
+        <thead>
+          <tr style="background:#fef3c7; color:#78350f;">
+            <th style="padding:4px 7px;">Prev SL</th>
+            <th style="padding:4px 7px;">Item Code</th>
+            <th style="padding:4px 7px; text-align:left;">Description</th>
+            <th style="padding:4px 7px;">UOM</th>
+            <th style="padding:4px 7px; text-align:right;">BOM Qty</th>
+            <th style="padding:4px 7px; text-align:right;">Phys Qty</th>
+            <th style="padding:4px 7px; text-align:right;">Price</th>
+            <th style="padding:4px 7px;">Deleted At</th>
+            <th style="padding:4px 7px;">Restore</th>
+          </tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    `;
+  }
+
+  function wireDeletedHistoryPanelEvents(container, prefix) {
+    if (!container) return;
+    container.querySelectorAll(`.${prefix}-restore-btn`).forEach(btn => {
+      btn.onclick = () => restoreFloorObsRow(parseInt(btn.getAttribute('data-hist-idx'), 10));
+    });
+    const bAll = container.querySelector(`.${prefix}-restore-all`);
+    if (bAll) bAll.onclick = restoreAllFloorObsRows;
+    const bClr = container.querySelector(`.${prefix}-clear-hist`);
+    if (bClr) bClr.onclick = clearFloorObsDeletedHistory;
+  }
+
+  function renderDeletedRowsHistoryUI() {
+    const hist = getDeletedRowsForActiveReport();
+    const srcLabel = getLatestBomSourceLabel();
+
+    // 1. On-screen Floor Deviation Table bar & panel
+    const floorBar = document.getElementById('floorDeletedHistoryBar');
+    const floorPanel = document.getElementById('floorDeletedHistoryPanel');
+    if (floorBar) {
+      floorBar.innerHTML = `
+        <span style="color:#0369a1; font-weight:700;">📂 Latest BOM Source: ${escapeHtml(srcLabel)}</span>
+        <div style="display:flex; gap:6px; align-items:center;">
+          ${hist.length > 0 ? `<button type="button" id="btnFloorHistToggle" style="background:#fef3c7; color:#92400e; border:1px solid #f59e0b; border-radius:5px; padding:3px 9px; font-size:11px; font-weight:700; cursor:pointer;">↩ Deleted History (${hist.length}) ${_floorHistOpen ? '▴' : '▾'}</button>` : '<span style="color:#64748b; font-size:11px;">No deleted rows</span>'}
+        </div>
+      `;
+      const bT = document.getElementById('btnFloorHistToggle');
+      if (bT) {
+        bT.onclick = () => {
+          _floorHistOpen = !_floorHistOpen;
+          renderDeletedRowsHistoryUI();
+        };
+      }
+    }
+    if (floorPanel) {
+      if (hist.length > 0 && _floorHistOpen) {
+        floorPanel.style.display = 'block';
+        floorPanel.innerHTML = buildDeletedHistoryTableHtml(hist, 'fl-hist');
+        wireDeletedHistoryPanelEvents(floorPanel, 'fl-hist');
+      } else {
+        floorPanel.style.display = 'none';
+      }
+    }
+
+    // 2. Final Email Preview Modal bar & panel
+    const riSrc = document.getElementById('riLatestBomSourceBadge');
+    if (riSrc) riSrc.textContent = `📂 Source: ${srcLabel}`;
+    const riBtn = document.getElementById('btnRiDeletedHistoryToggle');
+    const riPanel = document.getElementById('riDeletedHistoryPanel');
+    if (riBtn) {
+      if (hist.length > 0) {
+        riBtn.style.display = 'inline-flex';
+        riBtn.textContent = `↩ Deleted History (${hist.length}) ${_riHistOpen ? '▴' : '▾'}`;
+        riBtn.onclick = () => {
+          _riHistOpen = !_riHistOpen;
+          renderDeletedRowsHistoryUI();
+        };
+      } else {
+        riBtn.style.display = 'none';
+        _riHistOpen = false;
+      }
+    }
+    if (riPanel) {
+      if (hist.length > 0 && _riHistOpen) {
+        riPanel.style.display = 'block';
+        riPanel.innerHTML = buildDeletedHistoryTableHtml(hist, 'ri-hist');
+        wireDeletedHistoryPanelEvents(riPanel, 'ri-hist');
+      } else {
+        riPanel.style.display = 'none';
+      }
+    }
   }
 
   function exportFloorReportToExcel() {
