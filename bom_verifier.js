@@ -6142,27 +6142,108 @@ Outdoor version : 2326
     }
   }
 
-  function renderWaBinSummaryStrip() {
+  let _waBinShowAllDates = false;
+
+  function getActiveWaBinFilterRange() {
+    const inpSD = document.getElementById('waBinStartDate');
+    const inpST = document.getElementById('waBinStartTime');
+    const inpED = document.getElementById('waBinEndDate');
+    const inpET = document.getElementById('waBinEndTime');
+    const startDate = (inpSD && inpSD.value) || '';
+    const startTime = (inpST && inpST.value) || '00:00';
+    const endDate = (inpED && inpED.value) || '';
+    const endTime = (inpET && inpET.value) || '23:59';
+    let startMs = 0;
+    let endMs = Infinity;
+    if (!_waBinShowAllDates && startDate) {
+      const s = new Date(`${startDate}T${startTime}:00`).getTime();
+      if (!isNaN(s)) startMs = s;
+    }
+    if (!_waBinShowAllDates && endDate) {
+      const e = new Date(`${endDate}T${endTime}:59.999`).getTime();
+      if (!isNaN(e)) endMs = e;
+    }
+    return {
+      activeDateFilter: !_waBinShowAllDates && Boolean(startDate || endDate),
+      startDate,
+      startTime,
+      endDate,
+      endTime,
+      startMs,
+      endMs
+    };
+  }
+
+  function getFilteredWaBinItems(items) {
+    const all = Array.isArray(items) ? items : [];
+    const range = getActiveWaBinFilterRange();
+    const selGroups = Array.isArray(_waSelectedGroupIds) ? _waSelectedGroupIds.filter(Boolean) : [];
+
+    const filtered = all.filter(it => {
+      if (!it) return false;
+      // Filter by selected group(s) when specific groups are selected
+      if (selGroups.length > 0 && it.groupId && !selGroups.includes(it.groupId)) {
+        return false;
+      }
+      // Filter strictly by selected From/To Date + Time range
+      if (range.activeDateFilter) {
+        const ms = getItemTimestampMs(it);
+        if (ms <= 0) return false;
+        if (ms < range.startMs || ms > range.endMs) return false;
+      }
+      return true;
+    });
+
+    filtered.sort((a, b) => {
+      if (_waBinSortMode === 'date_asc') return getItemTimestampMs(a) - getItemTimestampMs(b);
+      if (_waBinSortMode === 'saving_desc') {
+        const sa = Number((a && a.costAnalysis && a.costAnalysis.totalSavingBdt) || 0);
+        const sb = Number((b && b.costAnalysis && b.costAnalysis.totalSavingBdt) || 0);
+        if (sb !== sa) return sb - sa;
+      }
+      return getItemTimestampMs(b) - getItemTimestampMs(a);
+    });
+    return filtered;
+  }
+
+  function updatePresetButtonStyles() {
+    const btnAll = document.getElementById('btnWaBinPresetAll');
+    if (btnAll) {
+      btnAll.style.background = _waBinShowAllDates ? '#0284c7' : '#ffffff';
+      btnAll.style.color = _waBinShowAllDates ? '#ffffff' : '#475569';
+      btnAll.style.borderColor = _waBinShowAllDates ? '#0284c7' : '#cbd5e1';
+    }
+  }
+
+  function renderWaBinSummaryStrip(filteredItems) {
     const sumEl = document.getElementById('waEmailBinSummary');
     if (!sumEl) return;
     const scan = _waLastScanStats || _waEmailBinMeta.lastScan;
-    const pending = _waEmailBinItems.length;
-    const draftedBin = _waEmailBinItems.filter(x => x && x.draftCreated).length;
+    const totalStored = _waEmailBinItems.length;
+    const shownArr = Array.isArray(filteredItems) ? filteredItems : getFilteredWaBinItems(_waEmailBinItems);
+    const pendingShown = shownArr.length;
+    const draftedBin = shownArr.filter(x => x && x.draftCreated).length;
     const sentTotal = Number(_waEmailBinMeta.sentTotalCount) || 0;
     const draftedTotal = Number(_waEmailBinMeta.draftedTotalCount) || draftedBin;
+    const range = getActiveWaBinFilterRange();
 
-    if (!scan && pending === 0 && draftedTotal === 0 && sentTotal === 0) {
+    if (!scan && totalStored === 0 && draftedTotal === 0 && sentTotal === 0) {
       sumEl.innerHTML = `<span id="waEmailBinSubtitle" style="color:#64748b;">Select WhatsApp group(s) + Date/Time range (right of <strong>0 Pending</strong>), then click <strong>Fetch Messages</strong> to detect FG Codes &amp; create Outlook Drafts.</span>`;
       return;
     }
 
     const parts = [];
+    if (range.activeDateFilter) {
+      parts.push(`<span style="background:#0284c7;color:#ffffff;padding:2px 8px;border-radius:999px;font-weight:700;">📅 Showing ${pendingShown} of ${totalStored}</span>`);
+    } else {
+      parts.push(`<span style="background:#475569;color:#ffffff;padding:2px 8px;border-radius:999px;font-weight:700;">📅 All Dates: ${totalStored}</span>`);
+    }
     if (scan) {
       parts.push(`<span style="background:#e0f2fe;color:#0369a1;padding:2px 7px;border-radius:999px;font-weight:700;">📨 Messages in Range: ${scan.totalInRange || 0}</span>`);
       parts.push(`<span style="background:#dbeafe;color:#1d4ed8;padding:2px 7px;border-radius:999px;font-weight:700;">🎯 FG Detected: ${scan.fgMessagesFound || 0}</span>`);
       parts.push(`<span style="background:#fef3c7;color:#b45309;padding:2px 7px;border-radius:999px;font-weight:700;">🛡️ Duplicates Skipped: ${scan.duplicatesSkipped || 0}</span>`);
     }
-    parts.push(`<span style="background:${pending > 0 ? '#ffedd5' : '#f1f5f9'};color:${pending > 0 ? '#c2410c' : '#475569'};padding:2px 7px;border-radius:999px;font-weight:700;">⏳ Pending: ${pending}</span>`);
+    parts.push(`<span style="background:${pendingShown > 0 ? '#ffedd5' : '#f1f5f9'};color:${pendingShown > 0 ? '#c2410c' : '#475569'};padding:2px 7px;border-radius:999px;font-weight:700;">⏳ Pending: ${pendingShown}</span>`);
     parts.push(`<span style="background:#dcfce7;color:#15803d;padding:2px 7px;border-radius:999px;font-weight:700;">📝 Drafts Created: ${draftedBin}${draftedTotal > draftedBin ? ` (Total ${draftedTotal})` : ''}</span>`);
     if (sentTotal > 0) {
       parts.push(`<span style="background:#f3e8ff;color:#6d28d9;padding:2px 7px;border-radius:999px;font-weight:700;">✅ Sent: ${sentTotal}</span>`);
@@ -6180,23 +6261,23 @@ Outdoor version : 2326
     const listEl = document.getElementById('waEmailBinList');
     if (!badge || !listEl) return;
 
-    const rawArr = Array.isArray(items) ? items.slice() : [];
-    // Requirement 1: Always sort cleanly by selected mode (default: Date Newest First)
-    rawArr.sort((a, b) => {
-      if (_waBinSortMode === 'date_asc') return getItemTimestampMs(a) - getItemTimestampMs(b);
-      if (_waBinSortMode === 'saving_desc') {
-        const sa = Number((a && a.costAnalysis && a.costAnalysis.totalSavingBdt) || 0);
-        const sb = Number((b && b.costAnalysis && b.costAnalysis.totalSavingBdt) || 0);
-        if (sb !== sa) return sb - sa;
-      }
-      return getItemTimestampMs(b) - getItemTimestampMs(a);
-    });
+    const allStored = Array.isArray(items) ? items : [];
+    // Strictly filter & sort by the active Date/Time range, selected Group(s), and Sort dropdown
+    const rawArr = getFilteredWaBinItems(allStored);
+    const range = getActiveWaBinFilterRange();
 
     const count = rawArr.length;
-    badge.textContent = `${count} Pending`;
+    badge.textContent = range.activeDateFilter && allStored.length !== count
+      ? `${count} / ${allStored.length} Pending`
+      : `${count} Pending`;
     badge.style.background = count > 0 ? '#d97706' : '#64748b';
-    renderWaBinSummaryStrip();
-    renderMonthlyCostSavingSummary(rawArr);
+    badge.title = range.activeDateFilter
+      ? `Showing ${count} message(s) between ${range.startDate} ${range.startTime} and ${range.endDate} ${range.endTime} (out of ${allStored.length} total stored)`
+      : `Showing all ${count} stored pending message(s)`;
+
+    updatePresetButtonStyles();
+    renderWaBinSummaryStrip(rawArr);
+    renderMonthlyCostSavingSummary(allStored);
     applyVerifierTopicPermissions();
 
     if (!hasVerifierTopic('wa_observations')) {
@@ -6206,8 +6287,13 @@ Outdoor version : 2326
     }
 
     if (count === 0) {
-      listEl.style.display = 'none';
-      listEl.innerHTML = '';
+      if (allStored.length > 0 && range.activeDateFilter) {
+        listEl.style.display = 'flex';
+        listEl.innerHTML = `<div style="padding:12px 14px; background:#f8fafc; border:1px dashed #94a3b8; border-radius:8px; font-size:12px; color:#475569; text-align:center;">No saved FG messages in <strong>${escapeHtml(range.startDate)} ${escapeHtml(range.startTime)} → ${escapeHtml(range.endDate)} ${escapeHtml(range.endTime)}</strong> (${allStored.length} total in other dates). Click <strong>Fetch Messages</strong> to scan WhatsApp or <strong>All</strong> to view all saved messages.</div>`;
+      } else {
+        listEl.style.display = 'none';
+        listEl.innerHTML = '';
+      }
       return;
     }
 
@@ -6441,14 +6527,15 @@ Outdoor version : 2326
 
   async function createAllOutlookDrafts() {
     if (_waBulkDraftRunning) return;
-    if (!_waEmailBinItems.length) {
-      showWaBinProgress('⚠️ No FG messages in the bin yet. Click "Fetch Messages" first!', 'warn');
+    const scopedItems = getFilteredWaBinItems(_waEmailBinItems);
+    if (!scopedItems.length) {
+      showWaBinProgress('⚠️ No FG messages in the selected Date/Time range. Adjust range or click "Fetch Messages"!', 'warn');
       return;
     }
-    const candidates = _waEmailBinItems.filter(x => x && !x.draftCreated);
-    const skippedAlready = _waEmailBinItems.length - candidates.length;
+    const candidates = scopedItems.filter(x => x && !x.draftCreated);
+    const skippedAlready = scopedItems.length - candidates.length;
     if (!candidates.length) {
-      showWaBinProgress(`🛡️ Duplicate Control: All ${_waEmailBinItems.length} message(s) already have Outlook Drafts!`, 'warn');
+      showWaBinProgress(`🛡️ Duplicate Control: All ${scopedItems.length} message(s) in this range already have Outlook Drafts!`, 'warn');
       return;
     }
 
@@ -6849,8 +6936,4 @@ Outdoor version : 2326
   // Boot
   // -------------------------------------------------------------
   if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init);
-  } else {
-    init();
-  }
-})();
+    
