@@ -3797,22 +3797,27 @@
                 </div>
               </div>
 
+              <!-- Data Source Badge & Deleted Items History Bar (Floor Deviation Table) -->
+              <div id="floorDeletedHistoryBar" style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; margin-bottom: 8px; padding: 6px 10px; border-radius: 7px; background: #f8fafc; border: 1px solid #cbd5e1; font-size: 11.5px;"></div>
+              <div id="floorDeletedHistoryPanel" style="display: none; margin-bottom: 8px; padding: 8px 10px; border-radius: 7px; background: #fffbeb; border: 1.5px solid #fcd34d; max-height: 200px; overflow-y: auto;"></div>
+
               <!-- Deviation Table -->
               <div class="floor-report-table-wrap" style="max-height: 420px; overflow-y: auto; overflow-x: hidden;">
                 <table class="bom-table" id="floorReportTable">
                   <thead>
                     <tr>
                       <th class="center-cell" style="width: 3.5%;">SL</th>
-                      <th class="center-cell" style="width: 8.5%;">Status</th>
-                      <th class="center-cell" style="width: 10.5%; color: #1e40af;">🧩 RM Group</th>
-                      <th class="center-cell" style="width: 8%;">RM Code</th>
-                      <th style="width: 28.5%;">RM Name / Description</th>
+                      <th class="center-cell" style="width: 8%;">Status</th>
+                      <th class="center-cell" style="width: 10%; color: #1e40af;">🧩 RM Group</th>
+                      <th class="center-cell" style="width: 7.5%;">RM Code</th>
+                      <th style="width: 25%;">RM Name / Description</th>
                       <th class="center-cell" style="width: 4.5%;">UOM</th>
-                      <th class="num-cell" style="width: 7%;">BOM Qty</th>
-                      <th class="num-cell" style="width: 7.5%; background: #fef3c7; color: #92400e;">Physical Qty</th>
-                      <th class="num-cell" style="width: 6.5%;">Δ Qty</th>
-                      <th class="num-cell" style="width: 7.5%;">Price (৳)</th>
-                      <th class="num-cell" style="width: 8.5%;">Cost Dev (৳)</th>
+                      <th class="num-cell" style="width: 6.5%;">BOM Qty</th>
+                      <th class="num-cell" style="width: 7%; background: #fef3c7; color: #92400e;">Physical Qty</th>
+                      <th class="num-cell" style="width: 6%;">Δ Qty</th>
+                      <th class="num-cell" style="width: 7%;">Price (৳)</th>
+                      <th class="num-cell" style="width: 8%;">Cost Dev (৳)</th>
+                      <th class="center-cell" style="width: 7%; color: #b91c1c;">Remove</th>
                     </tr>
                   </thead>
                   <tbody id="floorReportTableBody"></tbody>
@@ -4626,10 +4631,16 @@
 
         <!-- Email Body Outlook Container -->
         <div style="border: 1px solid #cbd5e1; border-radius: 8px; overflow: hidden; background: #ffffff;">
-          <div style="background: #f1f5f9; padding: 6px 12px; border-bottom: 1px solid #e2e8f0; font-size: 11px; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.5px; display: flex; justify-content: space-between; align-items: center;">
-            <span>Outlook Email Body Preview (With Deviation & Costing Columns)</span>
-            <span style="font-size: 10.5px; color: #16a34a; font-weight: 600;">● Rich Text HTML</span>
+          <div style="background: #f1f5f9; padding: 7px 12px; border-bottom: 1px solid #e2e8f0; font-size: 11px; font-weight: 700; color: #475569; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
+            <span style="text-transform: uppercase; letter-spacing: 0.4px;">Final Email Preview — Edit Rows or Remove Before Sending</span>
+            <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <span id="riLatestBomSourceBadge" style="font-size: 10.5px; color: #0369a1; background: #e0f2fe; border: 1px solid #bae6fd; padding: 2px 8px; border-radius: 999px; font-weight: 700;">📂 Latest Active BOM</span>
+              <button type="button" id="btnRiToggleEditMode" style="font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 5px; border: 1px solid #0284c7; background: #ffffff; color: #0284c7; cursor: pointer;">✏️ Edit Values</button>
+              <button type="button" id="btnRiDeletedHistoryToggle" style="display: none; font-size: 10.5px; font-weight: 700; padding: 2px 8px; border-radius: 5px; border: 1px solid #d97706; background: #fef3c7; color: #92400e; cursor: pointer;">↩ Deleted History (0)</button>
+              <span style="font-size: 10.5px; color: #16a34a; font-weight: 600;">● Rich Text HTML</span>
+            </div>
           </div>
+          <div id="riDeletedHistoryPanel" style="display: none; padding: 10px 14px; background: #fffbeb; border-bottom: 1.5px solid #fcd34d; max-height: 220px; overflow-y: auto;"></div>
           <div id="riEmailPreviewContainer" style="padding: 20px; font-family: Calibri, Arial, sans-serif; font-size: 13.5px; color: #000000; line-height: 1.5; background: #ffffff;">
             <!-- Live dynamic email content rendered here -->
           </div>
@@ -4750,7 +4761,7 @@
   <script src="boms_manifest.js?v=20261213_172634"></script>
   <script src="bom_cache.js?v=20261117_02"></script>
   <script src="rm_group_mapping.js?v=20261028_09"></script>
-  <script src="bom_verifier.js?v=20261220_04"></script>
+  <script src="bom_verifier.js?v=20261220_05"></script>
   <script src="product_bom_analyzer.js?v=20261117_02"></script>
   <script src="monthly_bom_notifier.js?v=20261213_01"></script>
   <script src="system_version.js?v=20261209_04"></script>
