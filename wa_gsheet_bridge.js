@@ -1438,6 +1438,50 @@ function handleRequest_(body) {
     });
   }
 
+  async function markDraftedInEmailBin(id, fgCode, contentHash, draftSubject) {
+    return await apiCall('/api/wa-email-bin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({
+        action: 'mark_drafted',
+        id: id || '',
+        fgCode: fgCode || '',
+        contentHash: contentHash || '',
+        draftSubject: draftSubject || ''
+      })
+    });
+  }
+
+  async function scanWaMessages(groupIds, startTs, endTs) {
+    return await apiCall('/api/wa-scan-messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({
+        groupIds: Array.isArray(groupIds) ? groupIds : [],
+        startTs: Number(startTs) || 0,
+        endTs: Number(endTs) || 0
+      }),
+      timeoutMs: 65000
+    });
+  }
+
+  async function saveGroupIdsConfig(groupIds, firstGroupName) {
+    return await apiCall('/api/gsheet-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({
+        whatsappGroupIds: Array.isArray(groupIds) ? groupIds : [],
+        whatsappGroupId: (Array.isArray(groupIds) && groupIds.length === 1) ? groupIds[0] : '',
+        whatsappGroupName: firstGroupName || '',
+        whatsappEnabled: true
+      })
+    });
+  }
+
+  async function getWaStatusSnapshot() {
+    return await apiCall('/api/wa-status');
+  }
+
   window.WaltonGsheetBridge = {
     openModal,
     closeModal,
@@ -1451,6 +1495,11 @@ function handleRequest_(body) {
     showWaNotificationToast,
     fetchEmailBin,
     completeEmailBinItem,
-    dismissEmailBinItem
+    dismissEmailBinItem,
+    markDraftedInEmailBin,
+    scanWaMessages,
+    saveGroupIdsConfig,
+    getWaStatusSnapshot,
+    apiCall
   };
 })(window);
