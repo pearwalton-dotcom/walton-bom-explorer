@@ -787,7 +787,7 @@ function handleRequest_(body) {
       if (_lastWaStatus === 'connected') {
         if (!confirm(`Log out from "${_lastWaUser}" WhatsApp? After logging out, any new user can scan QR to log in.`)) return;
         controlWa('logout');
-      } else if (_lastWaStatus === 'qr_ready') {
+      } else if (_lastWaStatus === 'qr_ready' || _lastWaStatus === 'starting' || _lastWaStatus === 'logged_out') {
         controlWa('refresh_qr');
       } else {
         controlWa('logout');
@@ -1251,6 +1251,7 @@ function handleRequest_(body) {
   }
 
   async function controlWa(action) {
+    requestBrowserNotificationPermission();
     const badge = document.getElementById('waStatusBadge');
     const liveText = document.getElementById('waLiveStatusText');
     const callerEmail = (window.RBAC && window.RBAC.getUserEmail) ? window.RBAC.getUserEmail() : '';
@@ -1277,13 +1278,14 @@ function handleRequest_(body) {
         timeoutMs: 8000
       });
       if (res && res.ok === false && res.error) {
-        showWaNotificationToast('WhatsApp Locked', res.error, 'warn');
+        showWaNotificationToast('WhatsApp Locked', res.error, 'warn', 9000);
         refreshWaStatus();
         return;
       }
-      setTimeout(refreshWaStatus, 350);
-      setTimeout(refreshWaStatus, 1100);
-      setTimeout(refreshWaStatus, 2200);
+      adjustModalPollRate('starting');
+      setTimeout(refreshWaStatus, 250);
+      setTimeout(refreshWaStatus, 800);
+      setTimeout(refreshWaStatus, 1600);
     } catch (e) {
       const isRemoteHttps = window.location && window.location.protocol === 'https:' && !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname || '');
       const extraHint = isRemoteHttps
@@ -1356,7 +1358,10 @@ function handleRequest_(body) {
   }
 
   async function openModal() {
+    ensureWaStylesInjected();
     ensureModalInjected();
+    requestBrowserNotificationPermission();
+    _modalIsOpen = true;
     const modal = document.getElementById('waGsheetModal');
     modal.style.display = 'flex';
 
@@ -1383,30 +1388,26 @@ function handleRequest_(body) {
     } catch (e) {}
 
     refreshWaStatus();
-    if (_qrPollTimer) clearInterval(_qrPollTimer);
-    _qrPollTimer = setInterval(refreshWaStatus, 1200);
+    adjustModalPollRate(_lastWaStatus || 'starting');
   }
 
   function closeModal() {
+    _modalIsOpen = false;
     const modal = document.getElementById('waGsheetModal');
     if (modal) modal.style.display = 'none';
     if (_qrPollTimer) {
       clearInterval(_qrPollTimer);
       _qrPollTimer = null;
+      _qrPollIntervalMs = 0;
     }
+    adjustBgPollRate(_lastWaStatus);
   }
 
   function startBackgroundStatusWatcher() {
-    if (_bgWatchTimer) clearInterval(_bgWatchTimer);
+    ensureWaStylesInjected();
     // Initial check after dashboard finishes painting
-    setTimeout(() => { refreshWaStatus(); }, 800);
-    _bgWatchTimer = setInterval(() => {
-      if (_qrPollTimer) return; // Modal already polls fast at 1200ms
-      const inTransition = ['qr_ready', 'authenticating', 'loading', 'starting'].includes(_lastWaStatus);
-      if (inTransition || !_lastWaStatus) {
-        refreshWaStatus();
-      }
-    }, 2500);
+    setTimeout(() => { refreshWaStatus(); }, 500);
+    adjustBgPollRate(_lastWaStatus || 'starting');
   }
 
   if (typeof document !== 'undefined') {
