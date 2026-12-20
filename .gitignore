@@ -1,6 +1,7 @@
 # Sensitive config & credentials (NEVER upload)
 ebs_config.json
 rbac_config.json
+rbac_audit_log.json
 gdrive_config.json
 last_sync.json
 last_active_sync.json
