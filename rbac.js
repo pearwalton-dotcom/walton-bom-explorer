@@ -651,6 +651,203 @@
 
       await this.refreshOwnersList();
       await this.refreshPendingRequestsList();
+      await this.refreshTopicUsersList();
+    },
+
+    buildGuestShareUrl: function() {
+      try {
+        const base = window.location.origin + window.location.pathname;
+        return `${base}?mode=guest`;
+      } catch (e) {
+        return 'http://localhost:8080/?mode=guest';
+      }
+    },
+
+    copyGuestShareLink: async function() {
+      const url = this.buildGuestShareUrl();
+      const inp = document.getElementById('rbacGuestShareUrlInput');
+      if (inp) inp.value = url;
+      try {
+        await navigator.clipboard.writeText(url);
+        if (typeof showToast === 'function') showToast('🔗 Shareable Guest Mode Link copied! New users start in Guest Mode until approved.');
+      } catch (e) {
+        prompt('Copy Shareable Guest Link:', url);
+      }
+    },
+
+    previewGuestMode: function() {
+      try { localStorage.setItem(STORAGE_GUEST_PREVIEW_KEY, '1'); } catch (e) {}
+      this.currentUser = {
+        email: 'guest@waltonbd.com',
+        name: 'Guest Viewer',
+        avatarUrl: '',
+        role: 'guest',
+        isOwner: false,
+        isGuest: true,
+        allowedTopics: ['observation']
+      };
+      this.isGuest = true;
+      this.allowedTopics = ['observation'];
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.currentUser));
+      this.closeOwnerManagementModal();
+      this.applyPermissions();
+      if (typeof showToast === 'function') showToast('👤 Previewing Guest Mode (Observation Dashboard only). Click "Return to Owner" anytime.');
+    },
+
+    exitGuestPreview: function() {
+      try { localStorage.removeItem(STORAGE_GUEST_PREVIEW_KEY); } catch (e) {}
+      this.currentUser = {
+        email: 'pearul54636@gmail.com',
+        name: 'Pear (You)',
+        avatarUrl: '',
+        role: 'owner',
+        isOwner: true,
+        isGuest: false,
+        allowedTopics: (this.topicCatalog || TOPIC_CATALOG).map(t => t.id)
+      };
+      this.isGuest = false;
+      this.allowedTopics = this.currentUser.allowedTopics;
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(this.currentUser));
+      this.applyPermissions();
+      if (typeof showToast === 'function') showToast('👑 Returned to Owner Mode! All topics unlocked.');
+    },
+
+    refreshTopicUsersList: async function() {
+      const tbody = document.getElementById('topicUsersTbody');
+      const chkHost = document.getElementById('rbacTopicCheckboxList');
+      const shareInp = document.getElementById('rbacGuestShareUrlInput');
+      if (shareInp) shareInp.value = this.buildGuestShareUrl();
+
+      if (chkHost && !chkHost.dataset.initialized) {
+        chkHost.dataset.initialized = '1';
+        chkHost.innerHTML = (this.topicCatalog || TOPIC_CATALOG).map(t => `
+          <label style="display:inline-flex; align-items:center; gap:5px; padding:4px 8px; border-radius:6px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.14); font-size:11.5px; color:#e2e8f0; cursor:${t.isDefault ? 'default' : 'pointer'};">
+            <input type="checkbox" class="rbac-topic-chk" value="${t.id}" ${t.isDefault ? 'checked disabled' : ''} />
+            <span>${t.icon} ${this.escapeHtml(t.label)}</span>
+          </label>
+        `).join('');
+      }
+
+      if (!tbody) return;
+      try {
+        const res = await fetch(this.getApiUrl('/api/rbac/user-permissions'), {
+          headers: { 'X-User-Email': this.getUserEmail() }
+        });
+        if (!res.ok) {
+          tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:12px; color:#f87171;">Only authorized Owners can manage user permissions.</td></tr>';
+          return;
+        }
+        const data = await res.json();
+        if (Array.isArray(data.topicCatalog) && data.topicCatalog.length > 0) this.topicCatalog = data.topicCatalog;
+        const users = Array.isArray(data.users) ? data.users : [];
+        this.topicUsers = users;
+
+        if (!users.length) {
+          tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:12px; color:#94a3b8;">No topic-restricted users added yet. All unapproved visitors are automatically in Guest Mode.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = users.map(u => {
+          const topics = Array.isArray(u.allowedTopics) && u.allowedTopics.length ? u.allowedTopics : ['observation'];
+          const chips = topics.map(tid => {
+            const meta = (this.topicCatalog || TOPIC_CATALOG).find(x => x.id === tid);
+            return `<span style="display:inline-block; background:rgba(2,132,199,0.22); border:1px solid rgba(56,189,248,0.4); color:#bae6fd; padding:1px 7px; border-radius:999px; font-size:10.5px; margin:2px 2px 0 0;">${meta ? meta.icon + ' ' + this.escapeHtml(meta.label) : this.escapeHtml(tid)}</span>`;
+          }).join('');
+          const safeEmail = this.escapeHtml(u.email);
+          return `
+            <tr>
+              <td><strong>${safeEmail}</strong><br/><span style="font-size:11px; color:#94a3b8;">${this.escapeHtml(u.name || '')}</span></td>
+              <td><span style="font-size:10.5px; font-weight:700; padding:2px 7px; border-radius:999px; background:${u.status === 'guest' ? 'rgba(100,116,139,0.35)' : 'rgba(22,163,74,0.25)'}; color:${u.status === 'guest' ? '#cbd5e1' : '#86efac'};">${u.status === 'guest' ? 'GUEST' : 'APPROVED'}</span></td>
+              <td>${chips}</td>
+              <td>
+                <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                  <button type="button" onclick="window.RBAC.editUserTopicPermissions('${safeEmail}')" style="background:#0284c7; color:#fff; border:none; padding:4px 8px; border-radius:5px; font-size:11px; font-weight:700; cursor:pointer;">Edit Topics</button>
+                  <button type="button" onclick="window.RBAC.revokeUserTopicPermissions('${safeEmail}')" style="background:rgba(239,68,68,0.2); color:#fca5a5; border:1px solid rgba(239,68,68,0.45); padding:4px 8px; border-radius:5px; font-size:11px; font-weight:700; cursor:pointer;">Revoke</button>
+                </div>
+              </td>
+            </tr>
+          `;
+        }).join('');
+      } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="4" style="text-align:center; padding:12px; color:#94a3b8;">Local server required to load topic permissions.</td></tr>';
+      }
+    },
+
+    editUserTopicPermissions: function(email) {
+      const clean = String(email || '').trim().toLowerCase();
+      const u = (this.topicUsers || []).find(x => (x.email || '').toLowerCase() === clean);
+      const emailInp = document.getElementById('permUserEmail');
+      const nameInp = document.getElementById('permUserName');
+      if (emailInp) emailInp.value = clean;
+      if (nameInp) nameInp.value = (u && u.name) || '';
+      const topics = (u && Array.isArray(u.allowedTopics)) ? u.allowedTopics : ['observation'];
+      document.querySelectorAll('.rbac-topic-chk').forEach(chk => {
+        chk.checked = (chk.value === 'observation') || topics.includes(chk.value);
+      });
+      if (emailInp) emailInp.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    },
+
+    saveUserTopicPermissions: async function() {
+      const emailInp = document.getElementById('permUserEmail');
+      const nameInp = document.getElementById('permUserName');
+      const email = emailInp ? emailInp.value.trim().toLowerCase() : '';
+      const name = nameInp ? nameInp.value.trim() : '';
+      if (!email || !email.includes('@')) {
+        alert('Please enter a valid user Gmail address.');
+        if (emailInp) emailInp.focus();
+        return;
+      }
+      const allowedTopics = ['observation'];
+      document.querySelectorAll('.rbac-topic-chk').forEach(chk => {
+        if (chk.checked && !allowedTopics.includes(chk.value)) allowedTopics.push(chk.value);
+      });
+      try {
+        const res = await fetch(this.getApiUrl('/api/rbac/user-permissions'), {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-User-Email': this.getUserEmail()
+          },
+          body: JSON.stringify({ email, name, allowedTopics, status: 'approved' })
+        });
+        const data = await res.json();
+        if (!res.ok || data.status === 'error') {
+          alert(data.message || 'Permission denied: Owner access required.');
+          return;
+        }
+        if (typeof showToast === 'function') showToast(`✅ Saved ${allowedTopics.length} topic(s) for ${email}!`);
+        if (emailInp) emailInp.value = '';
+        if (nameInp) nameInp.value = '';
+        document.querySelectorAll('.rbac-topic-chk').forEach(chk => {
+          chk.checked = (chk.value === 'observation');
+        });
+        await this.refreshTopicUsersList();
+      } catch (e) {
+        alert('Failed to save permissions: ' + e.message);
+      }
+    },
+
+    revokeUserTopicPermissions: async function(email) {
+      if (!confirm(`Revoke all extra topics for ${email} and move them back to Guest Mode?`)) return;
+      try {
+        const res = await fetch(this.getApiUrl('/api/rbac/user-permissions'), {
+          method: 'DELETE',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-User-Email': this.getUserEmail()
+          },
+          body: JSON.stringify({ email })
+        });
+        const data = await res.json();
+        if (!res.ok || data.status === 'error') {
+          alert(data.message || 'Permission denied.');
+          return;
+        }
+        if (typeof showToast === 'function') showToast(`🚫 Revoked ${email} back to Guest Mode.`);
+        await this.refreshTopicUsersList();
+      } catch (e) {
+        alert('Failed to revoke: ' + e.message);
+      }
     },
 
     closeOwnerManagementModal: function() {
@@ -1208,14 +1405,17 @@
     },
 
     logoutToViewer: function() {
-      this.currentUser = { email: 'viewer@gmail.com', name: 'Guest Viewer', avatarUrl: '', role: 'viewer', isOwner: false };
+      try { localStorage.setItem(STORAGE_GUEST_PREVIEW_KEY, '1'); } catch (e) {}
+      this.currentUser = { email: 'guest@waltonbd.com', name: 'Guest Viewer', avatarUrl: '', role: 'guest', isOwner: false, isGuest: true, allowedTopics: ['observation'] };
+      this.isGuest = true;
+      this.allowedTopics = ['observation'];
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.currentUser));
       this.applyPermissions();
       this.closeLoginSwitchModal();
       this.closeOwnerManagementModal();
       this.sendPresenceHeartbeat(true).catch(() => {});
       if (typeof showToast === 'function') {
-        showToast('Switched to default Viewer role.');
+        showToast('👤 Switched to Guest Mode (Observation Dashboard only).');
       }
     }
   };

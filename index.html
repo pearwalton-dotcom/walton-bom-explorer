@@ -60,7 +60,7 @@
       <div class="main-bar-brand-pill" title="Walton BOM Intelligence & Verification System">
         <span class="main-bar-brand-dot"></span>
         <span class="main-bar-brand-name">WALTON BOM INTELLIGENCE</span>
-        <span id="systemBuildBadge" class="dynamic-version-serial">v8.0</span>
+        <span id="systemBuildBadge" class="dynamic-version-serial">v8.1</span>
       </div>
 
       <!-- Live Active Dashboard Viewers & Operators Bar -->
@@ -1480,7 +1480,7 @@
   <script src="bom_data.js?v=20261206_03"></script>
   <script src="rm_where_used_data.js?v=20261207_06"></script>
   <script src="ebs_daily_bom_data.js?v=20260926_01"></script>
-  <script src="rbac.js?v=20261209_08"></script>
+  <script src="rbac.js?v=20261220_01"></script>
   <script src="app.js?v=20261208_04"></script>
   <script src="page2_daily_tracking.js?v=20261121_01"></script>
   <script src="monthly_bom_notifier.js?v=20261213_01"></script>
@@ -2183,13 +2183,63 @@
           </div>
         </div>
 
+        <!-- Section 4: Topic-wise User Access Control & Shareable Guest Link -->
+        <div style="border-top: 1px solid rgba(255,255,255,0.1); padding-top: 16px; margin-top: 18px;">
+          <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
+            <div style="font-size: 14px; font-weight: 700; color: #38bdf8; display: flex; align-items: center; gap: 8px;">
+              <span>🔐</span>
+              <span>Topic-wise User Access Control &amp; Guest Mode</span>
+            </div>
+            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+              <button type="button" onclick="window.RBAC.previewGuestMode()"
+                style="background: rgba(56,189,248,0.16); border: 1px solid rgba(56,189,248,0.45); color: #7dd3fc; padding: 4px 10px; border-radius: 5px; font-size: 11px; font-weight: 700; cursor: pointer;">
+                👤 Preview Guest Mode
+              </button>
+              <button type="button" onclick="window.RBAC.copyGuestShareLink()"
+                style="background: #0284c7; border: none; color: #ffffff; padding: 4px 10px; border-radius: 5px; font-size: 11px; font-weight: 700; cursor: pointer;">
+                🔗 Copy Guest Share Link
+              </button>
+            </div>
+          </div>
+          <p style="font-size: 11.5px; color: #94a3b8; margin: 5px 0 8px;">
+            নতুন User এই লিংক দিয়ে প্রবেশ করলে <strong>Guest Mode</strong>-এ শুধু <strong>BOM Observation Dashboard</strong> দেখতে পাবে। Owner নিচে Topic সিলেক্ট করে Access দিতে, পরিবর্তন বা বাতিল করতে পারবেন।
+          </p>
+          <div style="display: flex; gap: 8px; margin-bottom: 10px; flex-wrap: wrap;">
+            <input type="text" id="rbacGuestShareUrlInput" readonly class="req-form-input" style="flex: 1; min-width: 240px; font-size: 11.5px; color: #7dd3fc;" />
+            <button type="button" onclick="window.RBAC.copyGuestShareLink()" style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.2); color: #e2e8f0; padding: 6px 12px; border-radius: 6px; font-size: 11.5px; font-weight: 700; cursor: pointer;">📋 Copy</button>
+          </div>
+          <div style="background: rgba(15,23,42,0.55); border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 10px; margin-bottom: 10px;">
+            <div style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 8px;">
+              <input type="email" id="permUserEmail" class="req-form-input" placeholder="user@gmail.com" style="flex: 2; min-width: 200px;" />
+              <input type="text" id="permUserName" class="req-form-input" placeholder="Name / Department" style="flex: 1.5; min-width: 150px;" />
+              <button type="button" onclick="window.RBAC.saveUserTopicPermissions()" style="background: linear-gradient(135deg,#16a34a 0%,#15803d 100%); color: #fff; border: none; padding: 7px 14px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer; white-space: nowrap;">✓ Grant / Update Topics</button>
+            </div>
+            <div id="rbacTopicCheckboxList" style="display: flex; flex-wrap: wrap; gap: 6px;"></div>
+          </div>
+          <div class="rbac-table-wrap">
+            <table class="rbac-table">
+              <thead>
+                <tr>
+                  <th>User Gmail / Name</th>
+                  <th>Status</th>
+                  <th>Allowed Topics</th>
+                  <th>Action</th>
+                </tr>
+              </thead>
+              <tbody id="topicUsersTbody">
+                <tr><td colspan="4" style="text-align: center; padding: 12px; color: #94a3b8;">Loading users...</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
       </div>
       <div class="share-modal-footer">
         <button type="button" onclick="window.RBAC.closeOwnerManagementModal(); window.RBAC.openLoginSwitchModal();"
           style="background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%); border: none; color: #ffffff; padding: 6px 14px; font-size: 12px; font-weight: 700; cursor: pointer; border-radius: 6px;">📷 Edit Profile / Photo / Switch Gmail</button>
         <button type="button" onclick="window.RBAC.logoutToViewer()"
           style="background: transparent; border: 1px solid rgba(248, 113, 113, 0.4); color: #f87171; padding: 6px 14px; font-size: 12px; cursor: pointer; border-radius: 6px;">Switch
-          to Viewer Mode</button>
+          to Guest Mode</button>
         <button type="button" onclick="window.RBAC.closeOwnerManagementModal()"
           style="background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #cbd5e1; padding: 6px 18px; font-size: 12px; cursor: pointer; border-radius: 6px; font-weight: 600;">Done</button>
       </div>
