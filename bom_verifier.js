@@ -5654,6 +5654,205 @@ Outdoor version : 2326
   let _lastWaBinSig = '';
   let _waLastScanStats = null;
   let _waBulkDraftRunning = false;
+  let _waBinSortMode = 'date_desc';
+  let _waSelectedCostMonth = '';
+  let _waVerifierPerm = { isOwner: true, isGuest: false, allowedTopics: ['observation', 'monthly_cost_saving', 'wa_observations', 'modification', 'cross_verification', 'page2_tracking', 'exports_sync'] };
+
+  function hasVerifierTopic(topicId) {
+    if (_waVerifierPerm.isOwner) return true;
+    const t = String(topicId || '').trim().toLowerCase();
+    if (!t || t === 'observation') return true;
+    return Array.isArray(_waVerifierPerm.allowedTopics) && _waVerifierPerm.allowedTopics.includes(t);
+  }
+
+  function applyVerifierTopicPermissions() {
+    // Sync from parent window RBAC if embedded inside index.html iframe
+    try {
+      const pRbac = (window.parent && window.parent !== window && window.parent.RBAC) ? window.parent.RBAC : window.RBAC;
+      if (pRbac && pRbac.initialized) {
+        _waVerifierPerm = {
+          isOwner: Boolean(pRbac.isOwner && pRbac.isOwner()),
+          isGuest: Boolean(pRbac.isGuestMode && pRbac.isGuestMode()),
+          allowedTopics: Array.isArray(pRbac.allowedTopics) ? [...pRbac.allowedTopics] : ['observation']
+        };
+      }
+    } catch (e) {}
+
+    const canCost = hasVerifierTopic('monthly_cost_saving');
+    const canWaObs = hasVerifierTopic('wa_observations');
+    const canExport = hasVerifierTopic('exports_sync');
+
+    const costCard = document.getElementById('waMonthlyCostSavingCard');
+    const listEl = document.getElementById('waEmailBinList');
+    const restNotice = document.getElementById('waBinRestrictedNotice');
+    const btnFetch = document.getElementById('btnWaBinFetchMessages');
+    const btnDrafts = document.getElementById('btnWaBinCreateAllDrafts');
+    const btnGrp = document.getElementById('btnWaBinGroupPicker');
+
+    if (costCard) costCard.style.display = canCost ? 'flex' : 'none';
+    if (btnFetch) btnFetch.style.display = canWaObs ? '' : 'none';
+    if (btnDrafts) btnDrafts.style.display = (canWaObs && canExport) ? '' : 'none';
+    if (btnGrp) btnGrp.style.display = canWaObs ? '' : 'none';
+
+    if (restNotice) {
+      if (!canWaObs && !canCost) {
+        restNotice.style.display = 'block';
+        restNotice.innerHTML = '🔒 <strong>Restricted Section (Guest Mode):</strong> You do not have permission to view WhatsApp Observation Messages or Monthly Cost Saving Summary. Please ask a Dashboard Owner to grant access.';
+      } else if (!canWaObs) {
+        restNotice.style.display = 'block';
+        restNotice.innerHTML = '🔒 <strong>WhatsApp Observation Messages:</strong> Access restricted by Owner. You can view the authorized Monthly Cost Saving Summary above.';
+      } else {
+        restNotice.style.display = 'none';
+      }
+    }
+    if (listEl && !canWaObs) {
+      listEl.style.display = 'none';
+    }
+  }
+
+  function getItemTimestampMs(it) {
+    if (!it) return 0;
+    if (it.timestampSec && !isNaN(Number(it.timestampSec))) return Number(it.timestampSec) * 1000;
+    if (it.receivedAt) {
+      const p = Date.parse(it.receivedAt);
+      if (!isNaN(p)) return p;
+    }
+    if (it.observationDate) {
+      const m = String(it.observationDate).match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+      if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).getTime();
+    }
+    return 0;
+  }
+
+  function getItemMonthInfo(it) {
+    const ms = getItemTimestampMs(it);
+    const dt = ms > 0 ? new Date(ms) : new Date();
+    const key = (it.costAnalysis && it.costAnalysis.monthKey) || `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const label = (it.costAnalysis && it.costAnalysis.monthLabel) || `${months[dt.getMonth()]} ${dt.getFullYear()}`;
+    return { key, label };
+  }
+
+  function formatBdt(val) {
+    const n = Number(val) || 0;
+    return `৳${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  }
+
+  function formatDateHeading(it) {
+    const ms = getItemTimestampMs(it);
+    if (!ms) return it.observationDate || 'Unknown Date';
+    const d = new Date(ms);
+    return d.toLocaleDateString('en-GB', { weekday: 'short', day: '2-digit', month: 'short', year: 'numeric' });
+  }
+
+  function renderMonthlyCostSavingSummary(items) {
+    const card = document.getElementById('waMonthlyCostSavingCard');
+    const selMonth = document.getElementById('waCostMonthSelect');
+    const pillSave = document.getElementById('waCostTotalSavingPill');
+    const pillInc = document.getElementById('waCostTotalIncreasePill');
+    const pillNet = document.getElementById('waCostNetPill');
+    const pillCnt = document.getElementById('waCostObsCountPill');
+    const detailsWrap = document.getElementById('waCostSavingDetailsWrap');
+    if (!card || !selMonth) return;
+
+    const arr = Array.isArray(items) ? items : [];
+    const monthMap = new Map();
+    arr.forEach(it => {
+      const m = getItemMonthInfo(it);
+      if (!monthMap.has(m.key)) monthMap.set(m.key, m.label);
+    });
+    const now = new Date();
+    const curKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    if (!monthMap.has(curKey)) monthMap.set(curKey, `${months[now.getMonth()]} ${now.getFullYear()}`);
+
+    const sortedKeys = [...monthMap.keys()].sort((a, b) => b.localeCompare(a));
+    if (!_waSelectedCostMonth || !monthMap.has(_waSelectedCostMonth)) {
+      _waSelectedCostMonth = sortedKeys.includes(curKey) ? curKey : sortedKeys[0];
+    }
+
+    const optSig = sortedKeys.join('|');
+    if (selMonth.dataset.sig !== optSig) {
+      selMonth.dataset.sig = optSig;
+      selMonth.innerHTML = sortedKeys.map(k => `<option value="${escapeHtml(k)}">${escapeHtml(monthMap.get(k))}</option>`).join('');
+    }
+    selMonth.value = _waSelectedCostMonth;
+
+    const monthItems = arr
+      .filter(it => getItemMonthInfo(it).key === _waSelectedCostMonth)
+      .sort((a, b) => getItemTimestampMs(b) - getItemTimestampMs(a));
+
+    let totalSave = 0;
+    let totalInc = 0;
+    let savingObsCount = 0;
+    monthItems.forEach(it => {
+      const ca = it.costAnalysis || {};
+      const sv = Number(ca.totalSavingBdt) || 0;
+      const ic = Number(ca.totalIncreaseBdt) || 0;
+      totalSave += sv;
+      totalInc += ic;
+      if (sv > 0.01) savingObsCount++;
+    });
+    const net = totalSave - totalInc;
+
+    if (pillSave) pillSave.textContent = `Saved: ${formatBdt(totalSave)}`;
+    if (pillInc) pillInc.textContent = `Increase: ${formatBdt(totalInc)}`;
+    if (pillNet) {
+      pillNet.textContent = `Net: ${net >= 0 ? '+' : ''}${formatBdt(net)}`;
+      pillNet.style.background = net >= 0 ? '#dcfce7' : '#fee2e2';
+      pillNet.style.color = net >= 0 ? '#15803d' : '#b91c1c';
+    }
+    if (pillCnt) pillCnt.textContent = `${savingObsCount} saving obs / ${monthItems.length} total`;
+
+    if (detailsWrap) {
+      if (!monthItems.length) {
+        detailsWrap.innerHTML = '<div style="font-size:11px; color:#64748b; padding:6px;">No observations recorded for this month yet.</div>';
+      } else {
+        const rowsHtml = monthItems.map(it => {
+          const ca = it.costAnalysis || {};
+          const sv = Number(ca.totalSavingBdt) || 0;
+          const ic = Number(ca.totalIncreaseBdt) || 0;
+          const nt = sv - ic;
+          const lineItems = Array.isArray(ca.items) ? ca.items : [];
+          const lineSummary = lineItems.length > 0
+            ? lineItems.map(li => {
+                const tag = li.impactBdt > 0.01
+                  ? `<span style="color:#15803d;font-weight:700;">-${formatBdt(li.impactBdt)}</span>`
+                  : (li.impactBdt < -0.01 ? `<span style="color:#b45309;font-weight:700;">+${formatBdt(Math.abs(li.impactBdt))}</span>` : '<span style="color:#64748b;">replace/0</span>');
+                return `<span>${escapeHtml(li.rmCode)} (${li.bomQty}→${li.physQty}) ${tag}</span>`;
+              }).join(' • ')
+            : '<span style="color:#94a3b8;">No qty change / Check completed</span>';
+          return `
+            <tr style="border-bottom:1px solid #d1fae5; background:${sv > 0.01 ? '#ffffff' : '#f8fafc'};">
+              <td style="padding:5px 7px; white-space:nowrap; font-size:11px;">${escapeHtml(it.observationDate || '')}</td>
+              <td style="padding:5px 7px; white-space:nowrap; font-weight:700; color:#0369a1; font-size:11px;">${escapeHtml(it.fgCode || '')}</td>
+              <td style="padding:5px 7px; font-size:11px; min-width:160px;">${escapeHtml(it.model || '')}</td>
+              <td style="padding:5px 7px; white-space:nowrap; text-align:right; font-weight:800; color:#15803d; font-size:11px;">${sv > 0 ? formatBdt(sv) : '-'}</td>
+              <td style="padding:5px 7px; white-space:nowrap; text-align:right; font-weight:700; color:#b45309; font-size:11px;">${ic > 0 ? formatBdt(ic) : '-'}</td>
+              <td style="padding:5px 7px; white-space:nowrap; text-align:right; font-weight:800; color:${nt >= 0 ? '#15803d' : '#b91c1c'}; font-size:11px;">${nt >= 0 ? '+' : ''}${formatBdt(nt)}</td>
+              <td style="padding:5px 7px; font-size:10.5px; color:#334155;">${lineSummary}</td>
+            </tr>
+          `;
+        }).join('');
+        detailsWrap.innerHTML = `
+          <table style="width:100%; border-collapse:collapse; font-family:Inter,Segoe UI,sans-serif;">
+            <thead>
+              <tr style="background:#d1fae5; color:#065f46; font-size:10.5px; text-align:left;">
+                <th style="padding:5px 7px;">Date</th>
+                <th style="padding:5px 7px;">FG Code</th>
+                <th style="padding:5px 7px;">Model</th>
+                <th style="padding:5px 7px; text-align:right;">Cost Saving</th>
+                <th style="padding:5px 7px; text-align:right;">Cost Increase</th>
+                <th style="padding:5px 7px; text-align:right;">Net Impact</th>
+                <th style="padding:5px 7px;">Item-wise Details (BOM Price Based)</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        `;
+      }
+    }
+  }
 
   const LS_WA_BIN_FILTER_KEY = 'walton_wa_bin_filters_v1';
 
@@ -5981,11 +6180,30 @@ Outdoor version : 2326
     const listEl = document.getElementById('waEmailBinList');
     if (!badge || !listEl) return;
 
-    const arr = Array.isArray(items) ? items : [];
-    const count = arr.length;
+    const rawArr = Array.isArray(items) ? items.slice() : [];
+    // Requirement 1: Always sort cleanly by selected mode (default: Date Newest First)
+    rawArr.sort((a, b) => {
+      if (_waBinSortMode === 'date_asc') return getItemTimestampMs(a) - getItemTimestampMs(b);
+      if (_waBinSortMode === 'saving_desc') {
+        const sa = Number((a && a.costAnalysis && a.costAnalysis.totalSavingBdt) || 0);
+        const sb = Number((b && b.costAnalysis && b.costAnalysis.totalSavingBdt) || 0);
+        if (sb !== sa) return sb - sa;
+      }
+      return getItemTimestampMs(b) - getItemTimestampMs(a);
+    });
+
+    const count = rawArr.length;
     badge.textContent = `${count} Pending`;
     badge.style.background = count > 0 ? '#d97706' : '#64748b';
     renderWaBinSummaryStrip();
+    renderMonthlyCostSavingSummary(rawArr);
+    applyVerifierTopicPermissions();
+
+    if (!hasVerifierTopic('wa_observations')) {
+      listEl.style.display = 'none';
+      listEl.innerHTML = '';
+      return;
+    }
 
     if (count === 0) {
       listEl.style.display = 'none';
@@ -5993,17 +6211,48 @@ Outdoor version : 2326
       return;
     }
 
+    const canExport = hasVerifierTopic('exports_sync');
+    const showCost = hasVerifierTopic('monthly_cost_saving');
+    const groupByDate = (_waBinSortMode === 'date_desc' || _waBinSortMode === 'date_asc');
+
+    // Pre-count items per date heading for clean divider labels
+    const dateCounts = new Map();
+    rawArr.forEach(it => {
+      const dh = formatDateHeading(it);
+      dateCounts.set(dh, (dateCounts.get(dh) || 0) + 1);
+    });
+
     listEl.style.display = 'flex';
-    listEl.innerHTML = arr.map((it, idx) => {
+    let lastHeading = '';
+    const htmlChunks = [];
+
+    rawArr.forEach((it, idx) => {
+      if (groupByDate) {
+        const heading = formatDateHeading(it);
+        if (heading !== lastHeading) {
+          lastHeading = heading;
+          const dc = dateCounts.get(heading) || 1;
+          htmlChunks.push(`
+            <div style="display:flex; align-items:center; justify-content:space-between; background:#e2e8f0; color:#0f172a; padding:4px 10px; border-radius:6px; font-size:11px; font-weight:800; margin-top:${idx === 0 ? '0' : '4px'};">
+              <span>📅 ${escapeHtml(heading)}</span>
+              <span style="background:#0f172a; color:#ffffff; padding:1px 7px; border-radius:999px; font-size:10px;">${dc} Observation${dc === 1 ? '' : 's'}</span>
+            </div>
+          `);
+        }
+      }
+
       const dtObj = it.receivedAt ? new Date(it.receivedAt) : null;
       const dateTimeStr = dtObj && !isNaN(dtObj.getTime())
-        ? `${dtObj.toLocaleDateString()} ${dtObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+        ? `${dtObj.toLocaleDateString('en-GB')} ${dtObj.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
         : (it.observationDate || '');
       const subj = formatBinEmailSubjectPreview(it);
       const isActive = _activeEmailBinItemId && _activeEmailBinItemId === it.id;
       const isDrafted = Boolean(it.draftCreated);
+      const ca = it.costAnalysis || {};
+      const sv = Number(ca.totalSavingBdt) || 0;
+      const ic = Number(ca.totalIncreaseBdt) || 0;
       const previewLine = (it.summaryPreview || it.rawMessage || '').replace(/\s+/g, ' ').slice(0, 160);
-      return `
+      htmlChunks.push(`
         <div data-bin-id="${escapeHtml(it.id)}" style="background: ${isActive ? '#fffbeb' : (isDrafted ? '#f0fdf4' : '#ffffff')}; border: 1.5px solid ${isActive ? '#f59e0b' : (isDrafted ? '#86efac' : '#cbd5e1')}; border-radius: 8px; padding: 9px 12px; display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;">
           <div style="flex: 1; min-width: 240px;">
             <div style="display: flex; align-items: center; gap: 6px; flex-wrap: wrap;">
@@ -6012,6 +6261,8 @@ Outdoor version : 2326
               ${it.version ? `<span style="font-size: 10.5px; background: #e0f2fe; color: #0369a1; padding: 1px 6px; border-radius: 4px; font-weight: 700;">${escapeHtml(it.version)}</span>` : ''}
               ${it.groupName ? `<span style="font-size: 10.5px; background: #f1f5f9; color: #334155; padding: 1px 6px; border-radius: 4px; font-weight: 700;">👥 ${escapeHtml(it.groupName)}</span>` : ''}
               <span style="font-size: 10.5px; color: #64748b;">👤 ${escapeHtml(it.sender || 'Worker')} ${dateTimeStr ? '• ' + escapeHtml(dateTimeStr) : ''}</span>
+              ${(showCost && sv > 0.01) ? `<span style="font-size: 10.5px; background: #dcfce7; color: #15803d; padding: 1px 7px; border-radius: 999px; font-weight: 800;">💰 Save ${formatBdt(sv)}</span>` : ''}
+              ${(showCost && ic > 0.01) ? `<span style="font-size: 10.5px; background: #fef3c7; color: #b45309; padding: 1px 7px; border-radius: 999px; font-weight: 700;">⚠️ +${formatBdt(ic)}</span>` : ''}
               ${isDrafted ? `<span style="font-size: 10.5px; background: #dcfce7; color: #15803d; padding: 1px 7px; border-radius: 999px; font-weight: 800;">📝 Draft Saved</span>` : ''}
               ${it.sheetSynced ? `<span style="font-size: 10.5px; background: #dcfce7; color: #15803d; padding: 1px 6px; border-radius: 4px; font-weight: 700;">✓ Sheet${it.sheetSlNo ? ' #' + escapeHtml(String(it.sheetSlNo)) : ''}</span>` : ''}
             </div>
@@ -6022,6 +6273,7 @@ Outdoor version : 2326
               ${escapeHtml(previewLine)}
             </div>
           </div>
+          ${canExport ? `
           <div style="display: flex; gap: 5px; align-items: center; flex-shrink: 0; flex-wrap: wrap;">
             <button type="button" class="btn-bin-preview" data-bin-id="${escapeHtml(it.id)}" style="padding: 5px 9px; font-size: 11px; font-weight: 700; background: #1d4ed8; color: #ffffff; border: none; border-radius: 6px; cursor: pointer;" title="Review & Edit email before saving draft or sending">
               👁️ Review &amp; Edit
@@ -6035,10 +6287,11 @@ Outdoor version : 2326
             <button type="button" class="btn-bin-dismiss" data-bin-id="${escapeHtml(it.id)}" style="padding: 5px 8px; font-size: 11px; font-weight: 700; background: #f1f5f9; color: #64748b; border: 1px solid #cbd5e1; border-radius: 6px; cursor: pointer;" title="Remove from bin without emailing">
               ✕
             </button>
-          </div>
+          </div>` : ''}
         </div>
-      `;
-    }).join('');
+      `);
+    });
+    listEl.innerHTML = htmlChunks.join('');
 
     listEl.querySelectorAll('.btn-bin-preview').forEach(btn => {
       btn.onclick = () => {
@@ -6538,6 +6791,49 @@ Outdoor version : 2326
       };
     }
 
+    const selSort = document.getElementById('waBinSortSelect');
+    if (selSort) {
+      if (saved.sortMode) _waBinSortMode = saved.sortMode;
+      selSort.value = _waBinSortMode;
+      selSort.onchange = () => {
+        _waBinSortMode = selSort.value || 'date_desc';
+        saveWaBinFilters({ sortMode: _waBinSortMode });
+        renderWaEmailBin(_waEmailBinItems);
+      };
+    }
+
+    const selCostMonth = document.getElementById('waCostMonthSelect');
+    if (selCostMonth) {
+      selCostMonth.onchange = () => {
+        _waSelectedCostMonth = selCostMonth.value;
+        renderMonthlyCostSavingSummary(_waEmailBinItems);
+      };
+    }
+
+    const btnToggleCost = document.getElementById('btnToggleCostDetails');
+    const costDetailsWrap = document.getElementById('waCostSavingDetailsWrap');
+    if (btnToggleCost && costDetailsWrap) {
+      btnToggleCost.onclick = () => {
+        const opening = costDetailsWrap.style.display === 'none' || !costDetailsWrap.style.display;
+        costDetailsWrap.style.display = opening ? 'block' : 'none';
+        btnToggleCost.textContent = opening ? '📊 Hide Saving Details ▴' : '📊 View Saving Details ▾';
+      };
+    }
+
+    // Listen for live RBAC topic permission updates from parent dashboard shell
+    window.addEventListener('message', (ev) => {
+      if (ev && ev.data && ev.data.type === 'walton-rbac-topics') {
+        _waVerifierPerm = {
+          isOwner: Boolean(ev.data.isOwner),
+          isGuest: Boolean(ev.data.isGuest),
+          allowedTopics: Array.isArray(ev.data.allowedTopics) ? [...ev.data.allowedTopics] : ['observation']
+        };
+        applyVerifierTopicPermissions();
+        renderWaEmailBin(_waEmailBinItems);
+      }
+    });
+
+    applyVerifierTopicPermissions();
     syncWaConnectionAndGroups(false);
     fetchAndRenderWaEmailBin(true);
     if (_waEmailBinPollTimer) clearInterval(_waEmailBinPollTimer);
