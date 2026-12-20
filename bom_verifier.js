@@ -3352,8 +3352,10 @@ Outdoor version : 2326
     });
   }
 
-  function buildRiEmailHtml() {
+  function buildRiEmailHtml(options = {}) {
     if (!selectedItem || !currentFloorObsData) return '';
+    const interactive = Boolean(options && options.interactive);
+    const editMode = Boolean(interactive && _riTableEditMode);
     const target = selectedItem;
     const targetCode = String(target.ItemCode).trim();
     const kpis = currentFloorObsData.kpis || { totalBomCost: 0, totalObsCost: 0, netCostDeviation: 0, diffPct: 0 };
@@ -3382,8 +3384,11 @@ Outdoor version : 2326
     let rowsHtml = '';
     let sl = 1;
     tableRows.forEach(r => {
+      const actualIdx = currentFloorObsData.rows.indexOf(r);
       let remarks = '';
-      if (r.status === 'NOT_FOUND') {
+      if (r.customRemarks !== undefined && r.customRemarks !== null && String(r.customRemarks).trim() !== '') {
+        remarks = escapeHtml(r.customRemarks);
+      } else if (r.status === 'NOT_FOUND') {
         remarks = '❌ Data khuje pawa jayni (Item not found in All Active BOM files)';
       } else if (r.status === 'UNLISTED') {
         remarks = '⚠️ Physical item observed on floor but not listed in this model\'s active BOM';
@@ -3400,6 +3405,7 @@ Outdoor version : 2326
       } else {
         remarks = 'Matched with BOM';
       }
+      const rawRemarksText = (r.customRemarks !== undefined && r.customRemarks !== null) ? String(r.customRemarks) : remarks.replace(/<[^>]+>/g, '');
 
       const bomQtyStr = Number.isInteger(r.bomQty) ? String(r.bomQty) : formatNum(r.bomQty, 8).replace(/\.?0+$/, '');
       const physQtyStr = Number.isInteger(r.physicalQty) ? String(r.physicalQty) : formatNum(r.physicalQty, 8).replace(/\.?0+$/, '');
@@ -3419,7 +3425,7 @@ Outdoor version : 2326
 
       // Cost Deviation formatting
       let costDevHtml = '';
-      if (r.status === 'NOT_FOUND') {
+      if (r.status === 'NOT_FOUND' && r.price <= 0 && r.bomQty <= 0) {
         costDevHtml = `<span style="color: #dc2626; font-size: 11px; font-weight: 700;">Data Khuje Pawa Jayni</span>`;
       } else if (r.status === 'UNLISTED') {
         costDevHtml = r.price > 0 ? `<strong style="color: #dc2626;">+৳${formatNum(r.costDeviation, 2)}</strong>` : `<span style="color: #b45309; font-size: 11px; font-weight: 600;">Unlisted RM</span>`;
@@ -3432,22 +3438,54 @@ Outdoor version : 2326
       }
 
       const rowBg = (sl % 2 === 0) ? '#f8fafc' : '#ffffff';
+      const descCell = editMode
+        ? `<input type="text" class="ri-inline-edit" data-row-idx="${actualIdx}" data-field="rmName" value="${escapeHtml(r.rmName)}" style="width:100%;box-sizing:border-box;font-size:12px;padding:3px 5px;border:1px solid #93c5fd;border-radius:4px;">`
+        : escapeHtml(r.rmName);
+      const uomCell = editMode
+        ? `<input type="text" class="ri-inline-edit" data-row-idx="${actualIdx}" data-field="uom" value="${escapeHtml(r.uom)}" style="width:52px;text-align:center;font-size:11.5px;padding:3px 3px;border:1px solid #93c5fd;border-radius:4px;">`
+        : escapeHtml(r.uom);
+      const bomCell = editMode
+        ? `<input type="number" step="any" class="ri-inline-edit" data-row-idx="${actualIdx}" data-field="bomQty" value="${r.bomQty}" style="width:68px;text-align:center;font-size:12px;padding:3px 3px;border:1px solid #93c5fd;border-radius:4px;">`
+        : bomQtyStr;
+      const physCell = editMode
+        ? `<input type="number" step="any" class="ri-inline-edit" data-row-idx="${actualIdx}" data-field="physicalQty" value="${r.physicalQty}" style="width:68px;text-align:center;font-size:12px;font-weight:700;padding:3px 3px;border:1px solid #f59e0b;border-radius:4px;background:#fffbeb;">`
+        : physQtyStr;
+      const priceCell = editMode
+        ? `<input type="number" step="any" class="ri-inline-edit" data-row-idx="${actualIdx}" data-field="price" value="${r.price}" style="width:74px;text-align:center;font-size:12px;padding:3px 3px;border:1px solid #93c5fd;border-radius:4px;">`
+        : priceHtml;
+      const remCell = editMode
+        ? `<input type="text" class="ri-inline-edit" data-row-idx="${actualIdx}" data-field="customRemarks" value="${escapeHtml(rawRemarksText)}" style="width:100%;box-sizing:border-box;font-size:11.5px;padding:3px 5px;border:1px solid #93c5fd;border-radius:4px;">`
+        : remarks;
+
+      const removeColHtml = interactive
+        ? `<td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 6px; text-align: center; vertical-align: middle;">
+            <button type="button" class="btn-ri-row-remove" data-row-idx="${actualIdx}" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; border-radius:5px; padding:4px 8px; font-size:11px; font-weight:700; cursor:pointer; white-space:nowrap;" title="Remove this row from table & email (can restore from Deleted History)">🗑 Remove</button>
+          </td>`
+        : '';
+
       rowsHtml += `
         <tr bgcolor="${rowBg}" style="background-color: ${rowBg};">
           <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 6px; text-align: center; vertical-align: middle; font-size: 12.5px; font-weight: 600; color: #64748b;">${sl++}</td>
           <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 8px; text-align: center; vertical-align: middle; font-size: 13px; font-weight: 700; color: #0284c7;">${escapeHtml(r.rmCode)}</td>
-          <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; line-height: 1.35; color: #0f172a;">${escapeHtml(r.rmName)}</td>
-          <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 6px; text-align: center; vertical-align: middle; font-size: 12.5px; font-weight: 600; color: #475569;">${escapeHtml(r.uom)}</td>
-          <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 6px; text-align: center; vertical-align: middle; font-size: 12.5px; font-weight: 600; color: #1e293b;">${bomQtyStr}</td>
-          <td bgcolor="#fef3c7" style="background-color: #fef3c7; border: 1px solid #cbd5e1; padding: 7px 8px; text-align: center; vertical-align: middle; font-size: 13px; font-weight: 800; color: #92400e;">${physQtyStr}</td>
+          <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 12px; text-align: left; vertical-align: middle; font-size: 12.5px; line-height: 1.35; color: #0f172a;">${descCell}</td>
+          <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 6px; text-align: center; vertical-align: middle; font-size: 12.5px; font-weight: 600; color: #475569;">${uomCell}</td>
+          <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 6px; text-align: center; vertical-align: middle; font-size: 12.5px; font-weight: 600; color: #1e293b;">${bomCell}</td>
+          <td bgcolor="#fef3c7" style="background-color: #fef3c7; border: 1px solid #cbd5e1; padding: 7px 8px; text-align: center; vertical-align: middle; font-size: 13px; font-weight: 800; color: #92400e;">${physCell}</td>
           <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 6px; text-align: center; vertical-align: middle; font-size: 12.5px;">${deltaQtyHtml}</td>
-          <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 8px; text-align: center; vertical-align: middle; font-size: 12.5px; font-family: Calibri, Arial, sans-serif; font-weight: 600; color: #334155;">${priceHtml}</td>
+          <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 8px; text-align: center; vertical-align: middle; font-size: 12.5px; font-family: Calibri, Arial, sans-serif; font-weight: 600; color: #334155;">${priceCell}</td>
           <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 8px; text-align: center; vertical-align: middle; font-size: 12.5px;">${costDevHtml}</td>
-          <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 12px; text-align: left; vertical-align: middle; font-size: 12px; color: #334155; line-height: 1.35;">${remarks}</td>
+          <td bgcolor="${rowBg}" style="background-color: ${rowBg}; border: 1px solid #cbd5e1; padding: 7px 12px; text-align: left; vertical-align: middle; font-size: 12px; color: #334155; line-height: 1.35;">${remCell}</td>
+          ${removeColHtml}
         </tr>`;
     });
 
     const netBgColor = kpis.netCostDeviation > 0.01 ? '#fee2e2' : '#dcfce7';
+    const removeThHtml = interactive
+      ? `<th bgcolor="#991b1b" style="background-color: #991b1b; border: 1px solid #94a3b8; padding: 9px 8px; width: 88px; text-align: center; vertical-align: middle; color: #ffffff;">Remove</th>`
+      : '';
+    const removeTfHtml = interactive
+      ? `<td bgcolor="#f1f5f9" style="background-color: #f1f5f9; border: 1px solid #cbd5e1; border-top: 2px solid #0f172a; padding: 9px 6px; text-align: center; font-size: 11px; color: #64748b;">—</td>`
+      : '';
 
     return `
       <div style="font-family: Calibri, Arial, sans-serif; font-size: 13.5px; color: #000000; background-color: #ffffff; line-height: 1.45;">
@@ -3492,6 +3530,7 @@ Outdoor version : 2326
               <th bgcolor="#1e3a8a" style="background-color: #1e3a8a; border: 1px solid #94a3b8; padding: 9px 8px; width: 85px; text-align: center; vertical-align: middle; color: #ffffff;">Price (৳)</th>
               <th bgcolor="#1e3a8a" style="background-color: #1e3a8a; border: 1px solid #94a3b8; padding: 9px 10px; width: 105px; text-align: center; vertical-align: middle; color: #ffffff;">Cost Deviation (৳)</th>
               <th bgcolor="#1e3a8a" style="background-color: #1e3a8a; border: 1px solid #94a3b8; padding: 9px 12px; text-align: left; vertical-align: middle; color: #ffffff;">BOM Remarks</th>
+              ${removeThHtml}
             </tr>
           </thead>
           <tbody>
@@ -3510,6 +3549,7 @@ Outdoor version : 2326
               <td bgcolor="#f1f5f9" style="background-color: #f1f5f9; border: 1px solid #cbd5e1; border-top: 2px solid #0f172a; padding: 9px 12px; text-align: left; vertical-align: middle; font-size: 12px; font-weight: 700; color: ${totalDiffColor};">
                 ${kpis.netCostDeviation > 0.01 ? '🔴 Net Cost Increase' : (kpis.netCostDeviation < -0.01 ? '🟢 Net Cost Savings' : '⚪ Cost Neutral')} (${kpis.diffPct.toFixed(2)}%)
               </td>
+              ${removeTfHtml}
             </tr>
           </tfoot>
         </table>
@@ -3542,7 +3582,7 @@ Outdoor version : 2326
 
     text += `SL | Item Code | Item Description | UOM | BOM Qty | Physical Use Qty | Delta Qty | Price (BDT) | Cost Deviation (BDT) | BOM Remarks\n`;
 
-    const discrepancyRows = currentFloorObsData.rows.filter(r => r.status === 'EXCESS' || r.status === 'SAVINGS' || r.status === 'UNLISTED');
+    const discrepancyRows = currentFloorObsData.rows.filter(r => r.status === 'EXCESS' || r.status === 'SAVINGS' || r.status === 'UNLISTED' || r.status === 'NOT_FOUND');
     const tableRows = discrepancyRows.length > 0 ? discrepancyRows : currentFloorObsData.rows;
 
     let sl = 1;
@@ -3696,7 +3736,43 @@ Outdoor version : 2326
 
   function renderRiEmailPreview() {
     if (!riEmailPreviewContainer) return;
-    riEmailPreviewContainer.innerHTML = buildRiEmailHtml();
+    riEmailPreviewContainer.innerHTML = buildRiEmailHtml({ interactive: true });
+    riEmailPreviewContainer.querySelectorAll('.btn-ri-row-remove').forEach(btn => {
+      btn.onclick = () => {
+        const idx = parseInt(btn.getAttribute('data-row-idx'), 10);
+        if (!isNaN(idx) && idx >= 0) removeFloorObsRow(idx);
+      };
+    });
+    riEmailPreviewContainer.querySelectorAll('.ri-inline-edit').forEach(inp => {
+      inp.onchange = () => {
+        if (!currentFloorObsData || !Array.isArray(currentFloorObsData.rows)) return;
+        const idx = parseInt(inp.getAttribute('data-row-idx'), 10);
+        const field = inp.getAttribute('data-field');
+        const row = currentFloorObsData.rows[idx];
+        if (!row || !field) return;
+        if (field === 'bomQty' || field === 'physicalQty' || field === 'price') {
+          const val = parseFloat(inp.value);
+          row[field] = isNaN(val) ? 0 : val;
+        } else {
+          row[field] = String(inp.value || '');
+        }
+        recalculateFloorObsTotals();
+        try { renderFloorReportTable(currentFloorObsData.rows); } catch (e) {}
+        renderRiEmailPreview();
+      };
+    });
+    const btnEditToggle = document.getElementById('btnRiToggleEditMode');
+    if (btnEditToggle) {
+      btnEditToggle.textContent = _riTableEditMode ? '✅ Done Editing' : '✏️ Edit Values';
+      btnEditToggle.style.background = _riTableEditMode ? '#15803d' : '#ffffff';
+      btnEditToggle.style.color = _riTableEditMode ? '#ffffff' : '#0284c7';
+      btnEditToggle.style.borderColor = _riTableEditMode ? '#15803d' : '#0284c7';
+      btnEditToggle.onclick = () => {
+        _riTableEditMode = !_riTableEditMode;
+        renderRiEmailPreview();
+      };
+    }
+    renderDeletedRowsHistoryUI();
   }
 
   function openRiEmailModal() {
