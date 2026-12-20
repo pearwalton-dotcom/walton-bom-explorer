@@ -10,6 +10,7 @@
   const LS_WEBHOOK_KEY = 'walton_gsheet_webhook_url';
   const LS_AUTO_REPORT_KEY = 'walton_gsheet_auto_report';
   const LS_AUTO_MAIL_KEY = 'walton_gsheet_auto_mail';
+  const LS_LAST_NOTIFIED_CONN_KEY = 'walton_wa_last_notified_connected_at';
 
   const APPS_SCRIPT_CODE = `// =========================================================================
 // WALTON BOM - GOOGLE SHEET AUTO-SYNC WEB APP (Bound to BOM Upload Task List)
@@ -480,52 +481,113 @@ function handleRequest_(body) {
   }
 
   let _qrPollTimer = null;
+  let _qrPollIntervalMs = 0;
   let _bgWatchTimer = null;
+  let _bgWatchIntervalMs = 0;
   let _lastWaStatus = '';
   let _lastWaUser = '';
-  let _notifiedConnectedForUser = '';
+  let _notifiedConnectedKey = '';
   let _lastQrDataUrl = '';
   let _lastGroupsSig = '';
   let _lastAutoGroupRefreshTs = 0;
   let _waStatusFailCount = 0;
+  let _modalIsOpen = false;
 
-  function showWaNotificationToast(title, subtitle, variant = 'success') {
+  function ensureWaStylesInjected() {
+    if (document.getElementById('waBridgeDynamicStyles')) return;
+    const style = document.createElement('style');
+    style.id = 'waBridgeDynamicStyles';
+    style.textContent = `
+      @keyframes waSlideDown {
+        from { opacity: 0; transform: translateY(-18px) scale(0.96); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      @keyframes waGreenPulse {
+        0%, 100% { box-shadow: 0 0 0 2px rgba(34,197,94,0.85), 0 0 0 0 rgba(34,197,94,0.55); }
+        50% { box-shadow: 0 0 0 3px rgba(34,197,94,1), 0 0 0 10px rgba(34,197,94,0); }
+      }
+      @keyframes waIndeterminateBar {
+        0% { transform: translateX(-100%); }
+        100% { transform: translateX(260%); }
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function requestBrowserNotificationPermission() {
+    try {
+      if (typeof window.Notification !== 'undefined' && Notification.permission === 'default') {
+        const p = Notification.requestPermission();
+        if (p && typeof p.catch === 'function') p.catch(() => {});
+      }
+    } catch (e) {}
+  }
+
+  function playWaConnectChime() {
+    try {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      const now = ctx.currentTime;
+      const notes = [523.25, 659.25, 783.99]; // C5 -> E5 -> G5 pleasant chime
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + i * 0.11);
+        gain.gain.setValueAtTime(0.001, now + i * 0.11);
+        gain.gain.exponentialRampToValueAtTime(0.11, now + i * 0.11 + 0.025);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.11 + 0.34);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + i * 0.11);
+        osc.stop(now + i * 0.11 + 0.36);
+      });
+      setTimeout(() => { try { ctx.close(); } catch (e) {} }, 1200);
+    } catch (e) {}
+  }
+
+  function showWaNotificationToast(title, subtitle, variant = 'success', durationMs = 15000) {
+    ensureWaStylesInjected();
     let container = document.getElementById('waToastContainer');
     if (!container) {
       container = document.createElement('div');
       container.id = 'waToastContainer';
-      container.style.cssText = 'position:fixed; top:18px; right:18px; z-index:100005; display:flex; flex-direction:column; gap:10px; max-width:390px; pointer-events:none; font-family:Inter,Segoe UI,sans-serif;';
+      container.style.cssText = 'position:fixed; top:16px; left:50%; transform:translateX(-50%); z-index:100020; display:flex; flex-direction:column; gap:10px; width:min(460px, calc(100vw - 28px)); pointer-events:none; font-family:Inter,Segoe UI,sans-serif;';
       document.body.appendChild(container);
     }
 
-    const bg = variant === 'success'
-      ? 'linear-gradient(135deg,#15803d 0%,#166534 100%)'
+    const isOk = variant === 'success';
+    const bg = isOk
+      ? 'linear-gradient(135deg,#15803d 0%,#14532d 100%)'
       : variant === 'warn'
         ? 'linear-gradient(135deg,#b45309 0%,#92400e 100%)'
         : 'linear-gradient(135deg,#0284c7 0%,#1e40af 100%)';
+    const borderCol = isOk ? '#4ade80' : variant === 'warn' ? '#fbbf24' : '#38bdf8';
 
     const toast = document.createElement('div');
-    toast.style.cssText = `pointer-events:auto; background:${bg}; color:#ffffff; padding:13px 15px; border-radius:12px; box-shadow:0 14px 36px rgba(2,6,23,0.42); border:1px solid rgba(255,255,255,0.28); display:flex; align-items:flex-start; gap:10px; transition:opacity 0.25s, transform 0.25s; transform:translateY(0); opacity:1;`;
+    toast.style.cssText = `pointer-events:auto; background:${bg}; color:#ffffff; padding:14px 16px; border-radius:14px; box-shadow:0 18px 44px rgba(2,6,23,0.52); border:2px solid ${borderCol}; display:flex; align-items:flex-start; gap:12px; transition:opacity 0.28s, transform 0.28s; animation:waSlideDown 0.28s ease-out;`;
     toast.innerHTML = `
-      <div style="font-size:20px; line-height:1.1;">${variant === 'success' ? '✅' : variant === 'warn' ? '⚠️' : '📱'}</div>
+      <div style="font-size:26px; line-height:1.05; flex-shrink:0;">${isOk ? '✅' : variant === 'warn' ? '⚠️' : '📱'}</div>
       <div style="flex:1; min-width:0;">
-        <div style="font-size:13.5px; font-weight:800; letter-spacing:0.01em;">${String(title).replace(/</g, '&lt;')}</div>
-        <div style="font-size:12px; color:#f0fdf4; margin-top:3px; line-height:1.4;">${String(subtitle).replace(/</g, '&lt;')}</div>
+        <div style="font-size:15px; font-weight:800; letter-spacing:0.01em;">${String(title).replace(/</g, '&lt;')}</div>
+        <div style="font-size:12.5px; color:#f0fdf4; margin-top:4px; line-height:1.45;">${String(subtitle).replace(/</g, '&lt;')}</div>
       </div>
-      <button type="button" style="background:rgba(255,255,255,0.18); border:none; color:#ffffff; width:24px; height:24px; border-radius:6px; cursor:pointer; font-size:13px; flex-shrink:0;">✕</button>
+      <button type="button" title="Dismiss" style="background:rgba(255,255,255,0.2); border:none; color:#ffffff; width:26px; height:26px; border-radius:7px; cursor:pointer; font-size:14px; font-weight:700; flex-shrink:0;">✕</button>
     `;
     const btnClose = toast.querySelector('button');
     const dismiss = () => {
       toast.style.opacity = '0';
-      toast.style.transform = 'translateY(-8px)';
-      setTimeout(() => toast.remove(), 260);
+      toast.style.transform = 'translateY(-10px)';
+      setTimeout(() => toast.remove(), 300);
     };
     btnClose.onclick = dismiss;
     container.appendChild(toast);
-    setTimeout(dismiss, 9000);
+    setTimeout(dismiss, durationMs);
   }
 
-  function updateHeaderWaButton(status, st, binCount = 0) {
+  function updateHeaderWaButton(status, st, binCount = 0, justConnected = false) {
+    ensureWaStylesInjected();
     const hdrBtn = document.getElementById('btnHeaderWaGsheetSync');
     if (!hdrBtn) return;
     if (!hdrBtn.dataset.baseLabel) {
@@ -536,16 +598,25 @@ function handleRequest_(body) {
       const who = (st && st.connectedUser) ? ` (${st.connectedUser})` : '';
       hdrBtn.innerHTML = `🟢 WA Linked${String(who).replace(/</g, '&lt;')}${binTag}`;
       hdrBtn.title = `WhatsApp Linked${who} — Auto-syncing FG messages & Sheet${binCount > 0 ? ` (${binCount} in Email Bin)` : ''}`;
-      hdrBtn.style.boxShadow = '0 0 0 2px rgba(34,197,94,0.65)';
+      if (justConnected) {
+        hdrBtn.style.animation = 'waGreenPulse 1.1s ease-in-out 6';
+        setTimeout(() => {
+          if (_lastWaStatus === 'connected') hdrBtn.style.animation = '';
+        }, 7000);
+      }
+      hdrBtn.style.boxShadow = '0 0 0 2px rgba(34,197,94,0.75)';
     } else if (status === 'qr_ready') {
+      hdrBtn.style.animation = '';
       hdrBtn.innerHTML = `📷 Scan WA QR${binTag}`;
       hdrBtn.title = 'Click to scan WhatsApp QR code';
       hdrBtn.style.boxShadow = '0 0 0 2px rgba(245,158,11,0.7)';
-    } else if (status === 'authenticating' || status === 'loading') {
+    } else if (status === 'pairing' || status === 'authenticating' || status === 'loading') {
+      hdrBtn.style.animation = '';
       const pct = st && typeof st.progress === 'number' && st.progress > 0 ? ` ${st.progress}%` : '';
       hdrBtn.innerHTML = `⏳ WA Linking${pct}...`;
-      hdrBtn.style.boxShadow = '0 0 0 2px rgba(56,189,248,0.65)';
+      hdrBtn.style.boxShadow = '0 0 0 2px rgba(56,189,248,0.75)';
     } else {
+      hdrBtn.style.animation = '';
       hdrBtn.innerHTML = hdrBtn.dataset.baseLabel + binTag;
       hdrBtn.style.boxShadow = '';
     }
@@ -619,9 +690,22 @@ function handleRequest_(body) {
                 <button type="button" id="btnLogoutWaService" style="font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:6px; border:1px solid #cbd5e1; background:#ffffff; color:#dc2626; cursor:pointer;">Reset QR</button>
               </div>
             </div>
-            <div id="waLinkedBanner" style="display:none; padding:10px 12px; border-radius:9px; background:#dcfce7; border:1.5px solid #16a34a; color:#14532d; font-size:12.5px; font-weight:700; margin-bottom:10px; align-items:center; gap:8px;">
-              <span style="font-size:17px;">✅</span>
-              <span id="waLinkedBannerText">WhatsApp Linked &amp; Auto-Sync Active!</span>
+            <div id="waLinkedBanner" style="display:none; padding:12px 14px; border-radius:10px; background:linear-gradient(135deg,#dcfce7 0%,#bbf7d0 100%); border:2px solid #16a34a; color:#14532d; font-size:12.5px; font-weight:700; margin-bottom:10px; align-items:flex-start; gap:10px; box-shadow:0 4px 14px rgba(22,163,74,0.18);">
+              <span style="font-size:22px; line-height:1.1;">✅</span>
+              <div style="flex:1; min-width:0;">
+                <div id="waLinkedBannerTitle" style="font-size:13.5px; font-weight:800; color:#14532d;">WhatsApp Connected Successfully!</div>
+                <div id="waLinkedBannerText" style="font-size:12px; font-weight:600; color:#166534; margin-top:2px; line-height:1.45;">WhatsApp Linked &amp; Auto-Sync Active!</div>
+              </div>
+            </div>
+            <div id="waProgressCard" style="display:none; padding:12px 14px; border-radius:10px; background:#eff6ff; border:1.5px solid #60a5fa; color:#1e3a8a; margin-bottom:10px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:7px;">
+                <span id="waProgressTitle" style="font-size:13px; font-weight:800;">⚡ Preparing WhatsApp QR Code...</span>
+                <span id="waProgressPct" style="font-size:12px; font-weight:800; color:#0284c7;"></span>
+              </div>
+              <div style="width:100%; height:8px; border-radius:999px; background:#dbeafe; overflow:hidden; position:relative;">
+                <div id="waProgressFill" style="height:100%; width:38%; border-radius:999px; background:linear-gradient(90deg,#0284c7,#22c55e); transition:width 0.35s ease;"></div>
+              </div>
+              <div id="waProgressSteps" style="display:flex; gap:12px; flex-wrap:wrap; margin-top:8px; font-size:11.5px; font-weight:600; color:#334155;"></div>
             </div>
             <div id="waLiveStatusText" style="font-size:12px; color:#475569; margin-bottom:8px; display:none;"></div>
             <div id="waQrBox" style="display:none; text-align:center; padding:12px; background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; margin-bottom:10px;">
@@ -858,6 +942,84 @@ function handleRequest_(body) {
     if (targetVal) sel.value = targetVal;
   }
 
+  function adjustModalPollRate(status) {
+    if (!_modalIsOpen) return;
+    const isBusy = ['starting', 'logged_out', 'qr_ready', 'pairing', 'authenticating', 'loading', 'disconnected'].includes(status);
+    const desired = isBusy ? 500 : 2500;
+    if (_qrPollIntervalMs === desired && _qrPollTimer) return;
+    if (_qrPollTimer) clearInterval(_qrPollTimer);
+    _qrPollIntervalMs = desired;
+    _qrPollTimer = setInterval(refreshWaStatus, desired);
+  }
+
+  function adjustBgPollRate(status) {
+    const inTransition = ['starting', 'logged_out', 'qr_ready', 'pairing', 'authenticating', 'loading'].includes(status) || !status;
+    const desired = inTransition ? 1000 : 6000;
+    if (_bgWatchIntervalMs === desired && _bgWatchTimer) return;
+    if (_bgWatchTimer) clearInterval(_bgWatchTimer);
+    _bgWatchIntervalMs = desired;
+    _bgWatchTimer = setInterval(() => {
+      if (_modalIsOpen) return;
+      refreshWaStatus();
+    }, desired);
+  }
+
+  function setProgressCard(visible, opts) {
+    const card = document.getElementById('waProgressCard');
+    if (!card) return;
+    if (!visible) {
+      card.style.display = 'none';
+      return;
+    }
+    card.style.display = 'block';
+    const titleEl = document.getElementById('waProgressTitle');
+    const pctEl = document.getElementById('waProgressPct');
+    const fillEl = document.getElementById('waProgressFill');
+    const stepsEl = document.getElementById('waProgressSteps');
+    const pct = typeof opts.percent === 'number' ? Math.max(0, Math.min(100, opts.percent)) : null;
+
+    if (titleEl) titleEl.textContent = opts.title || 'Connecting...';
+    if (pctEl) pctEl.textContent = pct !== null && pct > 0 ? `${pct}%` : '';
+    if (fillEl) {
+      if (opts.indeterminate) {
+        fillEl.style.width = '40%';
+        fillEl.style.animation = 'waIndeterminateBar 1.25s linear infinite';
+      } else {
+        fillEl.style.animation = '';
+        fillEl.style.width = `${Math.max(12, pct || 12)}%`;
+      }
+    }
+    if (stepsEl) {
+      if (Array.isArray(opts.steps) && opts.steps.length > 0) {
+        stepsEl.innerHTML = opts.steps.map(s => `<span>${s}</span>`).join('');
+        stepsEl.style.display = 'flex';
+      } else {
+        stepsEl.innerHTML = '';
+        stepsEl.style.display = 'none';
+      }
+    }
+  }
+
+  function fireWaConnectedNotifications(who, phone, st, cfg) {
+    const grpName = cfg && (cfg.whatsappGroupName || '').trim();
+    const grpCount = Array.isArray(st.groups) ? st.groups.length : 0;
+    const phonePart = phone ? ` (+${phone})` : '';
+    const grpInfo = grpName
+      ? `Locked to ${who}${phonePart} • Group "${grpName}" → Google Sheet LIVE!`
+      : `Locked to ${who}${phonePart}${grpCount ? ` • ${grpCount} groups loaded` : ''} • Listening for FG Code messages.`;
+
+    showWaNotificationToast(`🎉 WhatsApp Connected (${who})!`, grpInfo, 'success', 15000);
+    playWaConnectChime();
+    if (typeof window.Notification !== 'undefined' && Notification.permission === 'granted') {
+      try {
+        new Notification(`WhatsApp Connected (${who})`, {
+          body: grpInfo,
+          tag: 'walton-wa-connected'
+        });
+      } catch (e) {}
+    }
+  }
+
   async function refreshWaStatus() {
     const badge = document.getElementById('waStatusBadge');
     const btnStart = document.getElementById('btnStartWaService');
@@ -865,6 +1027,7 @@ function handleRequest_(body) {
     const qrBox = document.getElementById('waQrBox');
     const qrImg = document.getElementById('waQrImg');
     const linkedBanner = document.getElementById('waLinkedBanner');
+    const linkedTitle = document.getElementById('waLinkedBannerTitle');
     const linkedText = document.getElementById('waLinkedBannerText');
     const liveText = document.getElementById('waLiveStatusText');
     const logsBox = document.getElementById('waRecentLogs');
@@ -875,6 +1038,8 @@ function handleRequest_(body) {
       const st = res.state || {};
       const status = st.status || (res.running ? 'starting' : 'stopped');
       const who = st.connectedUser || 'Connected';
+      const phone = st.connectedPhone || '';
+      const connectedAt = st.connectedAt || '';
       const linkedEmail = (st.linkedByEmail || '').trim().toLowerCase();
       const myEmail = (window.RBAC && window.RBAC.getUserEmail) ? window.RBAC.getUserEmail().trim().toLowerCase() : '';
       const myName = (window.RBAC && window.RBAC.currentUser && window.RBAC.currentUser.name) || '';
@@ -882,9 +1047,8 @@ function handleRequest_(body) {
       _lastWaStatus = status;
       _lastWaUser = who;
 
-      updateHeaderWaButton(status, st, Number(res.binCount || 0));
-
-      // Fire visible notification when linking succeeds or logs out!
+      let justConnectedNow = false;
+      // Fire unmistakable multi-channel notification on connect (works across tab switch, modal close & reload!)
       if (status === 'connected') {
         if (!linkedEmail && myEmail && myEmail !== 'viewer@gmail.com' && window.RBAC && window.RBAC.isOwner && window.RBAC.isOwner()) {
           apiCall('/api/wa-control', {
@@ -893,33 +1057,41 @@ function handleRequest_(body) {
             body: JSON.stringify({ action: 'claim_meta', callerEmail: myEmail, callerName: myName })
           }).catch(() => {});
         }
-        const becameConnectedNow = prevStatus && prevStatus !== 'connected';
-        const firstConnectNotice = !prevStatus && _notifiedConnectedForUser !== who && (st.message || '').length > 0;
-        if (becameConnectedNow || (firstConnectNotice && _qrPollTimer)) {
-          _notifiedConnectedForUser = who;
-          const grpInfo = res.config && (res.config.whatsappGroupName || '').trim()
-            ? `Locked to ${who} • Group "${res.config.whatsappGroupName}" → Google Sheet LIVE.`
-            : `Locked to ${who} • Listening for FG Code messages.`;
-          showWaNotificationToast(`WhatsApp Linked (${who})!`, grpInfo, 'success');
-          if (typeof window.Notification !== 'undefined' && Notification.permission === 'granted') {
-            try { new Notification(`WhatsApp Linked (${who})`, { body: grpInfo }); } catch (e) {}
-          }
+        const sessionKey = connectedAt || `${who}|${phone}|${st.updatedAt || ''}`;
+        let storedLastNotified = '';
+        try { storedLastNotified = localStorage.getItem(LS_LAST_NOTIFIED_CONN_KEY) || ''; } catch (e) {}
+
+        const transitionedFromNonConnected = Boolean(prevStatus && prevStatus !== 'connected');
+        const newConnectedAt = Boolean(connectedAt && connectedAt !== storedLastNotified);
+        const shouldNotify = (transitionedFromNonConnected || newConnectedAt) && _notifiedConnectedKey !== sessionKey;
+
+        if (shouldNotify) {
+          justConnectedNow = true;
+          _notifiedConnectedKey = sessionKey;
+          try { localStorage.setItem(LS_LAST_NOTIFIED_CONN_KEY, connectedAt || sessionKey); } catch (e) {}
+          fireWaConnectedNotifications(who, phone, st, res.config);
         }
       } else {
         if (prevStatus === 'connected' && (status === 'logged_out' || status === 'qr_ready')) {
-          showWaNotificationToast('WhatsApp Logged Out', 'Session unlocked. Fresh QR code is ready for the next user to scan.', 'info');
+          showWaNotificationToast('WhatsApp Logged Out', 'Session unlocked. Fresh QR code is ready for the next user to scan.', 'info', 9000);
         }
-        if (status === 'qr_ready' || status === 'stopped' || status === 'disconnected' || status === 'logged_out') {
-          _notifiedConnectedForUser = '';
+        if (['qr_ready', 'pairing', 'stopped', 'disconnected', 'logged_out'].includes(status)) {
+          _notifiedConnectedKey = '';
         }
       }
+
+      updateHeaderWaButton(status, st, Number(res.binCount || 0), justConnectedNow);
+      adjustModalPollRate(status);
+      adjustBgPollRate(status);
 
       if (!badge) return;
 
       // Single-User Exclusive Lock controls
       const canLogout = !linkedEmail || (myEmail && linkedEmail === myEmail);
+      const stateAgeMs = st.updatedAt ? Math.max(0, Date.now() - Date.parse(st.updatedAt)) : 999999;
+
       if (status === 'connected') {
-        badge.textContent = `🔒 Connected & Locked (${who})`;
+        badge.textContent = `🔒 Connected (${who})`;
         badge.style.background = '#dcfce7';
         badge.style.color = '#15803d';
         if (btnStart) btnStart.style.display = 'none';
@@ -940,12 +1112,21 @@ function handleRequest_(body) {
           }
         }
         if (qrBox) qrBox.style.display = 'none';
+        setProgressCard(false);
         if (linkedBanner) {
           linkedBanner.style.display = 'flex';
+          if (linkedTitle) {
+            const phoneTag = phone ? ` (+${phone})` : '';
+            linkedTitle.textContent = `WhatsApp Connected & Locked to ${who}${phoneTag}`;
+          }
           if (linkedText) {
             const grpCount = Array.isArray(st.groups) ? st.groups.length : 0;
-            const ownerTag = linkedEmail ? ` (${linkedEmail})` : '';
-            linkedText.textContent = `Linked & Locked to ${who}${ownerTag}!${grpCount ? ` ${grpCount} groups ready —` : ''} Until logged out (from WhatsApp phone or Log Out button), nobody else can connect.`;
+            const ownerTag = linkedEmail ? ` • ${linkedEmail}` : '';
+            let timeStr = '';
+            try {
+              if (connectedAt) timeStr = ` • Connected at ${new Date(connectedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`;
+            } catch (e) {}
+            linkedText.textContent = `Auto-Sync LIVE${ownerTag}${timeStr}${grpCount ? ` • ${grpCount} groups loaded` : ''} — Until logged out, nobody else can replace this session.`;
           }
         }
         if (liveText) liveText.style.display = 'none';
@@ -967,15 +1148,18 @@ function handleRequest_(body) {
         }
         if (qrBox) qrBox.style.display = 'block';
         if (linkedBanner) linkedBanner.style.display = 'none';
+        setProgressCard(false);
         if (liveText) {
           liveText.textContent = st.message || 'Scan the QR code with WhatsApp → Linked Devices.';
           liveText.style.display = 'block';
         }
-      } else if (status === 'authenticating' || status === 'loading') {
-        const pct = typeof st.progress === 'number' && st.progress > 0 ? ` ${st.progress}%` : '';
-        badge.textContent = status === 'authenticating' ? '🔐 Verifying Link...' : `⏳ Syncing${pct}...`;
-        badge.style.background = '#e0f2fe';
-        badge.style.color = '#0369a1';
+      } else if (status === 'pairing' || status === 'authenticating' || status === 'loading') {
+        const pct = typeof st.progress === 'number' && st.progress > 0 ? st.progress : (status === 'pairing' ? 25 : (status === 'authenticating' ? 95 : 50));
+        badge.textContent = status === 'pairing'
+          ? '📲 QR Scanned!'
+          : (status === 'authenticating' ? `🔐 Finalizing ${pct}%` : `⏳ Syncing ${pct}%`);
+        badge.style.background = '#dcfce7';
+        badge.style.color = '#15803d';
         if (btnStart) btnStart.style.display = 'none';
         if (btnLogout) {
           btnLogout.style.display = 'inline-flex';
@@ -986,17 +1170,25 @@ function handleRequest_(body) {
         }
         if (qrBox) qrBox.style.display = 'none';
         if (linkedBanner) linkedBanner.style.display = 'none';
-        if (liveText) {
-          liveText.textContent = st.message || 'Linked! Loading WhatsApp groups...';
-          liveText.style.display = 'block';
-        }
+        setProgressCard(true, {
+          title: st.message || 'QR Scanned! Connecting your WhatsApp...',
+          percent: pct,
+          indeterminate: false,
+          steps: [
+            '✅ 1. QR Scanned',
+            pct >= 94 ? '✅ 2. Chats Synced' : `🔄 2. Syncing Chats (${pct}%)`,
+            '⏳ 3. Going Live...'
+          ]
+        });
+        if (liveText) liveText.style.display = 'none';
       } else {
-        const isBooting = res.running && (status === 'starting' || status === 'logged_out');
+        const isFreshReset = (status === 'logged_out' || status === 'starting') && stateAgeMs < 25000;
+        const isBooting = (res.running && (status === 'starting' || status === 'logged_out')) || isFreshReset;
         badge.textContent = status === 'logged_out'
-          ? '🔓 Preparing Fresh QR...'
-          : (isBooting ? '⏳ Generating QR...' : (res.running ? `⏳ ${status}` : '⚪ Stopped (Click Start)'));
-        badge.style.background = status === 'error' ? '#fee2e2' : '#e2e8f0';
-        badge.style.color = status === 'error' ? '#b91c1c' : '#334155';
+          ? '⚡ Preparing QR...'
+          : (isBooting ? '⚡ Generating QR...' : (res.running ? `⏳ ${status}` : '⚪ Stopped (Click Start)'));
+        badge.style.background = status === 'error' ? '#fee2e2' : '#e0f2fe';
+        badge.style.color = status === 'error' ? '#b91c1c' : '#0369a1';
         if (btnStart) {
           if (isBooting) {
             btnStart.style.display = 'none';
@@ -1014,9 +1206,20 @@ function handleRequest_(body) {
         }
         if (qrBox) qrBox.style.display = 'none';
         if (linkedBanner) linkedBanner.style.display = 'none';
-        if (liveText && st.message) {
-          liveText.textContent = st.message;
-          liveText.style.display = 'block';
+        if (isBooting) {
+          setProgressCard(true, {
+            title: st.message || 'Starting fast WhatsApp Web engine...',
+            percent: null,
+            indeterminate: true,
+            steps: ['⚡ Fast cache active', '🔄 Generating QR code...']
+          });
+          if (liveText) liveText.style.display = 'none';
+        } else {
+          setProgressCard(false);
+          if (liveText && st.message) {
+            liveText.textContent = st.message;
+            liveText.style.display = 'block';
+          }
         }
       }
 
