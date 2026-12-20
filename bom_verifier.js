@@ -6077,6 +6077,7 @@ Outdoor version : 2326
         }
         updateWaGroupPickerLabel();
         saveWaBinFilters({ selectedGroupIds: _waSelectedGroupIds });
+        renderWaEmailBin(_waEmailBinItems);
       };
     });
   }
@@ -6730,37 +6731,51 @@ Outdoor version : 2326
     if (inpST) inpST.value = saved.startTime || '00:00';
     if (inpED) inpED.value = saved.endDate || today;
     if (inpET) inpET.value = saved.endTime || '23:59';
+    _waBinShowAllDates = Boolean(saved.showAllDates);
 
     [inpSD, inpST, inpED, inpET].forEach(el => {
       if (!el) return;
       el.addEventListener('change', () => {
+        _waBinShowAllDates = false;
         saveWaBinFilters({
           startDate: inpSD ? inpSD.value : today,
           startTime: inpST ? inpST.value : '00:00',
           endDate: inpED ? inpED.value : today,
-          endTime: inpET ? inpET.value : '23:59'
+          endTime: inpET ? inpET.value : '23:59',
+          showAllDates: false
         });
+        renderWaEmailBin(_waEmailBinItems);
       });
     });
 
     const btnToday = document.getElementById('btnWaBinPresetToday');
     if (btnToday) btnToday.onclick = () => {
+      _waBinShowAllDates = false;
       const d = getLocalDateISO(new Date());
       if (inpSD) inpSD.value = d;
       if (inpED) inpED.value = d;
       if (inpST) inpST.value = '00:00';
       if (inpET) inpET.value = '23:59';
-      saveWaBinFilters({ startDate: d, endDate: d, startTime: '00:00', endTime: '23:59' });
+      saveWaBinFilters({ startDate: d, endDate: d, startTime: '00:00', endTime: '23:59', showAllDates: false });
+      renderWaEmailBin(_waEmailBinItems);
     };
     const btnYday = document.getElementById('btnWaBinPresetYesterday');
     if (btnYday) btnYday.onclick = () => {
+      _waBinShowAllDates = false;
       const dt = new Date(Date.now() - 86400000);
       const d = getLocalDateISO(dt);
       if (inpSD) inpSD.value = d;
       if (inpED) inpED.value = d;
       if (inpST) inpST.value = '00:00';
       if (inpET) inpET.value = '23:59';
-      saveWaBinFilters({ startDate: d, endDate: d, startTime: '00:00', endTime: '23:59' });
+      saveWaBinFilters({ startDate: d, endDate: d, startTime: '00:00', endTime: '23:59', showAllDates: false });
+      renderWaEmailBin(_waEmailBinItems);
+    };
+    const btnAll = document.getElementById('btnWaBinPresetAll');
+    if (btnAll) btnAll.onclick = () => {
+      _waBinShowAllDates = !_waBinShowAllDates;
+      saveWaBinFilters({ showAllDates: _waBinShowAllDates });
+      renderWaEmailBin(_waEmailBinItems);
     };
 
     const btnGrpPicker = document.getElementById('btnWaBinGroupPicker');
@@ -6796,6 +6811,7 @@ Outdoor version : 2326
       updateWaGroupPickerLabel();
       saveWaBinFilters({ selectedGroupIds: _waSelectedGroupIds });
       renderWaBinGroupCheckList(q);
+      renderWaEmailBin(_waEmailBinItems);
     };
     const btnClr = document.getElementById('btnWaBinGrpClear');
     if (btnClr) btnClr.onclick = () => {
@@ -6803,6 +6819,7 @@ Outdoor version : 2326
       updateWaGroupPickerLabel();
       saveWaBinFilters({ selectedGroupIds: [] });
       renderWaBinGroupCheckList(inpSearch ? inpSearch.value : '');
+      renderWaEmailBin(_waEmailBinItems);
     };
     const btnSaveGrp = document.getElementById('btnWaBinGrpSave');
     if (btnSaveGrp) btnSaveGrp.onclick = async () => {
@@ -6936,4 +6953,8 @@ Outdoor version : 2326
   // Boot
   // -------------------------------------------------------------
   if (document.readyState === 'loading') {
-    
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})();
