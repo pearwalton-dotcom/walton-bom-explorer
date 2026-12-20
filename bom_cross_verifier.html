@@ -3616,6 +3616,12 @@
               </div>
             </div>
 
+            <!-- 1: Connected WhatsApp Groups Chip Bar (Real Group Names + Per-Group Filtering) -->
+            <div id="waConnectedGroupChipsBar" style="display: none; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 7px; padding: 5px 8px; border-radius: 7px; background: rgba(255,255,255,0.85); border: 1px solid #bfdbfe; font-size: 11px;">
+              <span style="font-weight: 800; color: #1e40af; white-space: nowrap;">👥 Connected Groups:</span>
+              <div id="waConnectedGroupChips" style="display: inline-flex; align-items: center; gap: 5px; flex-wrap: wrap;"></div>
+            </div>
+
             <!-- 2: Monthly Cost Saving Summary (BDT) Card -->
             <div id="waMonthlyCostSavingCard" style="margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: linear-gradient(135deg, #ecfdf5 0%, #f0f9ff 100%); border: 1.5px solid #6ee7b7; display: flex; flex-direction: column; gap: 6px;">
               <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px;">
@@ -4744,11 +4750,11 @@
   <script src="boms_manifest.js?v=20261213_172634"></script>
   <script src="bom_cache.js?v=20261117_02"></script>
   <script src="rm_group_mapping.js?v=20261028_09"></script>
-  <script src="bom_verifier.js?v=20261220_03"></script>
+  <script src="bom_verifier.js?v=20261220_04"></script>
   <script src="product_bom_analyzer.js?v=20261117_02"></script>
   <script src="monthly_bom_notifier.js?v=20261213_01"></script>
   <script src="system_version.js?v=20261209_04"></script>
-  <script src="wa_gsheet_bridge.js?v=20261220_02"></script>
+  <script src="wa_gsheet_bridge.js?v=20261220_03"></script>
   <script>
     document.addEventListener('DOMContentLoaded', function() {
       if (window.MonthlyBomNotifier) {

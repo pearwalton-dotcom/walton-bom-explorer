@@ -1309,12 +1309,25 @@ function handleRequest_(body) {
       await apiCall('/api/gsheet-config', {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-        body: JSON.stringify({ whatsappGroupId: gid, whatsappGroupName: gname, whatsappEnabled: true })
+        body: JSON.stringify({
+          whatsappGroupId: gid,
+          whatsappGroupIds: gid ? [gid] : [],
+          whatsappGroupName: gname,
+          whatsappEnabled: true
+        })
       });
       if (grpSt) {
         const label = gname || (gid ? 'Selected Group' : 'All Groups with FG Code messages');
         grpSt.innerHTML = `<span style="color:#15803d;font-weight:700;">✓ Target group saved: "${String(label).replace(/</g, '&lt;')}"</span>`;
       }
+      // Broadcast immediately to any open/embedded Cross Verifier Groups section
+      try {
+        const payload = { type: 'walton-wa-groups-updated', groupId: gid, groupName: gname };
+        window.postMessage(payload, '*');
+        document.querySelectorAll('iframe[src*="bom_cross_verifier"]').forEach(fr => {
+          try { if (fr.contentWindow) fr.contentWindow.postMessage(payload, '*'); } catch (e) {}
+        });
+      } catch (e) {}
       refreshWaStatus();
     } catch (e) {
       if (grpSt) grpSt.innerHTML = `<span style="color:#dc2626;">❌ Failed to save group: ${e.message}</span>`;
