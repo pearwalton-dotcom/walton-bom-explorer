@@ -5647,6 +5647,7 @@ Outdoor version : 2326
   let _waEmailBinMeta = { pendingCount: 0, draftedInBinCount: 0, draftedTotalCount: 0, sentTotalCount: 0, lastScan: null };
   let _waKnownGroups = [];
   let _waSelectedGroupIds = [];
+  let _waActiveGroupFilter = ''; // '' = all selected groups, else specific groupId for per-group management
   let _waConnected = false;
   let _activeEmailBinItemId = '';
   let _activeEmailBinItem = null;
@@ -6032,17 +6033,99 @@ Outdoor version : 2326
     `;
   }
 
+  function getGroupDisplayNameById(gid) {
+    const clean = String(gid || '').trim();
+    if (!clean) return 'Unknown Group';
+    const g = _waKnownGroups.find(x => x.id === clean);
+    if (g && g.name) return g.name;
+    const fromBin = _waEmailBinItems.find(x => x && x.groupId === clean && x.groupName);
+    if (fromBin && fromBin.groupName) return fromBin.groupName;
+    return clean;
+  }
+
+  function renderConnectedGroupChipsBar() {
+    const bar = document.getElementById('waConnectedGroupChipsBar');
+    const host = document.getElementById('waConnectedGroupChips');
+    if (!bar || !host) return;
+    if (!_waSelectedGroupIds.length) {
+      bar.style.display = 'none';
+      host.innerHTML = '';
+      return;
+    }
+    bar.style.display = 'flex';
+    const allCounts = new Map();
+    let totalInSelected = 0;
+    _waEmailBinItems.forEach(it => {
+      if (!it) return;
+      const g = it.groupId || '';
+      if (_waSelectedGroupIds.includes(g)) {
+        totalInSelected++;
+        allCounts.set(g, (allCounts.get(g) || 0) + 1);
+      }
+    });
+
+    const parts = [];
+    if (_waSelectedGroupIds.length > 1) {
+      const isAll = !_waActiveGroupFilter;
+      parts.push(`
+        <button type="button" class="wa-grp-chip-filter" data-gid="" style="padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:800;cursor:pointer;border:1px solid ${isAll ? '#0284c7' : '#cbd5e1'};background:${isAll ? '#0284c7' : '#ffffff'};color:${isAll ? '#ffffff' : '#334155'};">
+          All (${totalInSelected})
+        </button>
+      `);
+    }
+    _waSelectedGroupIds.forEach(gid => {
+      const name = getGroupDisplayNameById(gid);
+      const cnt = allCounts.get(gid) || 0;
+      const isActive = (_waSelectedGroupIds.length === 1) || (_waActiveGroupFilter === gid);
+      parts.push(`
+        <span style="display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:700;border:1px solid ${isActive ? '#0284c7' : '#93c5fd'};background:${isActive ? '#e0f2fe' : '#ffffff'};color:${isActive ? '#0369a1' : '#334155'};">
+          <button type="button" class="wa-grp-chip-filter" data-gid="${escapeHtml(gid)}" style="border:none;background:transparent;color:inherit;font-weight:700;font-size:10.5px;cursor:pointer;padding:0;" title="View & manage messages for ${escapeHtml(name)}">
+            ${escapeHtml(name)} <span style="opacity:0.8;">(${cnt})</span>
+          </button>
+          <button type="button" class="wa-grp-chip-remove" data-gid="${escapeHtml(gid)}" style="border:none;background:transparent;color:#dc2626;font-weight:900;font-size:10px;cursor:pointer;padding:0 1px;" title="Remove ${escapeHtml(name)} from selection">✕</button>
+        </span>
+      `);
+    });
+    host.innerHTML = parts.join('');
+    host.querySelectorAll('.wa-grp-chip-filter').forEach(btn => {
+      btn.onclick = () => {
+        const gid = btn.getAttribute('data-gid') || '';
+        _waActiveGroupFilter = (_waSelectedGroupIds.length > 1) ? gid : '';
+        renderWaEmailBin(_waEmailBinItems);
+      };
+    });
+    host.querySelectorAll('.wa-grp-chip-remove').forEach(btn => {
+      btn.onclick = async () => {
+        const gid = btn.getAttribute('data-gid') || '';
+        _waSelectedGroupIds = _waSelectedGroupIds.filter(x => x !== gid);
+        if (_waActiveGroupFilter === gid) _waActiveGroupFilter = '';
+        updateWaGroupPickerLabel();
+        saveWaBinFilters({ selectedGroupIds: _waSelectedGroupIds });
+        try {
+          if (window.WaltonGsheetBridge && window.WaltonGsheetBridge.saveGroupIdsConfig) {
+            const firstName = _waSelectedGroupIds.length ? getGroupDisplayNameById(_waSelectedGroupIds[0]) : '';
+            await window.WaltonGsheetBridge.saveGroupIdsConfig(_waSelectedGroupIds, firstName);
+          }
+        } catch (e) {}
+        renderWaBinGroupCheckList((document.getElementById('inpWaBinGrpSearch') || {}).value || '');
+        renderWaEmailBin(_waEmailBinItems);
+      };
+    });
+  }
+
   function updateWaGroupPickerLabel() {
     const lbl = document.getElementById('waBinGroupPickerLabel');
-    if (!lbl) return;
-    if (_waSelectedGroupIds.length === 0) {
-      lbl.textContent = 'Select Groups';
-    } else if (_waSelectedGroupIds.length === 1) {
-      const g = _waKnownGroups.find(x => x.id === _waSelectedGroupIds[0]);
-      lbl.textContent = g ? (g.name.length > 20 ? g.name.slice(0, 18) + '…' : g.name) : '1 Group';
-    } else {
-      lbl.textContent = `${_waSelectedGroupIds.length} Groups`;
+    if (lbl) {
+      if (_waSelectedGroupIds.length === 0) {
+        lbl.textContent = 'Select Groups';
+      } else if (_waSelectedGroupIds.length === 1) {
+        const nm = getGroupDisplayNameById(_waSelectedGroupIds[0]);
+        lbl.textContent = nm.length > 22 ? nm.slice(0, 20) + '…' : nm;
+      } else {
+        lbl.textContent = `${_waSelectedGroupIds.length} Groups Selected`;
+      }
     }
+    renderConnectedGroupChipsBar();
   }
 
   function renderWaBinGroupCheckList(searchQuery = '') {
@@ -6087,12 +6170,28 @@ Outdoor version : 2326
     try {
       let stRes = null;
       if (window.WaltonGsheetBridge && window.WaltonGsheetBridge.getWaStatusSnapshot) {
-        stRes = await window.WaltonGsheetBridge.getWaStatusSnapshot();
-      } else {
-        const r = await fetch('/api/wa-status', { cache: 'no-store' });
-        if (r.ok) stRes = await r.json();
+        try { stRes = await window.WaltonGsheetBridge.getWaStatusSnapshot(); } catch (e) {}
       }
-      if (!stRes) return;
+      if (!stRes) {
+        const urls = ['/api/wa-status', 'http://localhost:8080/api/wa-status', 'http://127.0.0.1:8080/api/wa-status'];
+        for (const u of urls) {
+          try {
+            const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+            const t = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
+            const r = await fetch(u, { cache: 'no-store', signal: ctrl ? ctrl.signal : undefined });
+            if (t) clearTimeout(t);
+            if (r.ok) { stRes = await r.json(); break; }
+          } catch (e) {}
+        }
+      }
+      if (!stRes) {
+        if (pill) {
+          pill.textContent = '⚠️ Server Offline';
+          pill.style.background = '#fee2e2';
+          pill.style.color = '#b91c1c';
+        }
+        return;
+      }
       const st = stRes.state || {};
       const cfg = stRes.config || {};
       _waConnected = (st.status === 'connected');
@@ -6100,20 +6199,25 @@ Outdoor version : 2326
         _waKnownGroups = st.groups;
       }
 
-      // Initialize selected groups from saved filter/config once
+      // Initialize or sync selected groups automatically from Target Group / saved config
+      const saved = loadWaBinFilters();
+      const cfgIds = Array.isArray(cfg.whatsappGroupIds) ? cfg.whatsappGroupIds.map(x => String(x || '').trim()).filter(Boolean) : [];
       if (_waSelectedGroupIds.length === 0) {
-        const saved = loadWaBinFilters();
         if (Array.isArray(saved.selectedGroupIds) && saved.selectedGroupIds.length > 0) {
           _waSelectedGroupIds = saved.selectedGroupIds.slice();
-        } else if (Array.isArray(cfg.whatsappGroupIds) && cfg.whatsappGroupIds.length > 0) {
-          _waSelectedGroupIds = cfg.whatsappGroupIds.slice();
+        } else if (cfgIds.length > 0) {
+          _waSelectedGroupIds = cfgIds.slice();
         } else if (cfg.whatsappGroupId) {
-          _waSelectedGroupIds = [String(cfg.whatsappGroupId)];
+          _waSelectedGroupIds = [String(cfg.whatsappGroupId).trim()];
         } else if (cfg.whatsappGroupName && _waKnownGroups.length > 0) {
           const lower = cfg.whatsappGroupName.toLowerCase();
           const m = _waKnownGroups.find(g => (g.name || '').toLowerCase().includes(lower));
           if (m) _waSelectedGroupIds = [m.id];
         }
+      }
+      // Keep active per-group tab valid
+      if (_waActiveGroupFilter && !_waSelectedGroupIds.includes(_waActiveGroupFilter)) {
+        _waActiveGroupFilter = '';
       }
 
       if (pill) {
@@ -6182,8 +6286,10 @@ Outdoor version : 2326
 
     const filtered = all.filter(it => {
       if (!it) return false;
-      // Filter by selected group(s) when specific groups are selected
-      if (selGroups.length > 0 && it.groupId && !selGroups.includes(it.groupId)) {
+      // Filter by active single-group chip OR selected group(s)
+      if (_waActiveGroupFilter && it.groupId && it.groupId !== _waActiveGroupFilter) {
+        return false;
+      } else if (!_waActiveGroupFilter && selGroups.length > 0 && it.groupId && !selGroups.includes(it.groupId)) {
         return false;
       }
       // Filter strictly by selected From/To Date + Time range
@@ -6277,8 +6383,15 @@ Outdoor version : 2326
       : `Showing all ${count} stored pending message(s)`;
 
     updatePresetButtonStyles();
+    renderConnectedGroupChipsBar();
     renderWaBinSummaryStrip(rawArr);
-    renderMonthlyCostSavingSummary(allStored);
+    const groupScopedForCost = allStored.filter(it => {
+      if (!it) return false;
+      if (_waActiveGroupFilter && it.groupId && it.groupId !== _waActiveGroupFilter) return false;
+      if (!_waActiveGroupFilter && _waSelectedGroupIds.length > 0 && it.groupId && !_waSelectedGroupIds.includes(it.groupId)) return false;
+      return true;
+    });
+    renderMonthlyCostSavingSummary(groupScopedForCost);
     applyVerifierTopicPermissions();
 
     if (!hasVerifierTopic('wa_observations')) {
@@ -6924,9 +7037,10 @@ Outdoor version : 2326
       };
     }
 
-    // Listen for live RBAC topic permission updates from parent dashboard shell
+    // Listen for live RBAC topic permission updates & WhatsApp group changes
     window.addEventListener('message', (ev) => {
-      if (ev && ev.data && ev.data.type === 'walton-rbac-topics') {
+      if (!ev || !ev.data) return;
+      if (ev.data.type === 'walton-rbac-topics') {
         _waVerifierPerm = {
           isOwner: Boolean(ev.data.isOwner),
           isGuest: Boolean(ev.data.isGuest),
@@ -6934,6 +7048,13 @@ Outdoor version : 2326
         };
         applyVerifierTopicPermissions();
         renderWaEmailBin(_waEmailBinItems);
+      } else if (ev.data.type === 'walton-wa-groups-updated') {
+        const newGid = String(ev.data.groupId || '').trim();
+        if (newGid && !_waSelectedGroupIds.includes(newGid)) {
+          _waSelectedGroupIds.push(newGid);
+          saveWaBinFilters({ selectedGroupIds: _waSelectedGroupIds });
+        }
+        syncWaConnectionAndGroups(true).then(() => renderWaEmailBin(_waEmailBinItems));
       }
     });
 
