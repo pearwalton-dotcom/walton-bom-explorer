@@ -951,7 +951,7 @@
             <td style="color:#94a3b8; font-size:11.5px;">${o.addedAt || 'Configured'}</td>
             <td>
               ${(!isPrimary && owners.length > 1) ? `
-                <button type="button" class="btn-remove-owner" onclick="window.RBAC.removeOwner('${o.email}')" title="Revoke Owner Privileges">
+                <button type="button" class="btn-remove-owner" onclick="window.RBAC.removeOwner('${o.email}')" title="Revoke Admin Privileges">
                   Remove
                 </button>
               ` : '<span style="color:#64748b; font-size:11px;">Protected</span>'}
@@ -1000,7 +1000,7 @@
     },
 
     removeOwner: async function(email) {
-      if (!confirm(`Are you sure you want to remove owner privileges for ${email}?`)) {
+      if (!confirm(`Are you sure you want to remove Admin privileges for ${email}?`)) {
         return;
       }
       
@@ -1029,9 +1029,10 @@
       } catch (err) {}
 
       if (typeof showToast === 'function') {
-        showToast(`Revoked owner privileges for ${email}`);
+        showToast(`Revoked Admin privileges for ${email}`);
       }
       await this.refreshOwnersList();
+      await this.refreshAuditHistoryList();
     },
 
     fetchPendingRequests: async function() {
@@ -1093,8 +1094,8 @@
                 <button type="button" class="btn-approve-req" onclick="window.RBAC.reviewRequest('${r.id}', 'approve', false)" title="Approve Access for this feature">
                   ✓ Approve
                 </button>
-                <button type="button" class="btn-make-owner" onclick="window.RBAC.reviewRequest('${r.id}', 'approve', true)" title="Grant Full Owner Privileges">
-                  👑 Make Owner
+                <button type="button" class="btn-make-owner" onclick="window.RBAC.reviewRequest('${r.id}', 'approve', true)" title="Grant Full Admin Privileges">
+                  👑 Make Admin
                 </button>
                 <button type="button" class="btn-reject-req" onclick="window.RBAC.reviewRequest('${r.id}', 'reject', false)" title="Reject Request">
                   ✕ Reject
