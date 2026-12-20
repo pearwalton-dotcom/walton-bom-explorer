@@ -212,11 +212,16 @@
       }
     },
 
+    _gdriveRecentMonth: '',
+
     updateTelemetryHud: function (data) {
       var widget = document.getElementById('ebsAuthWidget');
       if (!widget) return;
 
-      var monthShort = (data && data.currentMonthShort) || 'Nov 2026';
+      var nowDt = new Date();
+      var mShortNames = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+      var dynamicFallbackShort = mShortNames[nowDt.getMonth()] + ' ' + nowDt.getFullYear();
+      var monthShort = (data && (data.currentMonthShort || (data.recentMonth ? String(data.recentMonth).slice(0, 3) + ' ' + (String(data.recentMonth).match(/20\d\d/) || [nowDt.getFullYear()])[0] : ''))) || dynamicFallbackShort;
 
       // 1. Syncing in progress state
       if (this.isProcessingSync || (data && (data.status === 'syncing' || data.status === 'extracting'))) {
@@ -560,6 +565,17 @@
         '</div>' +
         '</div>' +
 
+        // Error Banner (Hidden by default, shown when Drive or any file fails)
+        '<div id="gdriveErrorBanner" style="display:none; background:rgba(239, 68, 68, 0.12); border:1.5px solid #ef4444; border-radius:10px; padding:10px 14px; margin-bottom:12px;">' +
+        '<div style="display:flex; align-items:flex-start; gap:9px;">' +
+        '<span style="font-size:18px; line-height:1;">⚠️</span>' +
+        '<div style="flex:1;">' +
+        '<strong style="color:#ef4444; font-size:12.5px; display:block; margin-bottom:2px;">Google Drive Sync / File Warning</strong>' +
+        '<div id="gdriveErrorDetails" style="font-size:11.5px; line-height:1.4; color:#b91c1c;"></div>' +
+        '</div>' +
+        '</div>' +
+        '</div>' +
+
         // Connected Folder Info Box
         '<div class="gdrive-folder-card" style="border-radius:10px; padding:12px 14px; margin-bottom:12px;">' +
         '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:7px; flex-wrap:wrap; gap:6px;">' +
@@ -580,41 +596,40 @@
         '</div>' +
         '</div>' +
 
-        // Month Selector Card
+        // Month Selector Card (100% Dynamic — No Hardcoded Months)
         '<div class="gdrive-month-card" style="border-radius:10px; padding:12px 14px; margin-bottom:12px;">' +
-        '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:7px;">' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:7px; flex-wrap:wrap; gap:6px;">' +
         '<label for="gdriveMonthSelect" class="gdrive-month-label" style="font-size:12.5px; display:flex; align-items:center; gap:6px; margin:0;">' +
         '<span>📅</span> Target Month to Sync:' +
         '</label>' +
         '<span id="gdriveRecentDetectedBadge" class="gdrive-recent-badge" style="font-size:11px; padding:3px 10px; border-radius:6px;">' +
-        '🌟 Recent: November' +
+        '⏳ Detecting latest month...' +
         '</span>' +
         '</div>' +
         '<select id="gdriveMonthSelect" class="gdrive-month-select" onchange="window.MonthlyBomNotifier.onMonthSelectChange()" style="width:100%; padding:8px 11px; font-size:12.5px; border-radius:6px; cursor:pointer;">' +
-        '<option value="auto">🌟 Auto-detect Recent Month (Recommended)</option>' +
-        '<option value="November" selected>📅 November (Most Recent Folder)</option>' +
-        '<option value="October">📅 October</option>' +
+        '<option value="auto" selected>🌟 Auto-detect Latest Month (Recommended)</option>' +
         '</select>' +
-        '<div class="gdrive-file-chips" style="display:flex; gap:12px; margin-top:8px; font-size:11.5px; flex-wrap:wrap;">' +
-        '<span><span class="tick-mark">✓</span> RAC.xls (Room AC)</span>' +
-        '<span><span class="tick-mark">✓</span> CAC.xls (Commercial AC)</span>' +
-        '<span><span class="tick-mark">✓</span> Chiller.xls (Chiller Units)</span>' +
+        '<div class="gdrive-file-chips" id="gdriveValidationChips" style="display:flex; gap:10px; margin-top:8px; font-size:11px; flex-wrap:wrap; align-items:center;">' +
+        '<span><span class="tick-mark">✓</span> Auto Latest Month Folder</span>' +
+        '<span><span class="tick-mark">✓</span> Strict Single-Month Source (No Mixing)</span>' +
+        '<span><span class="tick-mark">✓</span> SHA-256 Duplicate Verification</span>' +
         '</div>' +
         '</div>' +
 
-        // Folder Files Viewer Card (Read-only View of Files Inside Selected Folder)
+        // Folder Files Viewer Card (Read-only View of ALL Files Inside Selected Folder)
         '<div class="gdrive-files-box" id="gdriveFolderFilesBox" style="border-radius:10px; padding:11px 14px; margin-bottom:12px;">' +
         '<div class="gdrive-files-header" style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; flex-wrap:wrap;">' +
-        '<div style="display:flex; align-items:center; gap:7px;">' +
+        '<div style="display:flex; align-items:center; gap:7px; flex-wrap:wrap;">' +
         '<span style="font-size:15px;">📂</span>' +
-        '<strong class="gdrive-files-title" id="gdriveFilesTitle" style="font-size:12px;">Files in Selected Folder</strong>' +
+        '<strong class="gdrive-files-title" id="gdriveFilesTitle" style="font-size:12px;">Files in Latest Folder</strong>' +
         '<span class="gdrive-files-count" id="gdriveFilesCountBadge">Scanning...</span>' +
+        '<span id="gdriveFilesRecordSummary" style="font-size:10.5px; font-weight:700; color:#10b981;"></span>' +
         '</div>' +
         '<button type="button" class="btn gdrive-btn-reload-files" id="btnReloadDriveFiles" onclick="window.MonthlyBomNotifier.loadGDriveFiles()" title="View / refresh files in selected folder">' +
         '<span>👁️</span> Reload List' +
         '</button>' +
         '</div>' +
-        '<div class="gdrive-files-list" id="gdriveFolderFilesList">' +
+        '<div class="gdrive-files-list" id="gdriveFolderFilesList" style="max-height:235px; overflow-y:auto;">' +
         '<div class="gdrive-files-empty">Scanning Google Drive folder files...</div>' +
         '</div>' +
         '</div>' +
@@ -647,7 +662,7 @@
         '<div class="modal-footer gdrive-modal-footer">' +
         '<button type="button" class="btn gdrive-btn-close" onclick="window.MonthlyBomNotifier.closeGDriveSyncModal()" style="padding:8px 16px; font-size:12.5px; border-radius:6px; cursor:pointer;">Close</button>' +
         '<button type="button" class="btn btn-primary" id="btnTriggerGDriveSync" onclick="window.MonthlyBomNotifier.triggerGDriveSync()" style="padding:9px 20px; font-size:13px; font-weight:800; border-radius:6px; background:linear-gradient(135deg, #10b981 0%, #059669 100%); color:#fff; border:none; cursor:pointer; box-shadow:0 4px 14px rgba(16,185,129,0.35);">' +
-        '<span>🔄</span> Sync & Reload November from Google Drive' +
+        '<span>🔄</span> Sync & Reload Latest Month from Google Drive' +
         '</button>' +
         '</div>' +
         '</div>';
