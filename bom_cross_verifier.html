@@ -3538,22 +3538,74 @@
         </div>
 
         <div class="workspace-panel" id="workspacePanel">
-          <!-- WhatsApp Group Email-Ready Bin (Queue of FG messages waiting to be emailed) -->
-          <div id="waEmailBinSection" style="margin-bottom: 14px; border: 1.5px solid #0284c7; border-radius: 10px; background: linear-gradient(135deg, rgba(2,132,199,0.08) 0%, rgba(16,185,129,0.06) 100%); padding: 10px 14px;">
+          <!-- WhatsApp Group Email-Ready Bin & Date/Time Scanner -->
+          <div id="waEmailBinSection" style="margin-bottom: 14px; border: 1.5px solid #0284c7; border-radius: 10px; background: linear-gradient(135deg, rgba(2,132,199,0.08) 0%, rgba(16,185,129,0.06) 100%); padding: 10px 14px; position: relative;">
             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px;">
-              <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
+              <!-- Left + Right of 0 Pending: Badge + Date Filter + Time Filter -->
+              <div style="display: flex; align-items: center; gap: 7px; flex-wrap: wrap;">
                 <span style="font-size: 16px;">📬</span>
-                <strong style="font-size: 13.5px; color: #0284c7;">WhatsApp Email-Ready Bin</strong>
-                <span id="waEmailBinCountBadge" style="background: #64748b; color: #ffffff; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 800;">0 Pending</span>
-                <span id="waEmailBinSubtitle" style="font-size: 11.5px; color: #64748b;">WhatsApp group FG messages queue here ready to email — sending removes them 1-by-1</span>
+                <strong style="font-size: 13.5px; color: #0284c7; white-space: nowrap;">WhatsApp Email-Ready Bin</strong>
+                <span id="waEmailBinCountBadge" style="background: #64748b; color: #ffffff; padding: 2px 9px; border-radius: 999px; font-size: 11px; font-weight: 800; white-space: nowrap;">0 Pending</span>
+
+                <!-- 03 & 04: Start/End Date + Start/End Time Filter right beside "0 Pending" -->
+                <div id="waBinDateTimeBar" style="display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; background: #ffffff; border: 1px solid #93c5fd; border-radius: 7px; padding: 3px 6px; box-shadow: 0 1px 2px rgba(2,132,199,0.08);">
+                  <span style="font-size: 10.5px; font-weight: 800; color: #0369a1; white-space: nowrap;">From:</span>
+                  <input type="date" id="waBinStartDate" title="Start Date" style="font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 4px; color: #0f172a; background: #f8fafc;">
+                  <input type="time" id="waBinStartTime" value="00:00" title="Start Time" style="font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 3px; color: #0f172a; background: #f8fafc;">
+                  <span style="font-size: 10.5px; font-weight: 800; color: #0369a1; white-space: nowrap; margin-left: 2px;">To:</span>
+                  <input type="date" id="waBinEndDate" title="End Date" style="font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 4px; color: #0f172a; background: #f8fafc;">
+                  <input type="time" id="waBinEndTime" value="23:59" title="End Time" style="font-size: 11px; border: 1px solid #cbd5e1; border-radius: 4px; padding: 2px 3px; color: #0f172a; background: #f8fafc;">
+                  <button type="button" id="btnWaBinPresetToday" title="Set Today 00:00 - 23:59" style="font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px; border: 1px solid #bae6fd; background: #e0f2fe; color: #0369a1; cursor: pointer;">Today</button>
+                  <button type="button" id="btnWaBinPresetYesterday" title="Set Yesterday 00:00 - 23:59" style="font-size: 10px; font-weight: 700; padding: 2px 6px; border-radius: 4px; border: 1px solid #cbd5e1; background: #f1f5f9; color: #334155; cursor: pointer;">Yday</button>
+                </div>
+
+                <!-- 02: Multi-Group Picker -->
+                <div style="position: relative; display: inline-block;">
+                  <button type="button" id="btnWaBinGroupPicker" style="padding: 4px 9px; font-size: 11px; font-weight: 700; background: #ffffff; color: #0f172a; border: 1px solid #93c5fd; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                    <span>👥</span> <span id="waBinGroupPickerLabel">Groups (All/Saved)</span> <span>▾</span>
+                  </button>
+                  <div id="waBinGroupPopover" style="display: none; position: absolute; top: 100%; left: 0; margin-top: 4px; width: 310px; max-height: 320px; background: #ffffff; border: 1.5px solid #0284c7; border-radius: 10px; box-shadow: 0 14px 32px rgba(2,6,23,0.22); z-index: 9500; padding: 8px; flex-direction: column; gap: 6px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; gap: 6px;">
+                      <strong style="font-size: 11.5px; color: #0f172a;">Select WhatsApp Group(s)</strong>
+                      <div style="display: flex; gap: 4px;">
+                        <button type="button" id="btnWaBinGrpRefresh" title="Refresh connected groups" style="font-size: 10.5px; padding: 2px 6px; border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 4px; cursor: pointer;">🔄</button>
+                        <button type="button" id="btnWaBinGrpClose" style="font-size: 10.5px; padding: 2px 6px; border: 1px solid #cbd5e1; background: #f8fafc; border-radius: 4px; cursor: pointer;">✕</button>
+                      </div>
+                    </div>
+                    <input type="text" id="inpWaBinGrpSearch" placeholder="Search connected groups..." style="width: 100%; padding: 5px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 11.5px; box-sizing: border-box;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: 10.5px;">
+                      <button type="button" id="btnWaBinGrpSelectAll" style="border: none; background: transparent; color: #0284c7; font-weight: 700; cursor: pointer; padding: 0;">Select visible</button>
+                      <button type="button" id="btnWaBinGrpClear" style="border: none; background: transparent; color: #dc2626; font-weight: 700; cursor: pointer; padding: 0;">Clear all</button>
+                    </div>
+                    <div id="waBinGroupCheckList" style="max-height: 195px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; border: 1px solid #e2e8f0; border-radius: 6px; padding: 5px; background: #f8fafc;">
+                      <div style="font-size: 11px; color: #64748b; padding: 6px;">Loading connected groups...</div>
+                    </div>
+                    <button type="button" id="btnWaBinGrpSave" style="padding: 5px 10px; font-size: 11.5px; font-weight: 700; background: #0284c7; color: #ffffff; border: none; border-radius: 6px; cursor: pointer;">✓ Save Selected Groups</button>
+                  </div>
+                </div>
               </div>
-              <div style="display: flex; gap: 6px; align-items: center;">
-                <button type="button" id="btnRefreshWaEmailBin" class="btn" style="padding: 4px 10px; font-size: 11.5px; background: #ffffff; color: #0284c7; border: 1px solid #bae6fd; border-radius: 6px; cursor: pointer; font-weight: 700;">
-                  🔄 Refresh Bin
+
+              <!-- Action Buttons -->
+              <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
+                <span id="waBinConnPill" style="font-size: 10.5px; font-weight: 700; padding: 3px 8px; border-radius: 999px; background: #e2e8f0; color: #334155; cursor: pointer; white-space: nowrap;" title="Click to open WhatsApp Connection settings">Checking WA...</span>
+                <button type="button" id="btnWaBinFetchMessages" class="btn" style="padding: 4px 10px; font-size: 11.5px; background: #0284c7; color: #ffffff; border: none; border-radius: 6px; cursor: pointer; font-weight: 700; white-space: nowrap;" title="Fetch FG Code messages from selected group(s) in chosen Date & Time range">
+                  🔍 Fetch Messages
+                </button>
+                <button type="button" id="btnWaBinCreateAllDrafts" class="btn" style="padding: 4px 10px; font-size: 11.5px; background: #15803d; color: #ffffff; border: none; border-radius: 6px; cursor: pointer; font-weight: 700; white-space: nowrap;" title="Create separate Outlook Draft email for each pending FG message (skips duplicates)">
+                  📝 Create All Drafts
+                </button>
+                <button type="button" id="btnRefreshWaEmailBin" class="btn" style="padding: 4px 9px; font-size: 11.5px; background: #ffffff; color: #0284c7; border: 1px solid #bae6fd; border-radius: 6px; cursor: pointer; font-weight: 700; white-space: nowrap;">
+                  🔄 Refresh
                 </button>
               </div>
             </div>
-            <div id="waEmailBinList" style="display: none; margin-top: 10px; flex-direction: column; gap: 8px; max-height: 310px; overflow-y: auto;"></div>
+
+            <!-- 12: Search & Draft Summary Strip -->
+            <div id="waEmailBinSummary" style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 7px; padding-top: 6px; border-top: 1px dashed rgba(2,132,199,0.28); font-size: 11px; color: #334155;">
+              <span id="waEmailBinSubtitle" style="color: #64748b;">Select WhatsApp group(s) + Date/Time range, then click <strong>Fetch Messages</strong> to detect FG Codes &amp; generate Outlook Drafts.</span>
+            </div>
+            <div id="waBinProgressBar" style="display: none; margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: #e0f2fe; border: 1px solid #7dd3fc; color: #0369a1; font-size: 11.5px; font-weight: 700;"></div>
+            <div id="waEmailBinList" style="display: none; margin-top: 9px; flex-direction: column; gap: 8px; max-height: 360px; overflow-y: auto;"></div>
           </div>
           <div class="empty-state" id="emptyState">
             <h3 style="font-size: 15px; font-weight: 600; color: #475569;">Select a Model from the Left Panel</h3>
@@ -4562,6 +4614,9 @@
           <button type="button" id="btnDownloadEmailHtml" class="btn" style="padding: 8px 14px; font-size: 12.5px; font-weight: 600; background: #0f766e; color: white; border: none; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
             <span>📥</span> Download Report HTML
           </button>
+          <button type="button" id="btnSaveOutlookDraft" class="btn" style="padding: 8px 14px; font-size: 12.5px; font-weight: 700; background: #15803d; color: white; border: none; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;" title="Save directly into Microsoft Outlook Drafts folder (without sending)">
+            <span>📝</span> Save to Outlook Drafts
+          </button>
           <button type="button" id="btnOpenInOutlook" class="btn" style="padding: 8px 14px; font-size: 12.5px; font-weight: 600; background: #0284c7; color: white; border: none; border-radius: 6px; cursor: pointer; display: inline-flex; align-items: center; gap: 6px;">
             <span>📧</span> Open in Outlook
           </button>
@@ -4658,7 +4713,7 @@
   <script src="boms_manifest.js?v=20261213_172634"></script>
   <script src="bom_cache.js?v=20261117_02"></script>
   <script src="rm_group_mapping.js?v=20261028_09"></script>
-  <script src="bom_verifier.js?v=20261213_01"></script>
+  <script src="bom_verifier.js?v=20261220_01"></script>
   <script src="product_bom_analyzer.js?v=20261117_02"></script>
   <script src="monthly_bom_notifier.js?v=20261213_01"></script>
   <script src="system_version.js?v=20261209_04"></script>
