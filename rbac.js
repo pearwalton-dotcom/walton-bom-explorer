@@ -363,7 +363,7 @@
       }
       if (title) {
         const topicCount = Array.isArray(this.allowedTopics) ? this.allowedTopics.length : 1;
-        title.textContent = isOwner ? 'OWNER' : (isGuest ? 'GUEST MODE' : `VIEWER (${topicCount})`);
+        title.textContent = isOwner ? 'ADMIN' : (isGuest ? 'GUEST MODE' : `VIEWER (${topicCount})`);
       }
       if (emailEl) emailEl.textContent = (this.currentUser && this.currentUser.email) || (isOwner ? DEFAULT_PRIMARY_OWNER : 'guest@waltonbd.com');
 
@@ -409,7 +409,7 @@
           <span style="display:flex; gap:8px; align-items:center;">
             <button type="button" onclick="window.RBAC.openRequestAccessModal('Additional Dashboard Topics', 'topic_access', 'Topic-wise Access Control')" style="background:#0284c7; color:#fff; border:none; padding:3px 10px; border-radius:5px; font-size:11px; font-weight:700; cursor:pointer;">🔑 Request More Topics</button>
             <button type="button" onclick="window.RBAC.openLoginSwitchModal()" style="background:rgba(255,255,255,0.12); color:#e2e8f0; border:1px solid rgba(255,255,255,0.28); padding:3px 10px; border-radius:5px; font-size:11px; font-weight:600; cursor:pointer;">Sign In</button>
-            ${previewActive ? `<button type="button" onclick="window.RBAC.exitGuestPreview()" style="background:#f59e0b; color:#0f172a; border:none; padding:3px 10px; border-radius:5px; font-size:11px; font-weight:800; cursor:pointer;">👑 Return to Owner</button>` : ''}
+            ${previewActive ? `<button type="button" onclick="window.RBAC.exitGuestPreview()" style="background:#f59e0b; color:#0f172a; border:none; padding:3px 10px; border-radius:5px; font-size:11px; font-weight:800; cursor:pointer;">👑 Return to Admin</button>` : ''}
           </span>
         `;
       } else if (guestBanner) {
@@ -652,6 +652,58 @@
       await this.refreshOwnersList();
       await this.refreshPendingRequestsList();
       await this.refreshTopicUsersList();
+      await this.refreshAuditHistoryList();
+    },
+
+    copyUserAccessLink: async function(email) {
+      const clean = String(email || '').trim().toLowerCase();
+      if (!clean) return;
+      const base = window.location.origin + window.location.pathname;
+      const url = `${base}?user=${encodeURIComponent(clean)}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        if (typeof showToast === 'function') showToast(`🔗 Personal access link copied for ${clean}!`);
+      } catch (e) {
+        prompt(`Copy Access Link for ${clean}:`, url);
+      }
+    },
+
+    refreshAuditHistoryList: async function() {
+      const tbody = document.getElementById('rbacAuditLogTbody');
+      if (!tbody) return;
+      try {
+        const res = await fetch(this.getApiUrl('/api/rbac/audit-log'), {
+          headers: { 'X-User-Email': this.getUserEmail() }
+        });
+        if (!res.ok) {
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:12px; color:#f87171;">Only authorized Admins can view Access Change History.</td></tr>';
+          return;
+        }
+        const data = await res.json();
+        const logs = Array.isArray(data.logs) ? data.logs : [];
+        if (!logs.length) {
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:12px; color:#94a3b8;">No access changes recorded yet. Every Admin &amp; User permission change will appear here.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = logs.slice(0, 60).map(l => {
+          const act = String(l.action || '');
+          const isAdd = /ADD_ADMIN|GRANT|APPROVE/.test(act);
+          const isDel = /REMOVE|REVOKE|REJECT/.test(act);
+          const bg = isAdd ? 'rgba(22,163,74,0.22)' : (isDel ? 'rgba(239,68,68,0.22)' : 'rgba(2,132,199,0.22)');
+          const fg = isAdd ? '#86efac' : (isDel ? '#fca5a5' : '#7dd3fc');
+          return `
+            <tr>
+              <td style="font-size:10.5px; color:#94a3b8; white-space:nowrap;">${this.escapeHtml(l.timestamp || '')}</td>
+              <td style="font-size:11px; color:#e2e8f0;">${this.escapeHtml(l.actorEmail || '')}</td>
+              <td><span style="font-size:10px; font-weight:800; padding:2px 6px; border-radius:4px; background:${bg}; color:${fg}; white-space:nowrap;">${this.escapeHtml(act)}</span></td>
+              <td style="font-size:11px; color:#38bdf8;">${this.escapeHtml(l.targetEmail || '')}</td>
+              <td style="font-size:11px; color:#cbd5e1;">${this.escapeHtml(l.details || '')}</td>
+            </tr>
+          `;
+        }).join('');
+      } catch (e) {
+        tbody.innerHTML = '<tr><td colspan="5" style="text-align:center; padding:12px; color:#94a3b8;">Local server required to load audit history.</td></tr>';
+      }
     },
 
     buildGuestShareUrl: function() {
@@ -761,6 +813,7 @@
               <td>${chips}</td>
               <td>
                 <div style="display:flex; gap:5px; flex-wrap:wrap;">
+                  <button type="button" onclick="window.RBAC.copyUserAccessLink('${safeEmail}')" style="background:rgba(56,189,248,0.18); color:#7dd3fc; border:1px solid rgba(56,189,248,0.45); padding:4px 8px; border-radius:5px; font-size:11px; font-weight:700; cursor:pointer;" title="Copy personal dashboard link for ${safeEmail}">🔗 Link</button>
                   <button type="button" onclick="window.RBAC.editUserTopicPermissions('${safeEmail}')" style="background:#0284c7; color:#fff; border:none; padding:4px 8px; border-radius:5px; font-size:11px; font-weight:700; cursor:pointer;">Edit Topics</button>
                   <button type="button" onclick="window.RBAC.revokeUserTopicPermissions('${safeEmail}')" style="background:rgba(239,68,68,0.2); color:#fca5a5; border:1px solid rgba(239,68,68,0.45); padding:4px 8px; border-radius:5px; font-size:11px; font-weight:700; cursor:pointer;">Revoke</button>
                 </div>
@@ -822,6 +875,7 @@
           chk.checked = (chk.value === 'observation');
         });
         await this.refreshTopicUsersList();
+        await this.refreshAuditHistoryList();
       } catch (e) {
         alert('Failed to save permissions: ' + e.message);
       }
@@ -845,6 +899,7 @@
         }
         if (typeof showToast === 'function') showToast(`🚫 Revoked ${email} back to Guest Mode.`);
         await this.refreshTopicUsersList();
+        await this.refreshAuditHistoryList();
       } catch (e) {
         alert('Failed to revoke: ' + e.message);
       }
