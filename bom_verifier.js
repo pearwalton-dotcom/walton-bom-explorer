@@ -2027,8 +2027,21 @@
 
       let code = null;
       let qty = null;
+      let msgBomQty = null;
+      let msgUom = '';
       let note = '';
       let desc = '';
+
+      // Extract BOM qty & UOM stated in the message (e.g. "is mentioned in bom 0.00625 pcs" / "mentioned in Bom 1 set")
+      if (/\bnot\s*(?:mentioned|listed|given|shown)?\s*in\s*bom\b/i.test(rawLine)) {
+        msgBomQty = 0;
+      } else {
+        const bomQtyMatch = rawLine.match(/\b(?:mentioned|listed|given|shown)?\s*(?:in\s*bom|bom\s*(?:qty|quantity))\s*[:=-]?\s*([0-9]+(?:\.[0-9]+)?)\s*(pcs?|pc|kg|gm|g|ltr|mtr|m|set|nos|rol|sheet|ft|inch)?\b/i);
+        if (bomQtyMatch) {
+          msgBomQty = parseFloat(bomQtyMatch[1]);
+          if (bomQtyMatch[2]) msgUom = bomQtyMatch[2].toUpperCase().replace(/^PC$/, 'PCS');
+        }
+      }
 
       // Check for tolerance note, e.g. "(6% tolerance added )"
       const tolMatch = rawLine.match(/\(([^)]*tolerance[^)]*)\)/i);
@@ -2130,9 +2143,11 @@
       if (code && qty !== null) {
         if (obsMap.has(code)) {
           obsMap.get(code).qty += qty;
+          if (msgBomQty !== null && obsMap.get(code).msgBomQty === null) obsMap.get(code).msgBomQty = msgBomQty;
+          if (msgUom && !obsMap.get(code).msgUom) obsMap.get(code).msgUom = msgUom;
           if (note) obsMap.get(code).note = (obsMap.get(code).note ? obsMap.get(code).note + '; ' : '') + note;
         } else {
-          obsMap.set(code, { rmCode: code, qty, note, desc: desc || '' });
+          obsMap.set(code, { rmCode: code, qty, msgBomQty, msgUom, note, desc: desc || '' });
         }
       }
     });
@@ -2347,31 +2362,44 @@ Outdoor version : 2326
       } else {
         // Not in this specific model's active BOM! Cross-analyze with All Active BOM repository files
         const meta = (wuData && wuData.meta && wuData.meta[code]) ? wuData.meta[code] : null;
+        const msgBomQty = (obs.msgBomQty !== null && obs.msgBomQty !== undefined && !isNaN(obs.msgBomQty)) ? Number(obs.msgBomQty) : 0;
+        const msgUomVal = obs.msgUom || '';
+
         if (meta) {
           // The RM code IS present in All Active BOM files, but not in this model
           unlistedCount++;
           const realName = meta[0] || (obs.desc || `RM #${code}`);
-          const realUom = meta[1] || 'PCS';
+          const realUom = meta[1] || msgUomVal || 'PCS';
           const realPrice = parseFloat(meta[2]) || 0;
-          const costDev = obs.qty * realPrice;
-          totalObsCost += costDev;
+          const bomQtyVal = msgBomQty > 0 ? msgBomQty : 0;
+          const deltaVal = obs.qty - bomQtyVal;
+          const bomCostVal = bomQtyVal * realPrice;
+          const obsCostVal = obs.qty * realPrice;
+          const costDev = obsCostVal - bomCostVal;
+          totalBomCost += bomCostVal;
+          totalObsCost += obsCostVal;
           const rmGroup = classifyRmComponent(realName, code, '');
+          const baseNote = obs.note ? `${obs.note} ` : '';
+          const unlistedNote = bomQtyVal > 0
+            ? `${baseNote}(BOM Qty ${formatNum(bomQtyVal, 6)} from message — not listed in this model's active BOM)`
+            : (obs.note ? `${obs.note} (Active in Walton Active BOM repository, but not listed in this model)` : 'Observed on floor but not listed in active BOM');
 
           const rowItem = {
             status: 'UNLISTED',
             rmGroup,
             rmCode: code,
             rmName: realName,
-            note: obs.note ? `${obs.note} (Active in Walton Active BOM repository, but not listed in this model)` : 'Observed on floor but not listed in active BOM',
+            note: unlistedNote,
             majorCategory: 'Active RM (Other Models)',
             minorCategory: 'Not in Model BOM',
             uom: realUom,
-            bomQty: 0,
+            bomQty: bomQtyVal,
             physicalQty: obs.qty,
-            deltaQty: obs.qty,
+            deltaQty: deltaVal,
             price: realPrice,
             costDeviation: costDev,
-            isRepoActive: true
+            isRepoActive: true,
+            bomQtyFromMessage: bomQtyVal > 0
           };
           rows.push(rowItem);
           floorAuditedMap.set(code, rowItem);
@@ -2380,22 +2408,28 @@ Outdoor version : 2326
           unlistedCount++;
           const unknownName = obs.desc || `Unknown RM #${code}`;
           const rmGroup = classifyRmComponent(unknownName, code, '');
+          const bomQtyVal = msgBomQty > 0 ? msgBomQty : 0;
+          const deltaVal = obs.qty - bomQtyVal;
+          const notFoundNote = bomQtyVal > 0
+            ? `${obs.note ? obs.note + ' ' : ''}(BOM Qty ${formatNum(bomQtyVal, 6)} from message — ❌ Not found in All Active BOM files)`
+            : (obs.note ? `${obs.note} (❌ Data khuje pawa jayni - Not in All Active BOM files)` : '❌ Data khuje pawa jayni (Not found in All Active BOM repository)');
 
           const rowItem = {
             status: 'NOT_FOUND',
             rmGroup,
             rmCode: code.startsWith('UNLISTED') ? 'Unlisted' : code,
             rmName: unknownName,
-            note: obs.note ? `${obs.note} (❌ Data khuje pawa jayni - Not in All Active BOM files)` : '❌ Data khuje pawa jayni (Not found in All Active BOM repository)',
+            note: notFoundNote,
             majorCategory: 'Floor Extra',
             minorCategory: 'Not Found',
-            uom: 'PCS',
-            bomQty: 0,
+            uom: msgUomVal || 'PCS',
+            bomQty: bomQtyVal,
             physicalQty: obs.qty,
-            deltaQty: obs.qty,
+            deltaQty: deltaVal,
             price: 0,
             costDeviation: 0,
-            isRepoActive: false
+            isRepoActive: false,
+            bomQtyFromMessage: bomQtyVal > 0
           };
           rows.push(rowItem);
           floorAuditedMap.set(code, rowItem);
@@ -2611,16 +2645,26 @@ Outdoor version : 2326
         statusBadge = `<span class="diff-badge same" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; font-weight:800; font-size:11px; padding:3px 8px; border-radius:999px;">⚪ Match</span>`;
         qtyDiffHtml = `<span class="val-cost-zero">0.00</span>`;
         costDiffHtml = `<span class="val-cost-zero">৳0.00</span>`;
-      } else if (r.status === 'UNLISTED') {
+      if (r.status === 'UNLISTED') {
         tr.className = 'floor-row-unlisted';
         statusBadge = `<span class="diff-badge changed" style="background:#fef3c7; color:#b45309; border:1px solid #f59e0b; font-weight:800; font-size:11px; padding:3px 8px; border-radius:999px;">⚠️ Not in BOM</span>`;
-        qtyDiffHtml = `<strong class="val-qty-increase">+${formatNum(r.deltaQty, 4)}</strong>`;
-        costDiffHtml = r.price > 0 ? `<strong class="val-cost-increase">+৳${formatNum(r.costDeviation, 2)}</strong>` : `<span class="val-qty-increase" style="font-size: 11px;">Unlisted RM</span>`;
+        if (r.deltaQty > 0.000001) {
+          qtyDiffHtml = `<strong class="val-qty-increase">+${formatNum(r.deltaQty, 6)}</strong>`;
+          costDiffHtml = r.price > 0 ? `<strong class="val-cost-increase">+৳${formatNum(r.costDeviation, 2)}</strong>` : `<span class="val-qty-increase" style="font-size: 11px;">Unlisted RM</span>`;
+        } else if (r.deltaQty < -0.000001) {
+          qtyDiffHtml = `<strong class="val-cost-savings">${formatNum(r.deltaQty, 6)}</strong>`;
+          costDiffHtml = r.price > 0 ? `<strong class="val-cost-savings">-৳${formatNum(Math.abs(r.costDeviation), 2)}</strong>` : `<span class="val-cost-savings" style="font-size: 11px;">From Msg</span>`;
+        } else {
+          qtyDiffHtml = `<span class="val-cost-zero">0</span>`;
+          costDiffHtml = `<span class="val-cost-zero">৳0.00</span>`;
+        }
       } else if (r.status === 'NOT_FOUND') {
         tr.className = 'floor-row-unlisted';
         tr.style.backgroundColor = '#fff1f2';
         statusBadge = `<span style="background:#fee2e2; color:#991b1b; border:1.5px solid #ef4444; font-weight:800; font-size:11px; padding:3px 8px; border-radius:999px; display:inline-flex; align-items:center; gap:3px;">❌ Not Found</span>`;
-        qtyDiffHtml = `<strong style="color:#b91c1c;">+${formatNum(r.deltaQty, 4)}</strong>`;
+        qtyDiffHtml = r.deltaQty > 0.000001
+          ? `<strong style="color:#b91c1c;">+${formatNum(r.deltaQty, 6)}</strong>`
+          : (r.deltaQty < -0.000001 ? `<strong style="color:#15803d;">${formatNum(r.deltaQty, 6)}</strong>` : `<span style="color:#64748b;">0</span>`);
         costDiffHtml = `<span style="color:#991b1b; font-size:11px; font-weight:700;">Data Khuje Pawa Jayni</span>`;
       }
 
@@ -2645,8 +2689,8 @@ Outdoor version : 2326
           ${noteHtml}
         </td>
         <td class="center-cell" style="font-weight: 600; color: #475569;">${r.uom}</td>
-        <td class="num-cell">${formatNum(r.bomQty, 4)}</td>
-        <td class="num-cell" style="font-weight: 700; background: #fffbeb; color: #92400e;">${formatNum(r.physicalQty, 4)}</td>
+        <td class="num-cell">${formatNum(r.bomQty, 6)}</td>
+        <td class="num-cell" style="font-weight: 700; background: #fffbeb; color: #92400e;">${formatNum(r.physicalQty, 6)}</td>
         <td class="num-cell">${qtyDiffHtml}</td>
         <td class="num-cell" style="color: #64748b;">৳${formatNum(r.price, 2)}</td>
         <td class="num-cell">${costDiffHtml}</td>
@@ -2728,6 +2772,7 @@ Outdoor version : 2326
         unlistedCount++;
       } else if (r.status === 'UNLISTED' || (bQty === 0 && r.status !== 'MATCH' && r.status !== 'NOT_FOUND')) {
         unlistedCount++;
+        totalBomCost += bQty * price;
         totalObsCost += pQty * price;
       } else {
         totalBomCost += bQty * price;
@@ -3428,7 +3473,13 @@ Outdoor version : 2326
       if (r.status === 'NOT_FOUND' && r.price <= 0 && r.bomQty <= 0) {
         costDevHtml = `<span style="color: #dc2626; font-size: 11px; font-weight: 700;">Data Khuje Pawa Jayni</span>`;
       } else if (r.status === 'UNLISTED') {
-        costDevHtml = r.price > 0 ? `<strong style="color: #dc2626;">+৳${formatNum(r.costDeviation, 2)}</strong>` : `<span style="color: #b45309; font-size: 11px; font-weight: 600;">Unlisted RM</span>`;
+        if (r.deltaQty > 0.000001) {
+          costDevHtml = r.price > 0 ? `<strong style="color: #dc2626;">+৳${formatNum(r.costDeviation, 2)}</strong>` : `<span style="color: #b45309; font-size: 11px; font-weight: 600;">Unlisted RM</span>`;
+        } else if (r.deltaQty < -0.000001) {
+          costDevHtml = r.price > 0 ? `<strong style="color: #16a34a;">-৳${formatNum(Math.abs(r.costDeviation), 2)}</strong>` : `<span style="color: #16a34a; font-size: 11px; font-weight: 600;">From Msg</span>`;
+        } else {
+          costDevHtml = `<span style="color: #64748b;">৳0.00</span>`;
+        }
       } else if (r.costDeviation > 0.005) {
         costDevHtml = `<strong style="color: #dc2626;">+৳${formatNum(r.costDeviation, 2)}</strong>`;
       } else if (r.costDeviation < -0.005) {
