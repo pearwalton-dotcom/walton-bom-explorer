@@ -946,16 +946,17 @@
         '<div class="mfg-panel">' +
           '<div class="mfg-toolbar">' +
             '<div class="mfg-view-tabs">' +
-              '<button type="button" class="mfg-view-tab active" data-mfg-view="comparison" id="mfgTabComparison">📊 Item Comparison Table</button>' +
-              '<button type="button" class="mfg-view-tab" data-mfg-view="unique" id="mfgTabUnique">🧩 Unique Item Consolidated View</button>' +
+              '<button type="button" class="mfg-view-tab active" data-mfg-view="matrix" id="mfgTabMatrix">📋 Matrix Compare (FG × Qty)</button>' +
+              '<button type="button" class="mfg-view-tab" data-mfg-view="comparison" id="mfgTabComparison">📊 Detailed Diff (Prev vs Curr)</button>' +
+              '<button type="button" class="mfg-view-tab" data-mfg-view="unique" id="mfgTabUnique">🧩 Unique Item Consolidated</button>' +
             '</div>' +
             '<div class="mfg-row">' +
               '<label style="font-size:11.5px; display:inline-flex; align-items:center; gap:5px; cursor:pointer; font-weight:700;">' +
-                '<input type="checkbox" id="mfgChkGroupByFg" checked> Group by FG' +
+                '<input type="checkbox" id="mfgChkGroupByFg" checked> Group by FG (Diff)' +
               '</label>' +
               '<select class="mfg-select" id="mfgExportMenuSel" style="font-size:11.5px; font-weight:700;">' +
-                '<option value="">📥 Export Excel Report...</option>' +
-                '<option value="all">Export All Comparison Results</option>' +
+                '<option value="matrix">📥 Export Matrix Format (3-Tier Excel)</option>' +
+                '<option value="all">Export All Detailed Comparison</option>' +
                 '<option value="filtered">Export Filtered Results</option>' +
                 '<option value="fgwise">Export FG-wise BOM Comparison</option>' +
                 '<option value="unique">Export Unique Item Analysis</option>' +
@@ -1047,17 +1048,21 @@
       applyFiltersAndRender();
     };
 
+    document.getElementById('mfgTabMatrix').onclick = function () {
+      _viewMode = 'matrix';
+      activateViewTabButton('matrix');
+      _page = 1;
+      renderResultsTable();
+    };
     document.getElementById('mfgTabComparison').onclick = function () {
       _viewMode = 'comparison';
-      this.classList.add('active');
-      document.getElementById('mfgTabUnique').classList.remove('active');
+      activateViewTabButton('comparison');
       _page = 1;
       renderResultsTable();
     };
     document.getElementById('mfgTabUnique').onclick = function () {
       _viewMode = 'unique';
-      this.classList.add('active');
-      document.getElementById('mfgTabComparison').classList.remove('active');
+      activateViewTabButton('unique');
       _page = 1;
       renderResultsTable();
     };
@@ -1297,8 +1302,12 @@
   }
 
   function activateViewTabButton(mode) {
-    document.getElementById('mfgTabComparison').classList.toggle('active', mode === 'comparison');
-    document.getElementById('mfgTabUnique').classList.toggle('active', mode === 'unique');
+    var m = document.getElementById('mfgTabMatrix');
+    var c = document.getElementById('mfgTabComparison');
+    var u = document.getElementById('mfgTabUnique');
+    if (m) m.classList.toggle('active', mode === 'matrix');
+    if (c) c.classList.toggle('active', mode === 'comparison');
+    if (u) u.classList.toggle('active', mode === 'unique');
   }
 
   function populateDynamicFilterDropdowns() {
@@ -1361,7 +1370,8 @@
       return;
     }
 
-    var dataset = _viewMode === 'unique' ? _filteredUniqueRows : _filteredRows;
+    var dataset = _viewMode === 'matrix' ? _filteredMatrixRows
+      : (_viewMode === 'unique' ? _filteredUniqueRows : _filteredRows);
     var total = dataset.length;
     var totalPages = Math.max(1, Math.ceil(total / _pageSize));
     if (_page > totalPages) _page = totalPages;
@@ -1374,7 +1384,72 @@
       return;
     }
 
-    if (_viewMode === 'unique') {
+    if (_viewMode === 'matrix') {
+      // EXACT 3-tier Matrix Table Format:
+      // Row 1: SL. No. | Item Code | Item Name | UOM | Import/Local | FG Code 1 | FG Code 2 | ...
+      // Row 2:                                                       | Version 1 | Version 2 | ...
+      // Row 3:                                                       |    Qty    |    Qty    | ...
+      var r1Cols = _matrixCols.map(function (c) {
+        return '<th data-mxsort="FG:' + esc(c.fgCode) + '" title="' + esc(c.fgName) + '" style="cursor:pointer;">' + esc(c.fgCode) + sortIndicator('FG:' + c.fgCode, _matrixSort) + '</th>';
+      }).join('');
+      var r2Cols = _matrixCols.map(function (c) {
+        return '<th title="' + esc(c.fgName) + '">' + esc(c.version || 'Standard') + '</th>';
+      }).join('');
+      var r3Cols = _matrixCols.map(function () {
+        return '<th>Qty</th>';
+      }).join('');
+
+      var mxThead = '<thead>' +
+        '<tr class="mfg-mx-r1">' +
+          '<th rowspan="3" style="width:62px;">SL. No.</th>' +
+          '<th rowspan="3" class="mfg-mx-left" data-mxsort="itemCode" style="width:105px;">Item Code' + sortIndicator('itemCode', _matrixSort) + '</th>' +
+          '<th rowspan="3" class="mfg-mx-left" data-mxsort="itemName" style="min-width:240px;">Item Name' + sortIndicator('itemName', _matrixSort) + '</th>' +
+          '<th rowspan="3" data-mxsort="uom" style="width:68px;cursor:pointer;">UOM' + sortIndicator('uom', _matrixSort) + '</th>' +
+          '<th rowspan="3" data-mxsort="category" style="width:105px;cursor:pointer;">Import/Local' + sortIndicator('category', _matrixSort) + '</th>' +
+          r1Cols +
+        '</tr>' +
+        '<tr class="mfg-mx-r2">' + r2Cols + '</tr>' +
+        '<tr class="mfg-mx-r3">' + r3Cols + '</tr>' +
+      '</thead>';
+
+      var mxBody = pageSlice.map(function (mx, i) {
+        var qtyTds = _matrixCols.map(function (c) {
+          var cell = mx.cells[c.fgCode];
+          if (!cell || (cell.currQty <= 1e-12 && !cell.uomConflict)) {
+            return '<td class="mfg-mx-qty mfg-mx-qty-missing">—</td>';
+          }
+          if (cell.uomConflict || mx.hasUomMismatch) {
+            return '<td class="mfg-mx-qty mfg-mx-qty-uom" title="UOM: ' + esc(cell.uom) + '">' + fmtQty(cell.currQty) + ' ' + esc(cell.uom) + '</td>';
+          }
+          var cls = mx.hasDiffAcrossFgs ? 'mfg-mx-qty mfg-mx-qty-diff' : 'mfg-mx-qty';
+          return '<td class="' + cls + '" title="' + esc(c.fgCode + ' (' + c.version + '): ' + fmtQty(cell.currQty) + ' ' + cell.uom + ' | Status: ' + cell.status) + '">' + fmtQty(cell.currQty) + '</td>';
+        }).join('');
+        var uomShow = mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom;
+        return '<tr class="mfg-mx-row" data-mxidx="' + (start + i) + '">' +
+          '<td style="text-align:center;font-weight:700;">' + (start + i + 1) + '</td>' +
+          '<td class="mfg-fg-code">' + esc(mx.itemCode) + '</td>' +
+          '<td>' + esc(mx.itemName) + '</td>' +
+          '<td style="text-align:center;font-weight:700;">' + esc(uomShow) + '</td>' +
+          '<td style="text-align:center;">' + esc(mx.category) + '</td>' +
+          qtyTds +
+        '</tr>';
+      }).join('');
+
+      wrap.innerHTML = '<table class="mfg-matrix-table">' + mxThead + '<tbody>' + mxBody + '</tbody></table>';
+      wrap.querySelectorAll('th[data-mxsort]').forEach(function (th) {
+        th.onclick = function () {
+          var col = th.dataset.mxsort;
+          if (_matrixSort.col === col) _matrixSort.dir = _matrixSort.dir === 'asc' ? 'desc' : 'asc';
+          else { _matrixSort.col = col; _matrixSort.dir = col.indexOf('FG:') === 0 ? 'desc' : 'asc'; }
+          applyFiltersAndRender();
+        };
+      });
+      wrap.querySelectorAll('tr[data-mxidx]').forEach(function (tr) {
+        tr.onclick = function () {
+          openMatrixDetailModal(_filteredMatrixRows[Number(tr.dataset.mxidx)]);
+        };
+      });
+    } else if (_viewMode === 'unique') {
       var uThead = '<thead><tr>' +
         '<th>SL</th>' +
         '<th data-usort="itemCode">Item Code' + sortIndicator('itemCode', _uniqueSort) + '</th>' +
@@ -1575,6 +1650,37 @@
     document.getElementById('mfgModalClose').onclick = closeDetailModal;
   }
 
+  function openMatrixDetailModal(mx) {
+    if (!mx) return;
+    closeDetailModal();
+    var fgRowsHtml = _matrixCols.map(function (c) {
+      var cell = mx.cells[c.fgCode];
+      if (!cell) {
+        return '<tr><td class="mfg-fg-code">' + esc(c.fgCode) + '</td><td>' + esc(c.version) + '</td><td>—</td><td class="mfg-num">0</td><td class="mfg-num">0</td><td class="mfg-num">—</td><td><span class="mfg-badge mfg-st-unchanged">NOT IN BOM</span></td></tr>';
+      }
+      var diffTxt = cell.uomConflict ? 'UOM!' : (cell.qtyDiff == null ? '—' : ((cell.qtyDiff > 0 ? '+' : '') + fmtQty(cell.qtyDiff)));
+      return '<tr><td class="mfg-fg-code">' + esc(c.fgCode) + '</td><td>' + esc(c.version) + '</td><td>' + esc(cell.uom) + '</td><td class="mfg-num">' + fmtQty(cell.prevQty) + '</td><td class="mfg-num"><strong>' + fmtQty(cell.currQty) + '</strong></td><td class="mfg-num">' + esc(diffTxt) + '</td><td>' + statusBadgeHtml(cell.status) + '</td></tr>';
+    }).join('');
+
+    var div = document.createElement('div');
+    div.id = 'mfgDetailModal';
+    div.className = 'mfg-modal-backdrop';
+    div.innerHTML =
+      '<div class="mfg-modal">' +
+        '<div class="mfg-modal-head">' +
+          '<div><div style="font-weight:800;font-size:15px;">Item ' + esc(mx.itemCode) + ' — Side-by-Side FG Matrix Detail</div><div style="font-size:11.5px;color:#cbd5e1;">' + esc(mx.itemName) + ' • ' + esc(mx.uom) + ' • ' + esc(mx.category) + '</div></div>' +
+          '<button type="button" id="mfgModalClose" style="background:rgba(255,255,255,0.16);border:none;color:#fff;width:30px;height:30px;border-radius:7px;cursor:pointer;font-size:16px;">✕</button>' +
+        '</div>' +
+        '<div class="mfg-modal-body">' +
+          '<div><strong>Used in:</strong> ' + mx.fgCount + ' / ' + _matrixCols.length + ' selected FG(s)' + (mx.hasDiffAcrossFgs ? ' &nbsp;<span class="mfg-badge mfg-st-increased">QTY DIFFERS ACROSS FGs</span>' : '') + (mx.hasUomMismatch ? ' &nbsp;<span class="mfg-badge mfg-st-uom">UOM MISMATCH</span>' : '') + '</div>' +
+          '<table class="mfg-sel-table"><thead><tr><th>FG Code</th><th>Version</th><th>UOM</th><th class="mfg-num">Prev Qty</th><th class="mfg-num">Curr Qty</th><th class="mfg-num">Diff</th><th>Status</th></tr></thead><tbody>' + fgRowsHtml + '</tbody></table>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(div);
+    div.onclick = function (e) { if (e.target === div) closeDetailModal(); };
+    document.getElementById('mfgModalClose').onclick = closeDetailModal;
+  }
+
   function openUniqueDetailModal(u) {
     if (!u) return;
     closeDetailModal();
@@ -1652,7 +1758,49 @@
       }
     };
 
-    if (mode === 'all') {
+    if (mode === 'matrix') {
+      // EXACT 3-tier merged-header Excel export matching the screenshot layout!
+      var r1 = ['SL. No.', 'Item Code', 'Item Name', 'UOM', 'Import/Local'];
+      var r2 = ['', '', '', '', ''];
+      var r3 = ['', '', '', '', ''];
+      _matrixCols.forEach(function (c) {
+        r1.push(c.fgCode);
+        r2.push(c.version || 'Standard');
+        r3.push('Qty');
+      });
+      var aoa = [r1, r2, r3];
+      _filteredMatrixRows.forEach(function (mx, i) {
+        var rowArr = [i + 1, mx.itemCode, mx.itemName, mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom, mx.category];
+        _matrixCols.forEach(function (c) {
+          var cell = mx.cells[c.fgCode];
+          if (!cell || (cell.currQty <= 1e-12 && !cell.uomConflict)) rowArr.push('');
+          else if (cell.uomConflict || mx.hasUomMismatch) rowArr.push(cell.currQty + ' ' + cell.uom);
+          else rowArr.push(Number(cell.currQty.toFixed(6)));
+        });
+        aoa.push(rowArr);
+      });
+      if (XLSX && XLSX.utils && XLSX.writeFile) {
+        var wbM = XLSX.utils.book_new();
+        var wsM = XLSX.utils.aoa_to_sheet(aoa);
+        wsM['!merges'] = [
+          { s: { r: 0, c: 0 }, e: { r: 2, c: 0 } },
+          { s: { r: 0, c: 1 }, e: { r: 2, c: 1 } },
+          { s: { r: 0, c: 2 }, e: { r: 2, c: 2 } },
+          { s: { r: 0, c: 3 }, e: { r: 2, c: 3 } },
+          { s: { r: 0, c: 4 }, e: { r: 2, c: 4 } }
+        ];
+        wsM['!cols'] = [{ wch: 8 }, { wch: 13 }, { wch: 42 }, { wch: 8 }, { wch: 13 }].concat(_matrixCols.map(function () { return { wch: 15 }; }));
+        XLSX.utils.book_append_sheet(wbM, wsM, 'Multi_FG_Matrix');
+        XLSX.writeFile(wbM, fname);
+      } else {
+        var csvM = aoa.map(function (rw) { return rw.map(function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(','); }).join('\n');
+        var bl = new Blob([csvM], { type: 'text/csv;charset=utf-8;' });
+        var lnk = document.createElement('a');
+        lnk.href = URL.createObjectURL(bl);
+        lnk.download = fname.replace('.xlsx', '.csv');
+        lnk.click();
+      }
+    } else if (mode === 'all') {
       writeSheets([{ name: 'All Comparison', rows: _allRows.map(mapRowForExport) }]);
     } else if (mode === 'filtered') {
       writeSheets([{ name: 'Filtered Comparison', rows: _filteredRows.map(mapRowForExport) }]);
