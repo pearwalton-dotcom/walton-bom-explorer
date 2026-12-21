@@ -1677,14 +1677,15 @@ function handleRequest_(body) {
         badge.style.background = status === 'error' ? '#fee2e2' : '#e0f2fe';
         badge.style.color = status === 'error' ? '#b91c1c' : '#0369a1';
       if (btnStart) {
-        if (isBooting && perms.connect) {
+        const hideForOwnQr = Boolean(sec.globalLockActive && sec.isLockOwner && status === 'qr_ready' && st.qrDataUrl);
+        if ((isBooting && perms.connect) || hideForOwnQr) {
           btnStart.style.display = 'none';
         } else {
           btnStart.style.display = 'inline-flex';
           btnStart.disabled = Boolean(sec.globalLockActive && !sec.isLockOwner);
           btnStart.style.opacity = btnStart.disabled ? '0.5' : '1';
           btnStart.style.cursor = btnStart.disabled ? 'not-allowed' : 'pointer';
-          btnStart.textContent = '🔐 CONNECT WHATSAPP';
+          btnStart.textContent = (sec.globalLockActive && sec.isLockOwner && status === 'qr_ready') ? '📷 Show QR Code' : '🔐 CONNECT WHATSAPP';
         }
       }
         if (btnLogout) {
