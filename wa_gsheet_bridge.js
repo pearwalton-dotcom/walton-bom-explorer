@@ -1579,7 +1579,8 @@ function handleRequest_(body) {
         if (linkedBanner) {
           linkedBanner.style.display = 'flex';
           if (linkedTitle) {
-            const phoneTag = phone ? ` (+${phone})` : '';
+            const pClean = phone ? (phone.startsWith('+') ? phone : `+${phone}`) : '';
+            const phoneTag = pClean ? ` (${pClean})` : '';
             linkedTitle.textContent = `WhatsApp Connected & Locked to ${who}${phoneTag}`;
           }
           if (linkedText) {
@@ -1626,10 +1627,10 @@ function handleRequest_(body) {
         badge.style.color = '#15803d';
         if (btnStart) btnStart.style.display = 'none';
         if (btnLogout) {
-          btnLogout.style.display = 'inline-flex';
-          btnLogout.disabled = false;
-          btnLogout.style.opacity = '1';
-          btnLogout.style.cursor = 'pointer';
+          btnLogout.style.display = (sec.authenticated && sec.isLockOwner) ? 'inline-flex' : 'none';
+          btnLogout.disabled = !canLogout;
+          btnLogout.style.opacity = canLogout ? '1' : '0.5';
+          btnLogout.style.cursor = canLogout ? 'pointer' : 'not-allowed';
           btnLogout.textContent = 'Cancel / Reset';
         }
         if (qrBox) qrBox.style.display = 'none';
