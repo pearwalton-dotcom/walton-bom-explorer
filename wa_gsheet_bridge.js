@@ -1562,16 +1562,16 @@ function handleRequest_(body) {
           btnLogout.style.display = 'inline-flex';
           if (canLogout) {
             btnLogout.disabled = false;
-            btnLogout.textContent = '🚪 Log Out WhatsApp';
+            btnLogout.textContent = '🚪 Disconnect WhatsApp';
             btnLogout.style.opacity = '1';
             btnLogout.style.cursor = 'pointer';
-            btnLogout.title = 'Log out from this WhatsApp so another user can connect';
+            btnLogout.title = 'Stop listener, verify session termination, and release global lock';
           } else {
             btnLogout.disabled = true;
-            btnLogout.textContent = `🔒 Locked (${linkedEmail})`;
-            btnLogout.style.opacity = '0.6';
+            btnLogout.textContent = '🔒 View Only (Locked)';
+            btnLogout.style.opacity = '0.55';
             btnLogout.style.cursor = 'not-allowed';
-            btnLogout.title = `Locked to ${who} (${linkedEmail}). Only they can log out (or via WhatsApp phone Linked Devices).`;
+            btnLogout.title = sec.lockMessage || `Locked to ${who}. Only the active connection owner can disconnect.`;
           }
         }
         if (qrBox) qrBox.style.display = 'none';
@@ -1600,10 +1600,11 @@ function handleRequest_(body) {
         if (btnStart) btnStart.style.display = 'none';
         if (btnLogout) {
           btnLogout.style.display = 'inline-flex';
-          btnLogout.disabled = false;
-          btnLogout.style.opacity = '1';
-          btnLogout.style.cursor = 'pointer';
-          btnLogout.textContent = '🔄 Refresh QR';
+          const canRefreshQr = Boolean(sec.authenticated && sec.isLockOwner);
+          btnLogout.disabled = !canRefreshQr;
+          btnLogout.style.opacity = canRefreshQr ? '1' : '0.5';
+          btnLogout.style.cursor = canRefreshQr ? 'pointer' : 'not-allowed';
+          btnLogout.textContent = canRefreshQr ? '🔄 Refresh QR' : '🔒 Locked';
         }
         if (qrImg && st.qrDataUrl !== _lastQrDataUrl) {
           _lastQrDataUrl = st.qrDataUrl;
@@ -1652,20 +1653,23 @@ function handleRequest_(body) {
           : (isBooting ? '⚡ Generating QR...' : (res.running ? `⏳ ${status}` : '⚪ Stopped (Click Start)'));
         badge.style.background = status === 'error' ? '#fee2e2' : '#e0f2fe';
         badge.style.color = status === 'error' ? '#b91c1c' : '#0369a1';
-        if (btnStart) {
-          if (isBooting) {
-            btnStart.style.display = 'none';
-          } else {
-            btnStart.style.display = 'inline-flex';
-            btnStart.textContent = '▶ Start / Connect';
-          }
+      if (btnStart) {
+        if (isBooting && perms.connect) {
+          btnStart.style.display = 'none';
+        } else {
+          btnStart.style.display = 'inline-flex';
+          btnStart.disabled = Boolean(sec.globalLockActive && !sec.isLockOwner);
+          btnStart.style.opacity = btnStart.disabled ? '0.5' : '1';
+          btnStart.style.cursor = btnStart.disabled ? 'not-allowed' : 'pointer';
+          btnStart.textContent = '🔐 CONNECT WHATSAPP';
         }
+      }
         if (btnLogout) {
-          btnLogout.style.display = 'inline-flex';
-          btnLogout.disabled = false;
-          btnLogout.style.opacity = '1';
-          btnLogout.style.cursor = 'pointer';
-          btnLogout.textContent = '🔄 Fresh QR';
+          btnLogout.style.display = (sec.authenticated && sec.isLockOwner) ? 'inline-flex' : 'none';
+          btnLogout.disabled = !canLogout;
+          btnLogout.style.opacity = canLogout ? '1' : '0.5';
+          btnLogout.style.cursor = canLogout ? 'pointer' : 'not-allowed';
+          btnLogout.textContent = 'Cancel & Release';
         }
         if (qrBox) qrBox.style.display = 'none';
         if (linkedBanner) linkedBanner.style.display = 'none';
