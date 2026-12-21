@@ -1248,11 +1248,13 @@ function handleRequest_(body) {
         </div>
         <div id="waAuthFormMsg" style="margin-top:6px;font-size:11.5px;"></div>
       `;
-      document.getElementById('btnSubmitWaLogin').onclick = async () => {
+      document.getElementById('btnSubmitWaLogin').onclick = async (ev) => {
+        const btn = ev.currentTarget;
         const email = document.getElementById('waLoginEmail').value.trim();
         const password = document.getElementById('waLoginPassword').value;
         const totpCode = document.getElementById('waLoginTotp').value.trim();
         const msg = document.getElementById('waAuthFormMsg');
+        btn.disabled = true;
         msg.innerHTML = '<span style="color:#0284c7;">Verifying credentials...</span>';
         try {
           const r = await apiCall('/api/wa-auth/login', {
@@ -1270,13 +1272,23 @@ function handleRequest_(body) {
           }
         } catch (e) {
           msg.innerHTML = `<span style="color:#dc2626;">Error: ${escHtml(e.message)}</span>`;
+        } finally {
+          btn.disabled = false;
         }
       };
     } else {
+      const ownerConn = (_lastSecuritySnapshot && _lastSecuritySnapshot.connection) || {};
+      const defaultEmail = ownerConn.ownerAdminEmail || 'pearul54636@gmail.com';
       drawer.innerHTML = `
         <div style="font-size:11px;color:#3730a3;margin-bottom:6px;font-weight:600;">Password Policy: min 10 chars, uppercase, lowercase, number, and special character.</div>
         <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-          <input id="waEnrollEmail" type="email" placeholder="RBAC Admin email (e.g. pearul54636@gmail.com)" style="flex:1;min-width:190px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
+          <datalist id="waRbacEmailSuggestions">
+            <option value="pearul54636@gmail.com"></option>
+            <option value="pearwalton@gmail.com"></option>
+            <option value="kamrulkuet50@gmail.com"></option>
+            <option value="nazrulwalton769@gmail.com"></option>
+          </datalist>
+          <input id="waEnrollEmail" list="waRbacEmailSuggestions" type="email" value="${escHtml(defaultEmail)}" placeholder="RBAC Admin email (e.g. pearul54636@gmail.com)" style="flex:1;min-width:190px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
           <input id="waEnrollName" type="text" placeholder="Full Name" style="width:140px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
           <input id="waEnrollPassword" type="password" placeholder="Strong Password" style="flex:1;min-width:140px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
           <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="chkWaEnrollMfa" checked> Enable MFA</label>
@@ -1284,12 +1296,14 @@ function handleRequest_(body) {
         </div>
         <div id="waAuthFormMsg" style="margin-top:6px;font-size:11.5px;"></div>
       `;
-      document.getElementById('btnSubmitWaEnroll').onclick = async () => {
+      document.getElementById('btnSubmitWaEnroll').onclick = async (ev) => {
+        const btn = ev.currentTarget;
         const email = document.getElementById('waEnrollEmail').value.trim();
         const fullName = document.getElementById('waEnrollName').value.trim();
         const password = document.getElementById('waEnrollPassword').value;
         const enableMfa = document.getElementById('chkWaEnrollMfa').checked;
         const msg = document.getElementById('waAuthFormMsg');
+        btn.disabled = true;
         msg.innerHTML = '<span style="color:#0284c7;">Enrolling admin securely...</span>';
         try {
           const r = await apiCall('/api/wa-auth/bootstrap', {
@@ -1304,9 +1318,11 @@ function handleRequest_(body) {
               drawer.style.display = 'none';
               refreshWaStatus();
             } else if (r.mfaPending && r.totpSecret) {
+              btn.style.display = 'none';
               msg.innerHTML = `
                 <div style="background:#fff;border:1px solid #818cf8;border-radius:7px;padding:8px;margin-top:4px;">
                   <div><strong>Authenticator Secret (TOTP):</strong> <code style="user-select:all;background:#f1f5f9;padding:2px 5px;border-radius:4px;">${escHtml(r.totpSecret)}</code></div>
+                  <div style="font-size:10.5px;color:#475569;margin-top:3px;">Add this key to Google/Microsoft Authenticator, then enter the 6-digit code below (or click Sign In directly to log in before activating MFA).</div>
                   <div style="margin-top:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                     <input id="waConfirmMfaCode" type="text" maxlength="6" placeholder="Enter 6-digit code" style="width:140px;padding:5px 8px;border:1px solid #818cf8;border-radius:6px;font-size:12px;">
                     <button type="button" id="btnConfirmWaMfa" style="padding:5px 10px;background:#16a34a;color:#fff;border:none;border-radius:6px;font-size:11.5px;font-weight:700;cursor:pointer;">Verify & Activate MFA</button>
@@ -1334,6 +1350,8 @@ function handleRequest_(body) {
           }
         } catch (e) {
           msg.innerHTML = `<span style="color:#dc2626;">Error: ${escHtml(e.message)}</span>`;
+        } finally {
+          if (btn.style.display !== 'none') btn.disabled = false;
         }
       };
     }
@@ -1526,7 +1544,11 @@ function handleRequest_(body) {
 
       if (viewOnlyNotice) {
         if (sec.globalLockActive && sec.lockMessage) {
-          viewOnlyNotice.textContent = `🔒 ${sec.lockMessage}`;
+          const ownerEmailHint = (sec.connection && sec.connection.ownerAdminEmail) ? ` (${sec.connection.ownerAdminEmail})` : '';
+          const signInTip = !sec.authenticated
+            ? ` — Sign In above as ${ownerEmailHint || 'the active connection owner'} to disconnect, or as pearwalton@gmail.com for Owner Emergency Disconnect.`
+            : '';
+          viewOnlyNotice.textContent = `🔒 ${sec.lockMessage}${signInTip}`;
           viewOnlyNotice.style.display = 'block';
         } else {
           viewOnlyNotice.style.display = 'none';
