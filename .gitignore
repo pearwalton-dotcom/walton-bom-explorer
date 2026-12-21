@@ -3,6 +3,14 @@ ebs_config.json
 rbac_config.json
 rbac_audit_log.json
 gdrive_config.json
+wa_security_state.json
+wa_security_audit.jsonl
+wa_auth_users.json
+wa_sessions.json
+wa_devices.json
+wa_connection_history.json
+.wa_security_master.key
+.wa_internal_token
 last_sync.json
 last_active_sync.json
 last_gdrive_sync.json
