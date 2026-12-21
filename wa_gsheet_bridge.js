@@ -841,23 +841,55 @@ function handleRequest_(body) {
 
     document.getElementById('btnSaveTestGsheet').onclick = saveAndTestWebhook;
     document.getElementById('btnStartWaService').onclick = () => {
-      if (_lastWaStatus === 'connected') {
-        showWaNotificationToast('WhatsApp Locked', `Already locked to ${_lastWaUser}. Log out first before connecting another account.`, 'warn');
+      const sec = _lastSecuritySnapshot || {};
+      if (sec.globalLockActive && !sec.isLockOwner) {
+        showWaNotificationToast('Global Lock Active', sec.lockMessage || 'Another Admin owns the active WhatsApp session.', 'warn');
         return;
       }
-      const needsRestart = ['error', 'disconnected'].includes(_lastWaStatus);
-      controlWa(needsRestart ? 'restart' : 'start');
+      if (!sec.authenticated) {
+        openWaAuthForm('login');
+        showWaNotificationToast('Authentication Required', 'Please sign in with your Admin account (and MFA) to connect WhatsApp.', 'info');
+        return;
+      }
+      controlWa('request_connection');
     };
     document.getElementById('btnLogoutWaService').onclick = () => {
+      const sec = _lastSecuritySnapshot || {};
+      if (!sec.authenticated) {
+        openWaAuthForm('login');
+        showWaNotificationToast('Authentication Required', 'Sign in as the active connection owner to disconnect.', 'info');
+        return;
+      }
+      if (sec.globalLockActive && !sec.isLockOwner) {
+        showWaNotificationToast('View-Only Access', sec.lockMessage || 'Only the active connection owner can disconnect.', 'warn');
+        return;
+      }
       if (_lastWaStatus === 'connected') {
-        if (!confirm(`Log out from "${_lastWaUser}" WhatsApp? After logging out, any new user can scan QR to log in.`)) return;
+        if (!confirm(`Disconnect from "${_lastWaUser}" WhatsApp? This will stop the listener, revoke the session, verify termination, and release the global lock.`)) return;
         controlWa('logout');
-      } else if (_lastWaStatus === 'qr_ready' || _lastWaStatus === 'starting' || _lastWaStatus === 'logged_out') {
+      } else if (_lastWaStatus === 'qr_ready') {
         controlWa('refresh_qr');
       } else {
         controlWa('logout');
       }
     };
+    document.getElementById('btnVerifyTerminationWa').onclick = () => {
+      if (!confirm('Verify that the previous listener process is offline and safely release the global lock?')) return;
+      controlWa('verify_termination');
+    };
+    document.getElementById('btnEmergencyDisconnectWa').onclick = () => {
+      const reason = prompt('OWNER EMERGENCY DISCONNECT\n\nEnter audit reason for revoking the active WhatsApp session and releasing the global lock:', 'Security incident / administrative override');
+      if (reason === null) return;
+      if (!confirm('FINAL CONFIRMATION: Immediately revoke session, stop Listener, record critical audit event, and release global lock?')) return;
+      controlWa('emergency_disconnect', { reason });
+    };
+    document.getElementById('btnWaAuthOpenLogin').onclick = () => openWaAuthForm('login');
+    document.getElementById('btnWaAuthOpenEnroll').onclick = () => openWaAuthForm('enroll');
+    document.getElementById('btnWaAuthMfaSetup').onclick = startWaMfaSetup;
+    document.getElementById('btnWaAuthSignOut').onclick = signOutWaAdminSession;
+    document.getElementById('btnWaTabHistory').onclick = () => loadWaSecurityDrawer('history');
+    document.getElementById('btnWaTabAudit').onclick = () => loadWaSecurityDrawer('audit');
+    document.getElementById('btnWaTabDevices').onclick = () => loadWaSecurityDrawer('devices');
     document.getElementById('selWaGroup').addEventListener('change', (e) => {
       const selEl = e.target;
       const inpEl = document.getElementById('inpWaGroupName');
@@ -1432,4 +1464,152 @@ function handleRequest_(body) {
     } catch (e) {
       msgs.push(`⚠️ Sheet Editor: ${e.message}`);
     }
-    out.innerHTML = `<span style="color:#15803d;font-weight
+    out.innerHTML = `<span style="color:#15803d;font-weight:700;">${msgs.join(' | ')}</span>`;
+  }
+
+  async function openModal() {
+    ensureWaStylesInjected();
+    ensureModalInjected();
+    requestBrowserNotificationPermission();
+    _modalIsOpen = true;
+    const modal = document.getElementById('waGsheetModal');
+    modal.style.display = 'flex';
+
+    const inpUrl = document.getElementById('inpGsheetWebhookUrl');
+    const chkRep = document.getElementById('chkAutoReportSync');
+    const chkMail = document.getElementById('chkAutoMailSync');
+    const inpGrp = document.getElementById('inpWaGroupName');
+
+    inpUrl.value = getCachedWebhookUrl();
+    chkRep.checked = isAutoReportSyncEnabled();
+    chkMail.checked = isAutoMailSyncEnabled();
+
+    try {
+      const cfg = await apiCall('/api/gsheet-config');
+      if (cfg) {
+        if (cfg.webhookUrl) {
+          inpUrl.value = cfg.webhookUrl;
+          setCachedWebhookUrl(cfg.webhookUrl);
+        }
+        if (typeof cfg.autoSyncOnGenerateReport === 'boolean') chkRep.checked = cfg.autoSyncOnGenerateReport;
+        if (typeof cfg.autoMarkMailOnOutlook === 'boolean') chkMail.checked = cfg.autoMarkMailOnOutlook;
+        if (inpGrp && cfg.whatsappGroupName) inpGrp.value = cfg.whatsappGroupName;
+      }
+    } catch (e) {}
+
+    refreshWaStatus();
+    adjustModalPollRate(_lastWaStatus || 'starting');
+  }
+
+  function closeModal() {
+    _modalIsOpen = false;
+    const modal = document.getElementById('waGsheetModal');
+    if (modal) modal.style.display = 'none';
+    if (_qrPollTimer) {
+      clearInterval(_qrPollTimer);
+      _qrPollTimer = null;
+      _qrPollIntervalMs = 0;
+    }
+    adjustBgPollRate(_lastWaStatus);
+  }
+
+  function startBackgroundStatusWatcher() {
+    ensureWaStylesInjected();
+    // Initial check after dashboard finishes painting
+    setTimeout(() => { refreshWaStatus(); }, 500);
+    adjustBgPollRate(_lastWaStatus || 'starting');
+  }
+
+  if (typeof document !== 'undefined') {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', startBackgroundStatusWatcher);
+    } else {
+      startBackgroundStatusWatcher();
+    }
+  }
+
+  async function fetchEmailBin() {
+    return await apiCall('/api/wa-email-bin');
+  }
+
+  async function completeEmailBinItem(id, fgCode) {
+    return await apiCall('/api/wa-email-bin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({ action: 'complete', id: id || '', fgCode: fgCode || '' })
+    });
+  }
+
+  async function dismissEmailBinItem(id) {
+    return await apiCall('/api/wa-email-bin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({ action: 'dismiss', id: id || '' })
+    });
+  }
+
+  async function markDraftedInEmailBin(id, fgCode, contentHash, draftSubject) {
+    return await apiCall('/api/wa-email-bin', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({
+        action: 'mark_drafted',
+        id: id || '',
+        fgCode: fgCode || '',
+        contentHash: contentHash || '',
+        draftSubject: draftSubject || ''
+      })
+    });
+  }
+
+  async function scanWaMessages(groupIds, startTs, endTs) {
+    return await apiCall('/api/wa-scan-messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({
+        groupIds: Array.isArray(groupIds) ? groupIds : [],
+        startTs: Number(startTs) || 0,
+        endTs: Number(endTs) || 0
+      }),
+      timeoutMs: 65000
+    });
+  }
+
+  async function saveGroupIdsConfig(groupIds, firstGroupName) {
+    return await apiCall('/api/gsheet-config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify({
+        whatsappGroupIds: Array.isArray(groupIds) ? groupIds : [],
+        whatsappGroupId: (Array.isArray(groupIds) && groupIds.length === 1) ? groupIds[0] : '',
+        whatsappGroupName: firstGroupName || '',
+        whatsappEnabled: true
+      })
+    });
+  }
+
+  async function getWaStatusSnapshot() {
+    return await apiCall('/api/wa-status');
+  }
+
+  window.WaltonGsheetBridge = {
+    openModal,
+    closeModal,
+    syncObservationRow,
+    markMailedInSheet,
+    buildRowPayloadFromObs,
+    isAutoReportSyncEnabled,
+    isAutoMailSyncEnabled,
+    getCachedWebhookUrl,
+    refreshWaStatus,
+    showWaNotificationToast,
+    fetchEmailBin,
+    completeEmailBinItem,
+    dismissEmailBinItem,
+    markDraftedInEmailBin,
+    scanWaMessages,
+    saveGroupIdsConfig,
+    getWaStatusSnapshot,
+    apiCall
+  };
+})(window);
