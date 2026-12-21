@@ -34,13 +34,16 @@
   var _filteredRows = [];
   var _uniqueRows = [];
   var _filteredUniqueRows = [];
+  var _matrixCols = [];
+  var _matrixRows = [];
+  var _filteredMatrixRows = [];
   var _availableUoms = [];
   var _warnings = [];
   var _kpis = null;
   var _activeKpiKey = '';
 
   // Filters & Table state
-  var _viewMode = 'comparison'; // 'comparison' | 'unique'
+  var _viewMode = 'matrix'; // 'matrix' | 'comparison' | 'unique'
   var _groupByFg = true;
   var _filters = {
     search: '',
@@ -53,6 +56,7 @@
   };
   var _sort = { col: 'fgCode', dir: 'asc' };
   var _uniqueSort = { col: 'fgCount', dir: 'desc' };
+  var _matrixSort = { col: 'itemCode', dir: 'asc' };
   var _page = 1;
   var _pageSize = 100;
 
@@ -568,6 +572,7 @@
 
       _availableUoms = Array.from(uomSet).filter(Boolean).sort();
       buildUniqueConsolidatedRows();
+      buildMatrixData();
       computeKpis(versionsCompared.size);
       populateDynamicFilterDropdowns();
       _page = 1;
@@ -651,6 +656,85 @@
       var row = _allRows[j];
       row.fgUsageCount = fgCountByItem.get(row.itemCode) ? fgCountByItem.get(row.itemCode).size : 1;
     }
+  }
+
+  /**
+   * Builds the 3-tier Matrix Compare table dataset:
+   *   SL. No. | Item Code | Item Name | UOM | Import/Local | FG Code 1 (Ver 1 / Qty) | FG Code 2 (Ver 2 / Qty) | ...
+   */
+  function buildMatrixData() {
+    var colMap = new Map();
+    var fgList = Array.from(_selectedFgs.values());
+    for (var f = 0; f < fgList.length; f++) {
+      var fgCode = String(fgList[f].item.ItemCode).trim();
+      colMap.set(fgCode, {
+        fgCode: fgCode,
+        fgName: fgList[f].item.ItemName || fgCode,
+        version: (fgList[f].item.Version || 'Standard')
+      });
+    }
+
+    var rowMap = new Map();
+    for (var i = 0; i < _allRows.length; i++) {
+      var r = _allRows[i];
+      if (colMap.has(r.fgCode) && r.fgVersion) {
+        colMap.get(r.fgCode).version = r.fgVersion;
+      }
+      if (!rowMap.has(r.itemCode)) {
+        rowMap.set(r.itemCode, {
+          itemCode: r.itemCode,
+          itemName: r.itemDesc,
+          uom: r.uom,
+          category: r.category,
+          cells: {},
+          statuses: new Set(),
+          versions: new Set(),
+          uoms: new Set([r.uom]),
+          fgCount: 0,
+          hasDiffAcrossFgs: false,
+          hasUomMismatch: false
+        });
+      }
+      var mx = rowMap.get(r.itemCode);
+      if ((!mx.itemName || mx.itemName.indexOf('RM #') === 0) && r.itemDesc) mx.itemName = r.itemDesc;
+      if (mx.category === 'Unspecified' && r.category !== 'Unspecified') mx.category = r.category;
+      mx.uoms.add(r.uom);
+      if (r.prevUom) mx.uoms.add(r.prevUom);
+      mx.statuses.add(r.status);
+      mx.versions.add(r.fgVersion);
+      if (r.prevVersion) mx.versions.add(r.prevVersion);
+      mx.cells[r.fgCode] = {
+        currQty: r.currQty,
+        prevQty: r.prevQty,
+        qtyDiff: r.qtyDiff,
+        uom: r.uom,
+        status: r.status,
+        uomConflict: r.uomConflict,
+        rawRow: r
+      };
+    }
+
+    _matrixCols = Array.from(colMap.values());
+    _matrixRows = Array.from(rowMap.values()).map(function (mx) {
+      var presentVals = [];
+      var fgCount = 0;
+      for (var c = 0; c < _matrixCols.length; c++) {
+        var cell = mx.cells[_matrixCols[c].fgCode];
+        if (cell && (cell.currQty > 1e-12 || cell.uomConflict)) {
+          fgCount++;
+          presentVals.push(cell.currQty);
+        }
+      }
+      mx.fgCount = fgCount;
+      mx.hasUomMismatch = mx.uoms.size > 1;
+      if (presentVals.length > 1) {
+        var first = presentVals[0];
+        for (var p = 1; p < presentVals.length; p++) {
+          if (Math.abs(presentVals[p] - first) > 1e-9) { mx.hasDiffAcrossFgs = true; break; }
+        }
+      }
+      return mx;
+    });
   }
 
   function computeKpis(versionsCount) {
@@ -753,6 +837,38 @@
         return ((Number(va) || 0) - (Number(vb) || 0)) * uMul;
       }
       return String(va || '').localeCompare(String(vb || '')) * uMul;
+    });
+
+    // Filter 3-tier Matrix Compare rows
+    _filteredMatrixRows = _matrixRows.filter(function (mx) {
+      if (uom !== 'ALL' && !mx.uoms.has(uom)) return false;
+      if (cat !== 'ALL' && mx.category !== cat) return false;
+      if (st !== 'ALL' && !mx.statuses.has(st)) return false;
+      if (uniq === 'UNIQUE' && mx.fgCount !== 1) return false;
+      if (uniq === 'COMMON' && mx.fgCount < 2) return false;
+      if (fg !== 'ALL') {
+        var fCell = mx.cells[fg];
+        if (!fCell || (fCell.currQty <= 1e-12 && fCell.prevQty <= 1e-12)) return false;
+      }
+      if (ver !== 'ALL' && !mx.versions.has(ver)) return false;
+      if (q) {
+        var mHay = (mx.itemCode + ' ' + mx.itemName + ' ' + mx.category + ' ' + mx.uom).toLowerCase();
+        if (mHay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    var mCol = _matrixSort.col;
+    var mMul = _matrixSort.dir === 'asc' ? 1 : -1;
+    _filteredMatrixRows.sort(function (a, b) {
+      var va = a[mCol], vb = b[mCol];
+      if (mCol.indexOf('FG:') === 0) {
+        var fk = mCol.slice(3);
+        var na = a.cells[fk] ? a.cells[fk].currQty : -1;
+        var nb = b.cells[fk] ? b.cells[fk].currQty : -1;
+        return (na - nb) * mMul;
+      }
+      return String(va || '').localeCompare(String(vb || '')) * mMul;
     });
 
     renderWarnings();
