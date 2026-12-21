@@ -48,6 +48,7 @@
     document.addEventListener('DOMContentLoaded', updateStandaloneThemeBtn);
   </script>
   <link rel="stylesheet" href="styles.css?v=20261117_02">
+  <link rel="stylesheet" href="multi_fg_bom_comparator.css?v=20261221_01">
   <script src="lib/xlsx.full.min.js"></script>
   <script src="lib/papaparse.min.js"></script>
   <script src="lib/chart.umd.min.js"></script>
@@ -3131,6 +3132,10 @@
         <span>📋</span> Full BOM Viewer
         <span style="font-size: 10px; background: #f59e0b; color: #451a03; padding: 1px 6px; border-radius: 999px; margin-left: 6px; font-weight: 800;">SEARCH</span>
       </button>
+      <button type="button" class="mode-tab" id="tabBtnMultiFgCompare" style="position: relative; cursor: pointer;" onclick="if(window.mfgActivateTab){mfgActivateTab();}else{switchView('multifgcompare');}">
+        <span>🧮</span> Multi-FG BOM Compare
+        <span style="font-size: 10px; background: #a855f7; color: #ffffff; padding: 1px 6px; border-radius: 999px; margin-left: 6px; font-weight: 800;">MULTI</span>
+      </button>
     </div>
 
     <script>
@@ -4939,5 +4944,6 @@
     });
   </script>
   <script src="full_bom_viewer.js?v=20261209_01"></script>
+  <script src="multi_fg_bom_comparator.js?v=20261221_01"></script>
 </body>
 </html>

@@ -1,0 +1,1604 @@
+/**
+ * Walton BOM Intelligence System
+ * Module: Multi-FG BOM Version Comparison & Advanced Item Analysis Dashboard
+ * File: multi_fg_bom_comparator.js
+ *
+ * Non-destructive extension module — preserves all existing dashboard features.
+ * Data sources:
+ *   - ACTIVE_BOM_CATALOG (active_bom_catalog.js)
+ *   - AVAILABLE_BOMS (boms_manifest.js)
+ *   - boms/<FgCode>.json & boms/<FgCode>_<Version>.json
+ *   - boms/.prev_month_qty.json (previous month BOM qty snapshot)
+ *   - window.RM_WHERE_USED_DATA (optional fallback)
+ */
+(function (window) {
+  'use strict';
+
+  var _initialized = false;
+  var _catalog = [];
+  var _catalogByCode = new Map();
+  var _versionsByFg = new Map();
+  var _bomCache = new Map();
+  var _prevMonthPromise = null;
+  var _prevMonthData = null;
+  var _rmMetaMap = null;
+
+  // UI / Selection state
+  var _selectedFgs = new Map(); // fgCode -> { item, prevSource, currSource }
+  var _orgFilter = 'ALL';
+  var _fgSearch = '';
+  var _fgRenderLimit = 120;
+
+  // Comparison results
+  var _allRows = [];
+  var _filteredRows = [];
+  var _uniqueRows = [];
+  var _filteredUniqueRows = [];
+  var _availableUoms = [];
+  var _warnings = [];
+  var _kpis = null;
+  var _activeKpiKey = '';
+
+  // Filters & Table state
+  var _viewMode = 'comparison'; // 'comparison' | 'unique'
+  var _groupByFg = true;
+  var _filters = {
+    search: '',
+    uom: 'ALL',
+    category: 'ALL',
+    status: 'ALL',
+    uniqueMode: 'ALL', // 'ALL' | 'UNIQUE' | 'COMMON'
+    fg: 'ALL',
+    version: 'ALL'
+  };
+  var _sort = { col: 'fgCode', dir: 'asc' };
+  var _uniqueSort = { col: 'fgCount', dir: 'desc' };
+  var _page = 1;
+  var _pageSize = 100;
+
+  // ── Utilities ──────────────────────────────────────────────────────────────
+  function esc(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function fmtQty(n) {
+    var num = Number(n);
+    if (!isFinite(num)) return '0';
+    if (Math.abs(num) < 1e-12) return '0';
+    if (Number.isInteger(num)) return num.toLocaleString('en-US');
+    var fixed = Math.abs(num) < 0.001 ? num.toFixed(6) : num.toFixed(5);
+    return fixed.replace(/\.?0+$/, '');
+  }
+
+  function normUom(u) {
+    var s = String(u || '').trim().toUpperCase();
+    return s || 'N/A';
+  }
+
+  function normCategory(comp) {
+    var raw = String((comp && (comp.MinorCategory || comp.Store || comp.Category)) || '').trim().toLowerCase();
+    if (raw.indexOf('import') !== -1 || raw === 'imp') return 'Import';
+    if (raw.indexOf('local') !== -1 || raw === 'loc') return 'Local';
+    return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Unspecified';
+  }
+
+  function detectOrg(item) {
+    if (!item) return 'RAC';
+    var org = String(item.Org || '').trim().toUpperCase();
+    var name = String(item.ItemName || '');
+    if (/\b(WCM|WDM|WWM|WDC|VRF)\b/i.test(name)) return 'VRF';
+    if (org === 'CAC' || org === 'CHILLER') {
+      if (/\b(9K|12K|18K|18A|18C|18F|18M|18H|24K|12A|12J|24A|WSI-|WSN-|MSI-|MSN-)\b/i.test(name) &&
+          !/\b(Cassette|Ceiling|VRF|Duct|Ducted|Chiller|AHU|Package|FCU|Air Handling)\b/i.test(name)) {
+        return 'RAC';
+      }
+      return 'CAC';
+    }
+    return org || 'RAC';
+  }
+
+  // ── Tab Activation (Integrates cleanly with switchView & Full BOM Viewer) ──
+  window.mfgActivateTab = function () {
+    var allViews = [
+      'viewBOMDeviation', 'viewSingleExplorer', 'viewRmWhereUsed',
+      'viewProductAnalysis', 'viewFullBomViewer', 'viewMultiFgCompare'
+    ];
+    for (var i = 0; i < allViews.length; i++) {
+      var el = document.getElementById(allViews[i]);
+      if (el) el.style.display = 'none';
+    }
+    var allBtns = [
+      'tabBtnDeviation', 'tabBtnExplorer', 'tabBtnWhereUsed',
+      'tabBtnProductAnalysis', 'tabBtnFullBomViewer', 'tabBtnMultiFgCompare'
+    ];
+    for (var j = 0; j < allBtns.length; j++) {
+      var b = document.getElementById(allBtns[j]);
+      if (b) b.classList.remove('active');
+    }
+    var v = document.getElementById('viewMultiFgCompare');
+    if (v) v.style.display = 'block';
+    var tb = document.getElementById('tabBtnMultiFgCompare');
+    if (tb) tb.classList.add('active');
+    initModule();
+  };
+
+  var _prevSwitchView = window.switchView;
+  window.switchView = function (mode) {
+    if (mode === 'multifgcompare') {
+      window.mfgActivateTab();
+      return;
+    }
+    var mv = document.getElementById('viewMultiFgCompare');
+    var mb = document.getElementById('tabBtnMultiFgCompare');
+    if (mv) mv.style.display = 'none';
+    if (mb) mb.classList.remove('active');
+    if (typeof _prevSwitchView === 'function') {
+      _prevSwitchView(mode);
+    }
+  };
+
+  // ── Data Indexing ──────────────────────────────────────────────────────────
+  function ensureCatalogIndexed() {
+    if (_catalog.length > 0) return _catalog;
+    var raw = [];
+    try {
+      if (typeof ACTIVE_BOM_CATALOG !== 'undefined' && Array.isArray(ACTIVE_BOM_CATALOG)) {
+        raw = ACTIVE_BOM_CATALOG;
+      } else if (window.ACTIVE_BOM_CATALOG && Array.isArray(window.ACTIVE_BOM_CATALOG)) {
+        raw = window.ACTIVE_BOM_CATALOG;
+      }
+    } catch (e) {}
+
+    _catalog = raw.slice();
+    _catalogByCode.clear();
+    _versionsByFg.clear();
+
+    var avail = null;
+    try {
+      if (typeof AVAILABLE_BOMS !== 'undefined' && AVAILABLE_BOMS) avail = AVAILABLE_BOMS;
+      else if (window.AVAILABLE_BOMS) avail = window.AVAILABLE_BOMS;
+    } catch (e) {}
+
+    // Discover versioned JSON files per FG from AVAILABLE_BOMS Set
+    if (avail && typeof avail.forEach === 'function') {
+      avail.forEach(function (entry) {
+        var s = String(entry || '').trim();
+        if (!s || s.indexOf('_') === -1) return;
+        var idx = s.indexOf('_');
+        var fg = s.slice(0, idx);
+        var ver = s.slice(idx + 1);
+        if (!ver || ver.toLowerCase() === 'default') return;
+        if (!_versionsByFg.has(fg)) _versionsByFg.set(fg, []);
+        var arr = _versionsByFg.get(fg);
+        if (arr.indexOf(ver) === -1) arr.push(ver);
+      });
+    }
+
+    for (var i = 0; i < _catalog.length; i++) {
+      var it = _catalog[i];
+      if (!it || !it.ItemCode) continue;
+      var code = String(it.ItemCode).trim();
+      if (!_catalogByCode.has(code)) {
+        _catalogByCode.set(code, it);
+      }
+      var cVer = String(it.Version || '').trim();
+      if (cVer) {
+        if (!_versionsByFg.has(code)) _versionsByFg.set(code, []);
+        var vList = _versionsByFg.get(code);
+        if (vList.indexOf(cVer) === -1) vList.push(cVer);
+      }
+    }
+
+    // Sort FGs: models with Version first (actual FG ACs), then numerically
+    _catalog.sort(function (a, b) {
+      var av = a.Version ? 0 : 1;
+      var bv = b.Version ? 0 : 1;
+      if (av !== bv) return av - bv;
+      return String(a.ItemCode || '').localeCompare(String(b.ItemCode || ''));
+    });
+
+    return _catalog;
+  }
+
+  function getPrevMonthSnapshot() {
+    if (_prevMonthData) return Promise.resolve(_prevMonthData);
+    if (_prevMonthPromise) return _prevMonthPromise;
+    _prevMonthPromise = fetch('boms/.prev_month_qty.json', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        _prevMonthData = d && d.qtys ? d : { month: 'Previous Snapshot', qtys: {} };
+        return _prevMonthData;
+      })
+      .catch(function () {
+        _prevMonthData = { month: 'Previous Snapshot', qtys: {} };
+        return _prevMonthData;
+      });
+    return _prevMonthPromise;
+  }
+
+  function getRmMetaMap() {
+    if (_rmMetaMap) return _rmMetaMap;
+    try {
+      var wu = (typeof RM_WHERE_USED_DATA !== 'undefined' && RM_WHERE_USED_DATA) || window.RM_WHERE_USED_DATA;
+      if (wu && wu.meta) {
+        _rmMetaMap = wu.meta;
+        return _rmMetaMap;
+      }
+    } catch (e) {}
+    return {};
+  }
+
+  function getVersionOptionsForFg(fgCode) {
+    var item = _catalogByCode.get(fgCode);
+    var activeVer = (item && item.Version) ? String(item.Version).trim() : 'Standard';
+    var activeMonth = (item && item.ActiveMonth) ? String(item.ActiveMonth) : 'Current';
+    var vers = (_versionsByFg.get(fgCode) || []).slice();
+    var prevOpts = [
+      { value: '__PREV_MONTH__', label: 'Prev Month Snapshot (' + ((_prevMonthData && _prevMonthData.month) || 'Prev') + ')' }
+    ];
+    var currOpts = [
+      { value: '__ACTIVE__', label: 'Active: ' + activeVer + ' (' + activeMonth + ')' }
+    ];
+    for (var i = 0; i < vers.length; i++) {
+      var v = vers[i];
+      prevOpts.push({ value: 'FILE:' + fgCode + '_' + v, label: 'Version File: ' + v });
+      currOpts.push({ value: 'FILE:' + fgCode + '_' + v, label: 'Version File: ' + v });
+    }
+    prevOpts.push({ value: '__NONE__', label: 'None (Baseline = 0)' });
+    return { prevOpts: prevOpts, currOpts: currOpts, activeVer: activeVer };
+  }
+
+  function fetchBomJson(fileStem) {
+    if (_bomCache.has(fileStem)) return Promise.resolve(_bomCache.get(fileStem));
+    return fetch('boms/' + encodeURIComponent(fileStem) + '.json', { cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (data) {
+        _bomCache.set(fileStem, data || null);
+        return data || null;
+      })
+      .catch(function () {
+        _bomCache.set(fileStem, null);
+        return null;
+      });
+  }
+
+  function buildBomFromWhereUsedFallback(fgCode, versionHint) {
+    try {
+      var wu = (typeof RM_WHERE_USED_DATA !== 'undefined' && RM_WHERE_USED_DATA) || window.RM_WHERE_USED_DATA;
+      if (!wu || !wu.usages) return null;
+      var matched = [];
+      var targetCode = String(fgCode).trim();
+      var targetVer = String(versionHint || '').trim().toLowerCase();
+      var usages = wu.usages;
+      for (var rmCode in usages) {
+        if (!Object.prototype.hasOwnProperty.call(usages, rmCode)) continue;
+        var rows = usages[rmCode];
+        if (!Array.isArray(rows)) continue;
+        for (var i = 0; i < rows.length; i++) {
+          var r = rows[i];
+          if (r && String(r[3]).trim() === targetCode) {
+            matched.push({ rmCode: rmCode, row: r });
+          }
+        }
+      }
+      if (!matched.length) return null;
+      if (targetVer) {
+        var verOnly = matched.filter(function (m) {
+          return String(m.row[6] || 'Standard').trim().toLowerCase() === targetVer;
+        });
+        if (verOnly.length) matched = verOnly;
+      }
+      var meta = wu.meta || {};
+      var comps = matched.map(function (m, idx) {
+        var r = m.row;
+        var rmM = meta[m.rmCode];
+        var qty = parseFloat(r[9]) || 0;
+        var price = parseFloat(r[10]) || (rmM ? parseFloat(rmM[2]) : 0) || 0;
+        return {
+          SL: idx + 1,
+          RmCode: String(m.rmCode).trim(),
+          RmName: (rmM && rmM[0]) ? rmM[0] : ('RM #' + m.rmCode),
+          UOM: normUom(r[5] || (rmM && rmM[1]) || 'PCS'),
+          Qty: qty,
+          Price: price,
+          Value: r[11] != null ? (parseFloat(r[11]) || 0) : (qty * price),
+          MinorCategory: r[7] || '',
+          Store: r[7] || '',
+          Locator: r[8] || ''
+        };
+      });
+      return {
+        ItemCode: targetCode,
+        Version: versionHint || 'Standard',
+        ActiveMonth: wu.activeMonth || 'Current',
+        Components: comps
+      };
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function loadBomForSource(fgCode, sourceKey, activeItem, currBomForPrev) {
+    if (sourceKey === '__NONE__') {
+      return Promise.resolve({ ItemCode: fgCode, Version: 'Baseline(0)', Components: [], isEmptyBaseline: true });
+    }
+    if (sourceKey === '__PREV_MONTH__') {
+      return getPrevMonthSnapshot().then(function (snap) {
+        var qtys = (snap && snap.qtys) || {};
+        var monthLabel = (snap && snap.month) || 'Prev Snapshot';
+        var ver = (currBomForPrev && currBomForPrev.Version) || (activeItem && activeItem.Version) || 'Standard';
+        var suffix1 = '|' + fgCode + '|' + ver;
+        var suffix2 = '|' + fgCode + '|Standard';
+        var comps = [];
+        var currByRm = new Map();
+        if (currBomForPrev && Array.isArray(currBomForPrev.Components)) {
+          for (var c = 0; c < currBomForPrev.Components.length; c++) {
+            var cc = currBomForPrev.Components[c];
+            var rc = String(cc.RmCode || '').trim();
+            if (rc && !currByRm.has(rc)) currByRm.set(rc, cc);
+          }
+        }
+        var meta = getRmMetaMap();
+        var seenKey = new Set();
+        for (var k in qtys) {
+          if (!Object.prototype.hasOwnProperty.call(qtys, k)) continue;
+          if (!k.endsWith(suffix1) && !k.endsWith(suffix2)) continue;
+          var parts = k.split('|');
+          if (parts.length < 3 || parts[1] !== fgCode) continue;
+          // Prefer exact version match over Standard if both exist
+          if (k.endsWith(suffix2) && !k.endsWith(suffix1) && Object.prototype.hasOwnProperty.call(qtys, parts[0] + suffix1)) {
+            continue;
+          }
+          if (seenKey.has(parts[0])) continue;
+          seenKey.add(parts[0]);
+          var rmCode = parts[0];
+          var refCurr = currByRm.get(rmCode);
+          var rmM = meta[rmCode];
+          var qVal = parseFloat(qtys[k]) || 0;
+          var unitP = refCurr ? (parseFloat(refCurr.Price) || 0) : (rmM ? parseFloat(rmM[2]) : 0);
+          comps.push({
+            SL: comps.length + 1,
+            RmCode: rmCode,
+            RmName: (refCurr && refCurr.RmName) || (rmM && rmM[0]) || ('RM #' + rmCode),
+            UOM: normUom((refCurr && refCurr.UOM) || (rmM && rmM[1]) || 'PCS'),
+            Qty: qVal,
+            Price: unitP,
+            Value: qVal * unitP,
+            MinorCategory: (refCurr && (refCurr.MinorCategory || refCurr.Store)) || '',
+            Store: (refCurr && refCurr.Store) || '',
+            Locator: ''
+          });
+        }
+        return {
+          ItemCode: fgCode,
+          Version: monthLabel + ' (' + ver + ')',
+          ActiveMonth: monthLabel,
+          Components: comps,
+          isPrevSnapshot: true,
+          foundInSnapshot: comps.length > 0
+        };
+      });
+    }
+    if (sourceKey && sourceKey.indexOf('FILE:') === 0) {
+      var stem = sourceKey.slice(5);
+      return fetchBomJson(stem).then(function (data) {
+        if (data && Array.isArray(data.Components)) return data;
+        return buildBomFromWhereUsedFallback(fgCode, stem.split('_').slice(1).join('_'));
+      });
+    }
+    // Active BOM
+    return fetchBomJson(fgCode).then(function (data) {
+      if (data && Array.isArray(data.Components)) return data;
+      return buildBomFromWhereUsedFallback(fgCode, activeItem && activeItem.Version);
+    });
+  }
+
+  /**
+   * Safely aggregates duplicate RmCode lines inside a single (FG, Version) BOM.
+   * Preserves raw lines[] array for drill-down inspection and detects intra-BOM UOM conflicts.
+   */
+  function aggregateBomByItemCode(bom) {
+    var map = new Map();
+    if (!bom || !Array.isArray(bom.Components)) return map;
+    for (var i = 0; i < bom.Components.length; i++) {
+      var c = bom.Components[i];
+      if (!c) continue;
+      var rmCode = String(c.RmCode || '').trim();
+      if (!rmCode) continue;
+      var uom = normUom(c.UOM);
+      var qty = parseFloat(c.Qty);
+      if (!isFinite(qty)) qty = 0;
+      var price = parseFloat(c.Price);
+      if (!isFinite(price)) price = 0;
+      var val = c.Value != null ? (parseFloat(c.Value) || 0) : (qty * price);
+      var cat = normCategory(c);
+
+      if (!map.has(rmCode)) {
+        map.set(rmCode, {
+          rmCode: rmCode,
+          rmName: String(c.RmName || '').trim() || ('RM #' + rmCode),
+          uom: uom,
+          uomsSet: new Set([uom]),
+          category: cat,
+          qty: qty,
+          value: val,
+          price: price,
+          lineCount: 1,
+          lines: [c]
+        });
+      } else {
+        var agg = map.get(rmCode);
+        agg.uomsSet.add(uom);
+        if (agg.uom === uom) {
+          agg.qty += qty;
+        }
+        agg.value += val;
+        if (!agg.price && price) agg.price = price;
+        if (agg.category === 'Unspecified' && cat !== 'Unspecified') agg.category = cat;
+        agg.lineCount += 1;
+        agg.lines.push(c);
+      }
+    }
+    return map;
+  }
+
+  // ── Comparison Engine ──────────────────────────────────────────────────────
+  async function runComparison() {
+    var btn = document.getElementById('mfgBtnCompare');
+    if (_selectedFgs.size === 0) {
+      alert('Please select at least 1 FG Item Code to compare.');
+      return;
+    }
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = '⏳ Comparing BOMs...';
+    }
+
+    _warnings = [];
+    _allRows = [];
+    _activeKpiKey = '';
+    var versionsCompared = new Set();
+    var uomSet = new Set();
+    var fgList = Array.from(_selectedFgs.values());
+
+    try {
+      for (var i = 0; i < fgList.length; i++) {
+        var sel = fgList[i];
+        var fgCode = String(sel.item.ItemCode).trim();
+        var org = detectOrg(sel.item);
+
+        var currBom = await loadBomForSource(fgCode, sel.currSource, sel.item, null);
+        if (!currBom) {
+          _warnings.push('Missing current BOM data for FG ' + fgCode + ' (' + (sel.item.ItemName || '') + ').');
+        }
+        var prevBom = await loadBomForSource(fgCode, sel.prevSource, sel.item, currBom);
+        if (!prevBom) {
+          _warnings.push('Missing previous BOM data for FG ' + fgCode + '.');
+        } else if (prevBom.isPrevSnapshot && !prevBom.foundInSnapshot) {
+          _warnings.push('FG ' + fgCode + ' was not found in previous month snapshot (' + prevBom.Version + '); items appear as NEW ADDED.');
+        }
+
+        var currVerLabel = (currBom && currBom.Version) || (sel.item.Version || 'Standard');
+        var prevVerLabel = (prevBom && prevBom.Version) || 'N/A';
+        versionsCompared.add(fgCode + '::' + currVerLabel);
+        if (prevBom && !prevBom.isEmptyBaseline) {
+          versionsCompared.add(fgCode + '::' + prevVerLabel);
+        }
+
+        var prevMap = aggregateBomByItemCode(prevBom);
+        var currMap = aggregateBomByItemCode(currBom);
+        var allItemCodes = new Set();
+        prevMap.forEach(function (_, k) { allItemCodes.add(k); });
+        currMap.forEach(function (_, k) { allItemCodes.add(k); });
+
+        allItemCodes.forEach(function (rmCode) {
+          var pAgg = prevMap.get(rmCode) || null;
+          var cAgg = currMap.get(rmCode) || null;
+          var pUom = pAgg ? pAgg.uom : '';
+          var cUom = cAgg ? cAgg.uom : '';
+          var uomConflict = Boolean(
+            (pAgg && cAgg && pUom !== cUom) ||
+            (pAgg && pAgg.uomsSet.size > 1) ||
+            (cAgg && cAgg.uomsSet.size > 1)
+          );
+          var displayUom = cUom || pUom || 'N/A';
+          uomSet.add(displayUom);
+          if (pUom && pUom !== displayUom) uomSet.add(pUom);
+
+          var prevQty = pAgg ? pAgg.qty : 0;
+          var currQty = cAgg ? cAgg.qty : 0;
+          var diff = null;
+          var status = 'NO CHANGE';
+
+          if (uomConflict) {
+            status = 'UOM CHANGE';
+            diff = null; // NEVER calculate qty diff across mismatched UOMs!
+          } else if (!pAgg && cAgg && currQty > 1e-12) {
+            status = 'NEW ADDED';
+            diff = currQty;
+          } else if (pAgg && !cAgg && prevQty > 1e-12) {
+            status = 'REMOVED';
+            diff = -prevQty;
+          } else if (prevQty <= 1e-12 && currQty > 1e-12) {
+            status = 'NEW ADDED';
+            diff = currQty;
+          } else if (prevQty > 1e-12 && currQty <= 1e-12) {
+            status = 'REMOVED';
+            diff = -prevQty;
+          } else {
+            diff = currQty - prevQty;
+            if (diff > 1e-9) status = 'INCREASED';
+            else if (diff < -1e-9) status = 'DECREASED';
+            else status = 'NO CHANGE';
+          }
+
+          var desc = (cAgg && cAgg.rmName) || (pAgg && pAgg.rmName) || ('RM #' + rmCode);
+          var cat = (cAgg && cAgg.category !== 'Unspecified') ? cAgg.category : ((pAgg && pAgg.category) || 'Unspecified');
+
+          _allRows.push({
+            fgCode: fgCode,
+            fgName: sel.item.ItemName || fgCode,
+            fgOrg: org,
+            fgVersion: currVerLabel,
+            prevVersion: prevVerLabel,
+            itemCode: rmCode,
+            itemDesc: desc,
+            category: cat,
+            uom: displayUom,
+            prevUom: pUom,
+            currUom: cUom,
+            uomConflict: uomConflict,
+            prevQty: prevQty,
+            currQty: currQty,
+            qtyDiff: diff,
+            status: status,
+            prevValue: pAgg ? pAgg.value : 0,
+            currValue: cAgg ? cAgg.value : 0,
+            prevLines: pAgg ? pAgg.lines : [],
+            currLines: cAgg ? cAgg.lines : [],
+            prevLineCount: pAgg ? pAgg.lineCount : 0,
+            currLineCount: cAgg ? cAgg.lineCount : 0
+          });
+        });
+      }
+
+      _availableUoms = Array.from(uomSet).filter(Boolean).sort();
+      buildUniqueConsolidatedRows();
+      computeKpis(versionsCompared.size);
+      populateDynamicFilterDropdowns();
+      _page = 1;
+      applyFiltersAndRender();
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = '⚖️ Compare BOM';
+      }
+    }
+  }
+
+  /**
+   * Consolidates Unique Item Codes across selected FGs.
+   * CRITICAL RULE: NEVER sums quantities with different UOMs together!
+   * Groups strictly by (itemCode, uom).
+   */
+  function buildUniqueConsolidatedRows() {
+    var byKey = new Map();
+    var fgCountByItem = new Map();
+
+    for (var i = 0; i < _allRows.length; i++) {
+      var r = _allRows[i];
+      if (!fgCountByItem.has(r.itemCode)) fgCountByItem.set(r.itemCode, new Set());
+      fgCountByItem.get(r.itemCode).add(r.fgCode);
+
+      var key = r.itemCode + '||' + r.uom;
+      if (!byKey.has(key)) {
+        byKey.set(key, {
+          itemCode: r.itemCode,
+          itemDesc: r.itemDesc,
+          category: r.category,
+          uom: r.uom,
+          fgSet: new Set(),
+          versionSet: new Set(),
+          breakdown: [],
+          totalCurrQty: 0,
+          totalPrevQty: 0,
+          hasUomConflict: false
+        });
+      }
+      var u = byKey.get(key);
+      u.fgSet.add(r.fgCode);
+      u.versionSet.add(r.fgVersion);
+      if (r.uomConflict) u.hasUomConflict = true;
+      u.totalCurrQty += r.currQty;
+      u.totalPrevQty += r.prevQty;
+      u.breakdown.push({
+        fgCode: r.fgCode,
+        fgVersion: r.fgVersion,
+        prevQty: r.prevQty,
+        currQty: r.currQty,
+        qtyDiff: r.qtyDiff,
+        status: r.status
+      });
+    }
+
+    _uniqueRows = Array.from(byKey.values()).map(function (u) {
+      return {
+        itemCode: u.itemCode,
+        itemDesc: u.itemDesc,
+        category: u.category,
+        uom: u.uom,
+        fgCount: u.fgSet.size,
+        allUomFgCount: fgCountByItem.get(u.itemCode).size,
+        versions: Array.from(u.versionSet).join(', '),
+        breakdown: u.breakdown,
+        breakdownText: u.breakdown.map(function (b) {
+          return b.fgCode + ' (' + b.fgVersion + '): ' + fmtQty(b.currQty) + ' ' + u.uom;
+        }).join(' | '),
+        totalCurrQty: u.totalCurrQty,
+        totalPrevQty: u.totalPrevQty,
+        totalDiff: u.hasUomConflict ? null : (u.totalCurrQty - u.totalPrevQty),
+        hasUomConflict: u.hasUomConflict,
+        isCommon: u.fgSet.size > 1
+      };
+    });
+
+    // Attach item FG usage count back to _allRows for Unique/Duplicate filtering
+    for (var j = 0; j < _allRows.length; j++) {
+      var row = _allRows[j];
+      row.fgUsageCount = fgCountByItem.get(row.itemCode) ? fgCountByItem.get(row.itemCode).size : 1;
+    }
+  }
+
+  function computeKpis(versionsCount) {
+    var uniqueCodes = new Set();
+    var local = 0, imp = 0, nw = 0, rem = 0, inc = 0, dec = 0, unch = 0, uomCh = 0;
+    for (var i = 0; i < _allRows.length; i++) {
+      var r = _allRows[i];
+      uniqueCodes.add(r.itemCode);
+      if (r.category === 'Local') local++;
+      else if (r.category === 'Import') imp++;
+      if (r.status === 'NEW ADDED') nw++;
+      else if (r.status === 'REMOVED') rem++;
+      else if (r.status === 'INCREASED') inc++;
+      else if (r.status === 'DECREASED') dec++;
+      else if (r.status === 'UOM CHANGE') uomCh++;
+      else unch++;
+    }
+    _kpis = {
+      selectedFg: _selectedFgs.size,
+      versionsCompared: versionsCount,
+      totalRecords: _allRows.length,
+      uniqueCodes: uniqueCodes.size,
+      local: local,
+      imp: imp,
+      newAdded: nw,
+      removed: rem,
+      increased: inc,
+      decreased: dec,
+      unchanged: unch,
+      uomChange: uomCh
+    };
+  }
+
+  // ── Filtering & Sorting ────────────────────────────────────────────────────
+  function applyFiltersAndRender() {
+    var q = (_filters.search || '').trim().toLowerCase();
+    var uom = _filters.uom;
+    var cat = _filters.category;
+    var st = _filters.status;
+    var uniq = _filters.uniqueMode;
+    var fg = _filters.fg;
+    var ver = _filters.version;
+
+    _filteredRows = _allRows.filter(function (r) {
+      if (uom !== 'ALL' && r.uom !== uom && r.prevUom !== uom) return false;
+      if (cat !== 'ALL' && r.category !== cat) return false;
+      if (st !== 'ALL' && r.status !== st) return false;
+      if (uniq === 'UNIQUE' && r.fgUsageCount !== 1) return false;
+      if (uniq === 'COMMON' && r.fgUsageCount < 2) return false;
+      if (fg !== 'ALL' && r.fgCode !== fg) return false;
+      if (ver !== 'ALL' && r.fgVersion !== ver && r.prevVersion !== ver) return false;
+      if (q) {
+        var hay = (r.itemCode + ' ' + r.itemDesc + ' ' + r.fgCode + ' ' + r.fgName).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    // Sort comparison rows
+    var sCol = _sort.col;
+    var sMul = _sort.dir === 'asc' ? 1 : -1;
+    _filteredRows.sort(function (a, b) {
+      if (_groupByFg && sCol !== 'fgCode') {
+        var fgCmp = a.fgCode.localeCompare(b.fgCode);
+        if (fgCmp !== 0) return fgCmp;
+      }
+      var va = a[sCol], vb = b[sCol];
+      if (typeof va === 'number' || typeof vb === 'number') {
+        var na = va == null ? -1e18 : Number(va);
+        var nb = vb == null ? -1e18 : Number(vb);
+        if (na !== nb) return (na - nb) * sMul;
+      } else {
+        var cmp = String(va || '').localeCompare(String(vb || ''));
+        if (cmp !== 0) return cmp * sMul;
+      }
+      return a.itemCode.localeCompare(b.itemCode);
+    });
+
+    // Filter unique consolidated rows
+    _filteredUniqueRows = _uniqueRows.filter(function (u) {
+      if (uom !== 'ALL' && u.uom !== uom) return false;
+      if (cat !== 'ALL' && u.category !== cat) return false;
+      if (uniq === 'UNIQUE' && u.fgCount !== 1) return false;
+      if (uniq === 'COMMON' && u.fgCount < 2) return false;
+      if (fg !== 'ALL' && !u.breakdown.some(function (b) { return b.fgCode === fg; })) return false;
+      if (ver !== 'ALL' && !u.breakdown.some(function (b) { return b.fgVersion === ver; })) return false;
+      if (st !== 'ALL' && !u.breakdown.some(function (b) { return b.status === st; })) return false;
+      if (q) {
+        var h = (u.itemCode + ' ' + u.itemDesc + ' ' + u.breakdownText).toLowerCase();
+        if (h.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+
+    var uCol = _uniqueSort.col;
+    var uMul = _uniqueSort.dir === 'asc' ? 1 : -1;
+    _filteredUniqueRows.sort(function (a, b) {
+      var va = a[uCol], vb = b[uCol];
+      if (typeof va === 'number' || typeof vb === 'number') {
+        return ((Number(va) || 0) - (Number(vb) || 0)) * uMul;
+      }
+      return String(va || '').localeCompare(String(vb || '')) * uMul;
+    });
+
+    renderWarnings();
+    renderKpiCards();
+    renderResultsTable();
+  }
+
+  // ── UI Rendering ───────────────────────────────────────────────────────────
+  function renderShell() {
+    var root = document.getElementById('viewMultiFgCompare');
+    if (!root || root.dataset.mfgRendered === '1') return;
+    root.dataset.mfgRendered = '1';
+
+    root.innerHTML =
+      '<div class="mfg-shell">' +
+        '<div class="mfg-hero">' +
+          '<div>' +
+            '<div class="mfg-hero-title"><span>🧮</span> Multi-FG BOM Version Comparison &amp; Item Analysis</div>' +
+            '<div class="mfg-hero-sub">Compare multiple FG models &amp; BOM versions side-by-side — New Added, Removed, Increased, Decreased, UOM Change, Local/Import &amp; Unique Consolidated Analysis</div>' +
+          '</div>' +
+          '<div class="mfg-hero-badges">' +
+            '<span class="mfg-pill" id="mfgCatalogBadge">📦 Loading catalog...</span>' +
+            '<span class="mfg-pill" id="mfgPrevMonthBadge">🕒 Snapshot: loading...</span>' +
+          '</div>' +
+        '</div>' +
+
+        '<!-- FG & Version Selection Panel -->' +
+        '<div class="mfg-panel">' +
+          '<div class="mfg-panel-head">' +
+            '<div class="mfg-panel-title"><span>1.</span> Select Multiple FG Models &amp; BOM Versions</div>' +
+            '<div class="mfg-row">' +
+              '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnBulkPaste">📋 Paste FG Codes</button>' +
+              '<button type="button" class="mfg-btn mfg-btn-sm mfg-btn-danger" id="mfgBtnClearAllFg">✕ Clear All</button>' +
+            '</div>' +
+          '</div>' +
+          '<div class="mfg-selector-grid">' +
+            '<div class="mfg-subbox">' +
+              '<div class="mfg-row">' +
+                '<input type="text" class="mfg-input" id="mfgFgSearchInput" placeholder="Search FG Code or Model Name..." style="flex:1; min-width:160px;">' +
+                '<select class="mfg-select" id="mfgOrgFilterSel">' +
+                  '<option value="ALL">All Org</option>' +
+                  '<option value="RAC">RAC</option>' +
+                  '<option value="CAC">CAC</option>' +
+                  '<option value="VRF">VRF</option>' +
+                '</select>' +
+                '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnSelectAllVis">Select Visible</button>' +
+              '</div>' +
+              '<div class="mfg-fg-list" id="mfgFgPickerList"></div>' +
+            '</div>' +
+            '<div class="mfg-subbox">' +
+              '<div class="mfg-row" style="justify-content:space-between;">' +
+                '<strong style="font-size:12px;">Selected FGs &amp; Version Mapping (<span id="mfgSelCount">0</span>)</strong>' +
+                '<span style="font-size:11px; color:var(--mfg-text-dim);">Pick Previous &amp; Current BOM version per FG</span>' +
+              '</div>' +
+              '<div class="mfg-selected-list" id="mfgSelectedFgList">' +
+                '<div class="mfg-empty" style="padding:26px;">Select 1 or more FG Item Codes from the left panel to begin.</div>' +
+              '</div>' +
+            '</div>' +
+          '</div>' +
+          '<div class="mfg-summary-strip">' +
+            '<div id="mfgSelectionSummary">No FG selected yet.</div>' +
+            '<div class="mfg-row">' +
+              '<button type="button" class="mfg-btn" id="mfgBtnResetFilters">↺ Reset Filters</button>' +
+              '<button type="button" class="mfg-btn mfg-btn-primary" id="mfgBtnCompare">⚖️ Compare BOM</button>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+
+        '<div id="mfgWarningsArea"></div>' +
+
+        '<!-- 12 Interactive Summary KPI Cards -->' +
+        '<div class="mfg-kpi-grid" id="mfgKpiGrid"></div>' +
+
+        '<!-- Dynamic Filters + View Tabs + Export Bar + Table -->' +
+        '<div class="mfg-panel">' +
+          '<div class="mfg-toolbar">' +
+            '<div class="mfg-view-tabs">' +
+              '<button type="button" class="mfg-view-tab active" data-mfg-view="comparison" id="mfgTabComparison">📊 Item Comparison Table</button>' +
+              '<button type="button" class="mfg-view-tab" data-mfg-view="unique" id="mfgTabUnique">🧩 Unique Item Consolidated View</button>' +
+            '</div>' +
+            '<div class="mfg-row">' +
+              '<label style="font-size:11.5px; display:inline-flex; align-items:center; gap:5px; cursor:pointer; font-weight:700;">' +
+                '<input type="checkbox" id="mfgChkGroupByFg" checked> Group by FG' +
+              '</label>' +
+              '<select class="mfg-select" id="mfgExportMenuSel" style="font-size:11.5px; font-weight:700;">' +
+                '<option value="">📥 Export Excel Report...</option>' +
+                '<option value="all">Export All Comparison Results</option>' +
+                '<option value="filtered">Export Filtered Results</option>' +
+                '<option value="fgwise">Export FG-wise BOM Comparison</option>' +
+                '<option value="unique">Export Unique Item Analysis</option>' +
+                '<option value="uom">Export UOM Category-wise Report</option>' +
+                '<option value="new">Export New Added Items</option>' +
+                '<option value="removed">Export Removed Items</option>' +
+                '<option value="qtychange">Export Increased / Decreased Items</option>' +
+              '</select>' +
+              '<button type="button" class="mfg-btn mfg-btn-success mfg-btn-sm" id="mfgBtnExportNow">⬇ Download</button>' +
+            '</div>' +
+          '</div>' +
+
+          '<div class="mfg-filter-grid" style="margin-bottom:12px;">' +
+            '<div class="mfg-field"><label>Search Item / Desc</label><input type="text" class="mfg-input" id="mfgFltSearch" placeholder="Code or description..."></div>' +
+            '<div class="mfg-field"><label>UOM (Dynamic)</label><select class="mfg-select" id="mfgFltUom"><option value="ALL">All UOM</option></select></div>' +
+            '<div class="mfg-field"><label>Item Category</label><select class="mfg-select" id="mfgFltCat"><option value="ALL">All Categories</option><option value="Local">Local Item</option><option value="Import">Import Item</option><option value="Unspecified">Unspecified</option></select></div>' +
+            '<div class="mfg-field"><label>Change Status</label><select class="mfg-select" id="mfgFltStatus"><option value="ALL">All Status</option><option value="NEW ADDED">NEW ADDED</option><option value="REMOVED">REMOVED</option><option value="INCREASED">INCREASED</option><option value="DECREASED">DECREASED</option><option value="NO CHANGE">NO CHANGE</option><option value="UOM CHANGE">UOM CHANGE</option></select></div>' +
+            '<div class="mfg-field"><label>Unique / Common</label><select class="mfg-select" id="mfgFltUnique"><option value="ALL">All Items</option><option value="UNIQUE">Unique Item Codes Only</option><option value="COMMON">Common / Multi-FG Only</option></select></div>' +
+            '<div class="mfg-field"><label>FG Filter</label><select class="mfg-select" id="mfgFltFg"><option value="ALL">All Selected FG</option></select></div>' +
+            '<div class="mfg-field"><label>Version Filter</label><select class="mfg-select" id="mfgFltVer"><option value="ALL">All Versions</option></select></div>' +
+          '</div>' +
+
+          '<div class="mfg-table-wrap" id="mfgTableWrap">' +
+            '<div class="mfg-empty">Select FG models &amp; versions above, then click <strong>⚖️ Compare BOM</strong> to view live item-wise analysis.</div>' +
+          '</div>' +
+
+          '<div class="mfg-pagination" id="mfgPaginationBar"></div>' +
+        '</div>' +
+      '</div>';
+
+    bindShellEvents();
+  }
+
+  function bindShellEvents() {
+    var searchTimer = null;
+    document.getElementById('mfgFgSearchInput').addEventListener('input', function (e) {
+      clearTimeout(searchTimer);
+      var val = e.target.value;
+      searchTimer = setTimeout(function () {
+        _fgSearch = val;
+        _fgRenderLimit = 120;
+        renderFgPickerList();
+      }, 150);
+    });
+    document.getElementById('mfgOrgFilterSel').addEventListener('change', function (e) {
+      _orgFilter = e.target.value;
+      _fgRenderLimit = 120;
+      renderFgPickerList();
+    });
+    document.getElementById('mfgBtnSelectAllVis').onclick = function () {
+      var list = getFilteredCatalog().slice(0, 60);
+      if (list.length === 0) return;
+      for (var i = 0; i < list.length; i++) {
+        addSelectedFg(String(list[i].ItemCode).trim());
+      }
+      renderFgPickerList();
+      renderSelectedFgTable();
+    };
+    document.getElementById('mfgBtnClearAllFg').onclick = function () {
+      _selectedFgs.clear();
+      renderFgPickerList();
+      renderSelectedFgTable();
+    };
+    document.getElementById('mfgBtnBulkPaste').onclick = function () {
+      var raw = prompt('Paste FG Item Codes (comma, space, or newline separated):');
+      if (!raw) return;
+      var tokens = raw.split(/[\s,;]+/).map(function (s) { return s.trim(); }).filter(Boolean);
+      var added = 0, missing = [];
+      for (var i = 0; i < tokens.length; i++) {
+        if (_catalogByCode.has(tokens[i])) {
+          addSelectedFg(tokens[i]);
+          added++;
+        } else {
+          missing.push(tokens[i]);
+        }
+      }
+      renderFgPickerList();
+      renderSelectedFgTable();
+      if (missing.length) {
+        alert('Added ' + added + ' FG(s). Not found in active catalog: ' + missing.slice(0, 10).join(', '));
+      }
+    };
+    document.getElementById('mfgBtnCompare').onclick = runComparison;
+    document.getElementById('mfgBtnResetFilters').onclick = function () {
+      _filters = { search: '', uom: 'ALL', category: 'ALL', status: 'ALL', uniqueMode: 'ALL', fg: 'ALL', version: 'ALL' };
+      _activeKpiKey = '';
+      syncFilterInputsFromState();
+      _page = 1;
+      applyFiltersAndRender();
+    };
+
+    document.getElementById('mfgTabComparison').onclick = function () {
+      _viewMode = 'comparison';
+      this.classList.add('active');
+      document.getElementById('mfgTabUnique').classList.remove('active');
+      _page = 1;
+      renderResultsTable();
+    };
+    document.getElementById('mfgTabUnique').onclick = function () {
+      _viewMode = 'unique';
+      this.classList.add('active');
+      document.getElementById('mfgTabComparison').classList.remove('active');
+      _page = 1;
+      renderResultsTable();
+    };
+    document.getElementById('mfgChkGroupByFg').addEventListener('change', function (e) {
+      _groupByFg = e.target.checked;
+      applyFiltersAndRender();
+    });
+    document.getElementById('mfgBtnExportNow').onclick = function () {
+      var mode = document.getElementById('mfgExportMenuSel').value || 'filtered';
+      exportReport(mode);
+    };
+
+    var fltTimer = null;
+    document.getElementById('mfgFltSearch').addEventListener('input', function (e) {
+      clearTimeout(fltTimer);
+      var v = e.target.value;
+      fltTimer = setTimeout(function () {
+        _filters.search = v;
+        _page = 1;
+        applyFiltersAndRender();
+      }, 160);
+    });
+    ['mfgFltUom', 'mfgFltCat', 'mfgFltStatus', 'mfgFltUnique', 'mfgFltFg', 'mfgFltVer'].forEach(function (id) {
+      document.getElementById(id).addEventListener('change', function () {
+        _filters.uom = document.getElementById('mfgFltUom').value;
+        _filters.category = document.getElementById('mfgFltCat').value;
+        _filters.status = document.getElementById('mfgFltStatus').value;
+        _filters.uniqueMode = document.getElementById('mfgFltUnique').value;
+        _filters.fg = document.getElementById('mfgFltFg').value;
+        _filters.version = document.getElementById('mfgFltVer').value;
+        _activeKpiKey = '';
+        _page = 1;
+        applyFiltersAndRender();
+      });
+    });
+  }
+
+  function syncFilterInputsFromState() {
+    document.getElementById('mfgFltSearch').value = _filters.search;
+    document.getElementById('mfgFltUom').value = _filters.uom;
+    document.getElementById('mfgFltCat').value = _filters.category;
+    document.getElementById('mfgFltStatus').value = _filters.status;
+    document.getElementById('mfgFltUnique').value = _filters.uniqueMode;
+    document.getElementById('mfgFltFg').value = _filters.fg;
+    document.getElementById('mfgFltVer').value = _filters.version;
+  }
+
+  function getFilteredCatalog() {
+    var q = (_fgSearch || '').trim().toLowerCase();
+    return _catalog.filter(function (it) {
+      if (!it || !it.ItemCode) return false;
+      if (_orgFilter !== 'ALL' && detectOrg(it) !== _orgFilter) return false;
+      if (q) {
+        var hay = (it.ItemCode + ' ' + (it.ItemName || '') + ' ' + (it.Version || '')).toLowerCase();
+        if (hay.indexOf(q) === -1) return false;
+      }
+      return true;
+    });
+  }
+
+  function addSelectedFg(code) {
+    if (_selectedFgs.has(code)) return;
+    var item = _catalogByCode.get(code);
+    if (!item) return;
+    _selectedFgs.set(code, {
+      item: item,
+      prevSource: '__PREV_MONTH__',
+      currSource: '__ACTIVE__'
+    });
+  }
+
+  function renderFgPickerList() {
+    var box = document.getElementById('mfgFgPickerList');
+    if (!box) return;
+    var list = getFilteredCatalog();
+    if (!list.length) {
+      box.innerHTML = '<div class="mfg-empty">No matching FG models found.</div>';
+      return;
+    }
+    var slice = list.slice(0, _fgRenderLimit);
+    var html = slice.map(function (it) {
+      var code = String(it.ItemCode).trim();
+      var checked = _selectedFgs.has(code);
+      var org = detectOrg(it);
+      var orgCls = org === 'CAC' ? 'mfg-org-cac' : (org === 'VRF' ? 'mfg-org-vrf' : 'mfg-org-rac');
+      var verTxt = it.Version ? ('v: ' + it.Version) : 'No ver';
+      return '<div class="mfg-fg-item ' + (checked ? 'selected' : '') + '" data-fg-code="' + esc(code) + '">' +
+        '<input type="checkbox" ' + (checked ? 'checked' : '') + ' style="margin-top:2px; pointer-events:none;">' +
+        '<div style="min-width:0; flex:1;">' +
+          '<div><span class="mfg-org-tag ' + orgCls + '">' + esc(org) + '</span><span class="mfg-fg-code">' + esc(code) + '</span> <span style="font-size:10.5px;color:var(--mfg-text-dim);">• ' + esc(verTxt) + '</span></div>' +
+          '<div class="mfg-fg-meta" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(it.ItemName || '') + '</div>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+    if (list.length > _fgRenderLimit) {
+      html += '<div style="padding:8px; text-align:center;"><button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnLoadMoreFg">Load more (' + (list.length - _fgRenderLimit) + ' remaining)</button></div>';
+    }
+    box.innerHTML = html;
+
+    box.querySelectorAll('.mfg-fg-item').forEach(function (el) {
+      el.onclick = function () {
+        var c = el.dataset.fgCode;
+        if (_selectedFgs.has(c)) _selectedFgs.delete(c);
+        else addSelectedFg(c);
+        renderFgPickerList();
+        renderSelectedFgTable();
+      };
+    });
+    var moreBtn = document.getElementById('mfgBtnLoadMoreFg');
+    if (moreBtn) {
+      moreBtn.onclick = function () {
+        _fgRenderLimit += 150;
+        renderFgPickerList();
+      };
+    }
+  }
+
+  function renderSelectedFgTable() {
+    var box = document.getElementById('mfgSelectedFgList');
+    var cnt = document.getElementById('mfgSelCount');
+    var sum = document.getElementById('mfgSelectionSummary');
+    if (cnt) cnt.textContent = String(_selectedFgs.size);
+    if (!box) return;
+
+    if (_selectedFgs.size === 0) {
+      box.innerHTML = '<div class="mfg-empty" style="padding:26px;">Select 1 or more FG Item Codes from the left panel to begin.</div>';
+      if (sum) sum.textContent = 'No FG selected yet.';
+      return;
+    }
+
+    var rows = Array.from(_selectedFgs.values()).map(function (sel) {
+      var code = String(sel.item.ItemCode).trim();
+      var opts = getVersionOptionsForFg(code);
+      var prevOptionsHtml = opts.prevOpts.map(function (o) {
+        return '<option value="' + esc(o.value) + '" ' + (sel.prevSource === o.value ? 'selected' : '') + '>' + esc(o.label) + '</option>';
+      }).join('');
+      var currOptionsHtml = opts.currOpts.map(function (o) {
+        return '<option value="' + esc(o.value) + '" ' + (sel.currSource === o.value ? 'selected' : '') + '>' + esc(o.label) + '</option>';
+      }).join('');
+      return '<tr>' +
+        '<td><div class="mfg-fg-code">' + esc(code) + '</div><div class="mfg-fg-meta" style="max-width:145px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(sel.item.ItemName || '') + '">' + esc(sel.item.ItemName || '') + '</div></td>' +
+        '<td><select data-ver-role="prev" data-fg="' + esc(code) + '">' + prevOptionsHtml + '</select></td>' +
+        '<td><select data-ver-role="curr" data-fg="' + esc(code) + '">' + currOptionsHtml + '</select></td>' +
+        '<td><button type="button" class="mfg-btn mfg-btn-sm mfg-btn-danger" data-rm-fg="' + esc(code) + '" title="Remove">✕</button></td>' +
+      '</tr>';
+    }).join('');
+
+    box.innerHTML = '<table class="mfg-sel-table"><thead><tr><th>FG Code &amp; Model</th><th>Previous BOM Version</th><th>Current BOM Version</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>';
+
+    box.querySelectorAll('select[data-ver-role]').forEach(function (selEl) {
+      selEl.onchange = function () {
+        var fg = selEl.dataset.fg;
+        var entry = _selectedFgs.get(fg);
+        if (!entry) return;
+        if (selEl.dataset.verRole === 'prev') entry.prevSource = selEl.value;
+        else entry.currSource = selEl.value;
+      };
+    });
+    box.querySelectorAll('button[data-rm-fg]').forEach(function (btn) {
+      btn.onclick = function () {
+        _selectedFgs.delete(btn.dataset.rmFg);
+        renderFgPickerList();
+        renderSelectedFgTable();
+      };
+    });
+
+    if (sum) {
+      var names = Array.from(_selectedFgs.keys()).slice(0, 6).join(', ');
+      if (_selectedFgs.size > 6) names += ' +' + (_selectedFgs.size - 6) + ' more';
+      sum.innerHTML = '<strong>' + _selectedFgs.size + ' FG selected:</strong> ' + esc(names);
+    }
+  }
+
+  function renderWarnings() {
+    var box = document.getElementById('mfgWarningsArea');
+    if (!box) return;
+    if (!_warnings.length) { box.innerHTML = ''; return; }
+    box.innerHTML = '<div class="mfg-warn"><strong>⚠️ Data Warnings:</strong> ' + _warnings.map(esc).join(' • ') + '</div>';
+  }
+
+  function renderKpiCards() {
+    var grid = document.getElementById('mfgKpiGrid');
+    if (!grid) return;
+    if (!_kpis) { grid.innerHTML = ''; return; }
+
+    var cards = [
+      { key: 'ALL_FG',    label: 'Total Selected FG',       val: _kpis.selectedFg,       color: '#3b82f6' },
+      { key: 'VERSIONS',  label: 'BOM Versions Compared',   val: _kpis.versionsCompared, color: '#6366f1' },
+      { key: 'RECORDS',   label: 'Total BOM Item Records',  val: _kpis.totalRecords,     color: '#0284c7' },
+      { key: 'UNIQUE',    label: 'Unique Item Codes',       val: _kpis.uniqueCodes,      color: '#14b8a6' },
+      { key: 'LOCAL',     label: 'Local Items',             val: _kpis.local,            color: '#0d9488' },
+      { key: 'IMPORT',    label: 'Import Items',            val: _kpis.imp,              color: '#818cf8' },
+      { key: 'NEW',       label: 'New Added Items',         val: _kpis.newAdded,         color: '#10b981' },
+      { key: 'REMOVED',   label: 'Removed Items',           val: _kpis.removed,          color: '#ef4444' },
+      { key: 'INCREASED', label: 'Increased Qty Items',     val: _kpis.increased,        color: '#f59e0b' },
+      { key: 'DECREASED', label: 'Decreased Qty Items',     val: _kpis.decreased,        color: '#38bdf8' },
+      { key: 'UNCHANGED', label: 'Unchanged Items',         val: _kpis.unchanged,        color: '#64748b' },
+      { key: 'UOM',       label: 'UOM Changes',             val: _kpis.uomChange,        color: '#a855f7' }
+    ];
+
+    grid.innerHTML = cards.map(function (c) {
+      var active = _activeKpiKey === c.key ? 'active' : '';
+      return '<button type="button" class="mfg-kpi-card ' + active + '" data-kpi-key="' + c.key + '" style="--mfg-kpi-color:' + c.color + ';">' +
+        '<div class="mfg-kpi-label">' + esc(c.label) + '</div>' +
+        '<div class="mfg-kpi-val">' + c.val.toLocaleString('en-US') + '</div>' +
+      '</button>';
+    }).join('');
+
+    grid.querySelectorAll('.mfg-kpi-card').forEach(function (btn) {
+      btn.onclick = function () {
+        var k = btn.dataset.kpiKey;
+        if (_activeKpiKey === k) {
+          _activeKpiKey = '';
+          _filters.category = 'ALL';
+          _filters.status = 'ALL';
+          _filters.uniqueMode = 'ALL';
+        } else {
+          _activeKpiKey = k;
+          _filters.category = 'ALL';
+          _filters.status = 'ALL';
+          _filters.uniqueMode = 'ALL';
+          if (k === 'UNIQUE') { _viewMode = 'unique'; activateViewTabButton('unique'); }
+          else if (k === 'LOCAL') _filters.category = 'Local';
+          else if (k === 'IMPORT') _filters.category = 'Import';
+          else if (k === 'NEW') _filters.status = 'NEW ADDED';
+          else if (k === 'REMOVED') _filters.status = 'REMOVED';
+          else if (k === 'INCREASED') _filters.status = 'INCREASED';
+          else if (k === 'DECREASED') _filters.status = 'DECREASED';
+          else if (k === 'UNCHANGED') _filters.status = 'NO CHANGE';
+          else if (k === 'UOM') _filters.status = 'UOM CHANGE';
+        }
+        syncFilterInputsFromState();
+        _page = 1;
+        applyFiltersAndRender();
+      };
+    });
+  }
+
+  function activateViewTabButton(mode) {
+    document.getElementById('mfgTabComparison').classList.toggle('active', mode === 'comparison');
+    document.getElementById('mfgTabUnique').classList.toggle('active', mode === 'unique');
+  }
+
+  function populateDynamicFilterDropdowns() {
+    var uomSel = document.getElementById('mfgFltUom');
+    var fgSel = document.getElementById('mfgFltFg');
+    var verSel = document.getElementById('mfgFltVer');
+    if (uomSel) {
+      uomSel.innerHTML = '<option value="ALL">All UOM (' + _availableUoms.length + ')</option>' +
+        _availableUoms.map(function (u) { return '<option value="' + esc(u) + '">' + esc(u) + '</option>'; }).join('');
+      if (_filters.uom !== 'ALL' && _availableUoms.indexOf(_filters.uom) === -1) _filters.uom = 'ALL';
+      uomSel.value = _filters.uom;
+    }
+    if (fgSel) {
+      var fgs = Array.from(_selectedFgs.keys());
+      fgSel.innerHTML = '<option value="ALL">All Selected FG (' + fgs.length + ')</option>' +
+        fgs.map(function (f) { return '<option value="' + esc(f) + '">' + esc(f) + '</option>'; }).join('');
+      if (_filters.fg !== 'ALL' && fgs.indexOf(_filters.fg) === -1) _filters.fg = 'ALL';
+      fgSel.value = _filters.fg;
+    }
+    if (verSel) {
+      var vers = new Set();
+      _allRows.forEach(function (r) { if (r.fgVersion) vers.add(r.fgVersion); if (r.prevVersion) vers.add(r.prevVersion); });
+      var vArr = Array.from(vers).sort();
+      verSel.innerHTML = '<option value="ALL">All Versions (' + vArr.length + ')</option>' +
+        vArr.map(function (v) { return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('');
+      if (_filters.version !== 'ALL' && vArr.indexOf(_filters.version) === -1) _filters.version = 'ALL';
+      verSel.value = _filters.version;
+    }
+  }
+
+  function statusBadgeHtml(st) {
+    var cls = st === 'NEW ADDED' ? 'mfg-st-new'
+      : st === 'REMOVED' ? 'mfg-st-removed'
+      : st === 'INCREASED' ? 'mfg-st-increased'
+      : st === 'DECREASED' ? 'mfg-st-decreased'
+      : st === 'UOM CHANGE' ? 'mfg-st-uom'
+      : 'mfg-st-unchanged';
+    return '<span class="mfg-badge ' + cls + '">' + esc(st) + '</span>';
+  }
+
+  function catBadgeHtml(cat) {
+    if (cat === 'Local') return '<span class="mfg-badge mfg-cat-local">LOCAL</span>';
+    if (cat === 'Import') return '<span class="mfg-badge mfg-cat-import">IMPORT</span>';
+    return '<span class="mfg-badge mfg-st-unchanged">' + esc(cat) + '</span>';
+  }
+
+  function sortIndicator(col, state) {
+    if (state.col !== col) return ' <span style="opacity:0.35;">⇅</span>';
+    return state.dir === 'asc' ? ' ▲' : ' ▼';
+  }
+
+  function renderResultsTable() {
+    var wrap = document.getElementById('mfgTableWrap');
+    var pagBar = document.getElementById('mfgPaginationBar');
+    if (!wrap) return;
+
+    if (!_allRows.length) {
+      wrap.innerHTML = '<div class="mfg-empty">Select FG models &amp; versions above, then click <strong>⚖️ Compare BOM</strong> to view live item-wise analysis.</div>';
+      if (pagBar) pagBar.innerHTML = '';
+      return;
+    }
+
+    var dataset = _viewMode === 'unique' ? _filteredUniqueRows : _filteredRows;
+    var total = dataset.length;
+    var totalPages = Math.max(1, Math.ceil(total / _pageSize));
+    if (_page > totalPages) _page = totalPages;
+    var start = (_page - 1) * _pageSize;
+    var pageSlice = dataset.slice(start, start + _pageSize);
+
+    if (!total) {
+      wrap.innerHTML = '<div class="mfg-empty">No items match your active filters. Click <strong>Reset Filters</strong> to view all results.</div>';
+      if (pagBar) pagBar.innerHTML = '';
+      return;
+    }
+
+    if (_viewMode === 'unique') {
+      var uThead = '<thead><tr>' +
+        '<th>SL</th>' +
+        '<th data-usort="itemCode">Item Code' + sortIndicator('itemCode', _uniqueSort) + '</th>' +
+        '<th data-usort="itemDesc">Item Description' + sortIndicator('itemDesc', _uniqueSort) + '</th>' +
+        '<th data-usort="category">Category' + sortIndicator('category', _uniqueSort) + '</th>' +
+        '<th data-usort="uom">UOM' + sortIndicator('uom', _uniqueSort) + '</th>' +
+        '<th data-usort="fgCount" class="mfg-num">Total FG Usage' + sortIndicator('fgCount', _uniqueSort) + '</th>' +
+        '<th>FG-wise Qty Breakdown</th>' +
+        '<th data-usort="totalCurrQty" class="mfg-num">Consolidated Qty' + sortIndicator('totalCurrQty', _uniqueSort) + '</th>' +
+      '</tr></thead>';
+      var uBody = pageSlice.map(function (u, i) {
+        return '<tr class="mfg-data-row" data-uidx="' + (start + i) + '">' +
+          '<td>' + (start + i + 1) + '</td>' +
+          '<td class="mfg-fg-code">' + esc(u.itemCode) + '</td>' +
+          '<td>' + esc(u.itemDesc) + '</td>' +
+          '<td>' + catBadgeHtml(u.category) + '</td>' +
+          '<td><strong>' + esc(u.uom) + '</strong></td>' +
+          '<td class="mfg-num"><strong>' + u.fgCount + ' FG</strong> ' + (u.isCommon ? '<span class="mfg-badge mfg-st-increased">COMMON</span>' : '<span class="mfg-badge mfg-st-unchanged">UNIQUE</span>') + '</td>' +
+          '<td style="max-width:340px;font-size:11px;color:var(--mfg-text-muted);">' + esc(u.breakdownText) + '</td>' +
+          '<td class="mfg-num"><strong>' + fmtQty(u.totalCurrQty) + ' ' + esc(u.uom) + '</strong></td>' +
+        '</tr>';
+      }).join('');
+      wrap.innerHTML = '<table class="mfg-table">' + uThead + '<tbody>' + uBody + '</tbody></table>';
+      wrap.querySelectorAll('th[data-usort]').forEach(function (th) {
+        th.onclick = function () {
+          var col = th.dataset.usort;
+          if (_uniqueSort.col === col) _uniqueSort.dir = _uniqueSort.dir === 'asc' ? 'desc' : 'asc';
+          else { _uniqueSort.col = col; _uniqueSort.dir = col === 'fgCount' || col === 'totalCurrQty' ? 'desc' : 'asc'; }
+          applyFiltersAndRender();
+        };
+      });
+      wrap.querySelectorAll('tr[data-uidx]').forEach(function (tr) {
+        tr.onclick = function () {
+          openUniqueDetailModal(_filteredUniqueRows[Number(tr.dataset.uidx)]);
+        };
+      });
+    } else {
+      var thead = '<thead><tr>' +
+        '<th>SL</th>' +
+        '<th data-sort="fgCode">FG Item Code' + sortIndicator('fgCode', _sort) + '</th>' +
+        '<th data-sort="fgVersion">FG Version' + sortIndicator('fgVersion', _sort) + '</th>' +
+        '<th data-sort="itemCode">Item Code' + sortIndicator('itemCode', _sort) + '</th>' +
+        '<th data-sort="itemDesc">Item Description' + sortIndicator('itemDesc', _sort) + '</th>' +
+        '<th data-sort="category">Item Category' + sortIndicator('category', _sort) + '</th>' +
+        '<th data-sort="uom">UOM' + sortIndicator('uom', _sort) + '</th>' +
+        '<th data-sort="prevQty" class="mfg-num">Previous Qty' + sortIndicator('prevQty', _sort) + '</th>' +
+        '<th data-sort="currQty" class="mfg-num">Current Qty' + sortIndicator('currQty', _sort) + '</th>' +
+        '<th data-sort="qtyDiff" class="mfg-num">Qty Difference' + sortIndicator('qtyDiff', _sort) + '</th>' +
+        '<th data-sort="status">Change Status' + sortIndicator('status', _sort) + '</th>' +
+      '</tr></thead>';
+
+      var fgStats = new Map();
+      if (_groupByFg) {
+        for (var k = 0; k < _filteredRows.length; k++) {
+          var fr = _filteredRows[k];
+          if (!fgStats.has(fr.fgCode)) fgStats.set(fr.fgCode, { total: 0, added: 0, removed: 0, changed: 0, name: fr.fgName, ver: fr.fgVersion });
+          var stObj = fgStats.get(fr.fgCode);
+          stObj.total++;
+          if (fr.status === 'NEW ADDED') stObj.added++;
+          else if (fr.status === 'REMOVED') stObj.removed++;
+          else if (fr.status === 'INCREASED' || fr.status === 'DECREASED' || fr.status === 'UOM CHANGE') stObj.changed++;
+        }
+      }
+
+      var lastFg = '';
+      var bodyParts = [];
+      for (var i = 0; i < pageSlice.length; i++) {
+        var r = pageSlice[i];
+        if (_groupByFg && r.fgCode !== lastFg) {
+          lastFg = r.fgCode;
+          var gs = fgStats.get(r.fgCode);
+          bodyParts.push(
+            '<tr class="mfg-group-row"><td colspan="11">' +
+              '📦 FG ' + esc(r.fgCode) + ' — ' + esc(gs.name) + ' <span style="font-weight:600;color:var(--mfg-text-dim);">(' + esc(gs.ver) + ')</span>' +
+              ' &nbsp;•&nbsp; ' + gs.total + ' items' +
+              ' &nbsp;<span class="mfg-badge mfg-st-new">+' + gs.added + ' Added</span>' +
+              ' <span class="mfg-badge mfg-st-removed">-' + gs.removed + ' Removed</span>' +
+              ' <span class="mfg-badge mfg-st-increased">' + gs.changed + ' Modified</span>' +
+            '</td></tr>'
+          );
+        }
+        var diffHtml = r.uomConflict
+          ? '<span class="mfg-badge mfg-st-uom">' + esc(r.prevUom) + ' → ' + esc(r.currUom) + '</span>'
+          : (r.qtyDiff > 1e-9 ? '<span class="mfg-diff-pos">+' + fmtQty(r.qtyDiff) + ' ' + esc(r.uom) + '</span>'
+            : (r.qtyDiff < -1e-9 ? '<span class="mfg-diff-neg">' + fmtQty(r.qtyDiff) + ' ' + esc(r.uom) + '</span>'
+              : '<span style="color:var(--mfg-text-dim);">0</span>'));
+        var uomDisplay = r.uomConflict ? esc(r.prevUom + ' / ' + r.currUom) : esc(r.uom);
+
+        bodyParts.push(
+          '<tr class="mfg-data-row" data-ridx="' + (start + i) + '">' +
+            '<td>' + (start + i + 1) + '</td>' +
+            '<td class="mfg-fg-code">' + esc(r.fgCode) + '</td>' +
+            '<td>' + esc(r.fgVersion) + '</td>' +
+            '<td class="mfg-fg-code">' + esc(r.itemCode) + (r.currLineCount > 1 ? ' <span title="Aggregated from ' + r.currLineCount + ' BOM lines" style="font-size:9.5px;color:#f59e0b;">×' + r.currLineCount + '</span>' : '') + '</td>' +
+            '<td>' + esc(r.itemDesc) + '</td>' +
+            '<td>' + catBadgeHtml(r.category) + '</td>' +
+            '<td><strong>' + uomDisplay + '</strong></td>' +
+            '<td class="mfg-num">' + fmtQty(r.prevQty) + '</td>' +
+            '<td class="mfg-num">' + fmtQty(r.currQty) + '</td>' +
+            '<td class="mfg-num">' + diffHtml + '</td>' +
+            '<td>' + statusBadgeHtml(r.status) + '</td>' +
+          '</tr>'
+        );
+      }
+
+      wrap.innerHTML = '<table class="mfg-table">' + thead + '<tbody>' + bodyParts.join('') + '</tbody></table>';
+      wrap.querySelectorAll('th[data-sort]').forEach(function (th) {
+        th.onclick = function () {
+          var col = th.dataset.sort;
+          if (_sort.col === col) _sort.dir = _sort.dir === 'asc' ? 'desc' : 'asc';
+          else { _sort.col = col; _sort.dir = (col === 'prevQty' || col === 'currQty' || col === 'qtyDiff') ? 'desc' : 'asc'; }
+          applyFiltersAndRender();
+        };
+      });
+      wrap.querySelectorAll('tr[data-ridx]').forEach(function (tr) {
+        tr.onclick = function () {
+          openItemDetailModal(_filteredRows[Number(tr.dataset.ridx)]);
+        };
+      });
+    }
+
+    // Render Pagination Bar
+    if (pagBar) {
+      pagBar.innerHTML =
+        '<div>Showing <strong>' + (start + 1).toLocaleString('en-US') + '–' + Math.min(total, start + _pageSize).toLocaleString('en-US') + '</strong> of <strong>' + total.toLocaleString('en-US') + '</strong> records</div>' +
+        '<div class="mfg-row">' +
+          '<select class="mfg-select" id="mfgPageSizeSel" style="padding:4px 8px;font-size:11.5px;">' +
+            [50, 100, 250, 500].map(function (sz) {
+              return '<option value="' + sz + '" ' + (_pageSize === sz ? 'selected' : '') + '>' + sz + ' / page</option>';
+            }).join('') +
+          '</select>' +
+          '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgPagePrev" ' + (_page <= 1 ? 'disabled' : '') + '>◀ Prev</button>' +
+          '<span>Page <strong>' + _page + '</strong> / ' + totalPages + '</span>' +
+          '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgPageNext" ' + (_page >= totalPages ? 'disabled' : '') + '>Next ▶</button>' +
+        '</div>';
+      document.getElementById('mfgPageSizeSel').onchange = function (e) {
+        _pageSize = Number(e.target.value) || 100;
+        _page = 1;
+        renderResultsTable();
+      };
+      document.getElementById('mfgPagePrev').onclick = function () {
+        if (_page > 1) { _page--; renderResultsTable(); }
+      };
+      document.getElementById('mfgPageNext').onclick = function () {
+        if (_page < totalPages) { _page++; renderResultsTable(); }
+      };
+    }
+  }
+
+  // ── Row-Click Detailed Modals ──────────────────────────────────────────────
+  function closeDetailModal() {
+    var existing = document.getElementById('mfgDetailModal');
+    if (existing) existing.remove();
+  }
+
+  function openItemDetailModal(r) {
+    if (!r) return;
+    closeDetailModal();
+    var crossFg = _allRows.filter(function (x) { return x.itemCode === r.itemCode; });
+    var linesHtml = function (lines, title) {
+      if (!lines || !lines.length) return '<div style="color:var(--mfg-text-dim);font-size:11.5px;">No lines in ' + title + '.</div>';
+      return '<table class="mfg-sel-table"><thead><tr><th>SL</th><th>Qty</th><th>UOM</th><th>Price</th><th>Value</th><th>Store / Locator</th></tr></thead><tbody>' +
+        lines.map(function (ln) {
+          return '<tr><td>' + esc(ln.SL || '') + '</td><td class="mfg-num">' + fmtQty(ln.Qty) + '</td><td>' + esc(normUom(ln.UOM)) + '</td><td class="mfg-num">' + fmtQty(ln.Price) + '</td><td class="mfg-num">' + fmtQty(ln.Value) + '</td><td>' + esc((ln.Store || ln.MinorCategory || '') + (ln.Locator ? ' / ' + ln.Locator : '')) + '</td></tr>';
+        }).join('') + '</tbody></table>';
+    };
+
+    var div = document.createElement('div');
+    div.id = 'mfgDetailModal';
+    div.className = 'mfg-modal-backdrop';
+    div.innerHTML =
+      '<div class="mfg-modal">' +
+        '<div class="mfg-modal-head">' +
+          '<div><div style="font-weight:800;font-size:15px;">Item ' + esc(r.itemCode) + ' — Detailed Comparison</div><div style="font-size:11.5px;color:#cbd5e1;">' + esc(r.itemDesc) + '</div></div>' +
+          '<button type="button" id="mfgModalClose" style="background:rgba(255,255,255,0.16);border:none;color:#fff;width:30px;height:30px;border-radius:7px;cursor:pointer;font-size:16px;">✕</button>' +
+        '</div>' +
+        '<div class="mfg-modal-body">' +
+          '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px;">' +
+            '<div class="mfg-subbox"><div class="mfg-kpi-label">FG Code</div><strong>' + esc(r.fgCode) + '</strong></div>' +
+            '<div class="mfg-subbox"><div class="mfg-kpi-label">Versions</div><strong>' + esc(r.prevVersion) + ' → ' + esc(r.fgVersion) + '</strong></div>' +
+            '<div class="mfg-subbox"><div class="mfg-kpi-label">Category / UOM</div><strong>' + esc(r.category) + ' • ' + esc(r.uom) + '</strong></div>' +
+            '<div class="mfg-subbox"><div class="mfg-kpi-label">Status</div>' + statusBadgeHtml(r.status) + '</div>' +
+            '<div class="mfg-subbox"><div class="mfg-kpi-label">Prev Qty</div><strong>' + fmtQty(r.prevQty) + '</strong></div>' +
+            '<div class="mfg-subbox"><div class="mfg-kpi-label">Curr Qty</div><strong>' + fmtQty(r.currQty) + '</strong></div>' +
+          '</div>' +
+          '<div><strong>Current BOM Lines (' + r.currLineCount + '):</strong>' + linesHtml(r.currLines, 'Current BOM') + '</div>' +
+          '<div><strong>Previous BOM Lines (' + r.prevLineCount + '):</strong>' + linesHtml(r.prevLines, 'Previous BOM') + '</div>' +
+          '<div><strong>Usage Across Selected FGs (' + crossFg.length + '):</strong>' +
+            '<table class="mfg-sel-table"><thead><tr><th>FG Code</th><th>Version</th><th>UOM</th><th class="mfg-num">Prev Qty</th><th class="mfg-num">Curr Qty</th><th>Status</th></tr></thead><tbody>' +
+            crossFg.map(function (x) {
+              return '<tr><td class="mfg-fg-code">' + esc(x.fgCode) + '</td><td>' + esc(x.fgVersion) + '</td><td>' + esc(x.uom) + '</td><td class="mfg-num">' + fmtQty(x.prevQty) + '</td><td class="mfg-num">' + fmtQty(x.currQty) + '</td><td>' + statusBadgeHtml(x.status) + '</td></tr>';
+            }).join('') + '</tbody></table>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(div);
+    div.onclick = function (e) { if (e.target === div) closeDetailModal(); };
+    document.getElementById('mfgModalClose').onclick = closeDetailModal;
+  }
+
+  function openUniqueDetailModal(u) {
+    if (!u) return;
+    closeDetailModal();
+    var div = document.createElement('div');
+    div.id = 'mfgDetailModal';
+    div.className = 'mfg-modal-backdrop';
+    div.innerHTML =
+      '<div class="mfg-modal">' +
+        '<div class="mfg-modal-head">' +
+          '<div><div style="font-weight:800;font-size:15px;">Unique Item ' + esc(u.itemCode) + ' (' + esc(u.uom) + ')</div><div style="font-size:11.5px;color:#cbd5e1;">' + esc(u.itemDesc) + '</div></div>' +
+          '<button type="button" id="mfgModalClose" style="background:rgba(255,255,255,0.16);border:none;color:#fff;width:30px;height:30px;border-radius:7px;cursor:pointer;font-size:16px;">✕</button>' +
+        '</div>' +
+        '<div class="mfg-modal-body">' +
+          '<div><strong>Total FG Usage:</strong> ' + u.fgCount + ' FG &nbsp;•&nbsp; <strong>Total Consolidated Qty (Same UOM):</strong> ' + fmtQty(u.totalCurrQty) + ' ' + esc(u.uom) + '</div>' +
+          '<table class="mfg-sel-table"><thead><tr><th>FG Code</th><th>BOM Version</th><th class="mfg-num">Prev Qty</th><th class="mfg-num">Curr Qty</th><th class="mfg-num">Diff</th><th>Status</th></tr></thead><tbody>' +
+            u.breakdown.map(function (b) {
+              return '<tr><td class="mfg-fg-code">' + esc(b.fgCode) + '</td><td>' + esc(b.fgVersion) + '</td><td class="mfg-num">' + fmtQty(b.prevQty) + '</td><td class="mfg-num">' + fmtQty(b.currQty) + '</td><td class="mfg-num">' + (b.qtyDiff == null ? 'UOM!' : fmtQty(b.qtyDiff)) + '</td><td>' + statusBadgeHtml(b.status) + '</td></tr>';
+            }).join('') +
+          '</tbody></table>' +
+        '</div>' +
+      '</div>';
+    document.body.appendChild(div);
+    div.onclick = function (e) { if (e.target === div) closeDetailModal(); };
+    document.getElementById('mfgModalClose').onclick = closeDetailModal;
+  }
+
+  // ── 8-Mode Excel Export (SheetJS + CSV fallback) ───────────────────────────
+  function mapRowForExport(r, idx) {
+    return {
+      'SL': idx + 1,
+      'FG Item Code': r.fgCode,
+      'FG Name': r.fgName,
+      'Org': r.fgOrg,
+      'Previous Version': r.prevVersion,
+      'Current Version': r.fgVersion,
+      'Item Code': r.itemCode,
+      'Item Description': r.itemDesc,
+      'Item Category': r.category,
+      'UOM': r.uomConflict ? (r.prevUom + ' -> ' + r.currUom) : r.uom,
+      'Previous Qty': r.prevQty,
+      'Current Qty': r.currQty,
+      'Qty Difference': r.uomConflict ? 'UOM CHANGE' : (r.qtyDiff == null ? '' : Number(r.qtyDiff.toFixed(6))),
+      'Change Status': r.status
+    };
+  }
+
+  function exportReport(mode) {
+    if (!_allRows.length) { alert('Run Compare BOM first before exporting.'); return; }
+    var XLSX = window.XLSX;
+    var stamp = new Date().toISOString().slice(0, 10);
+    var fname = 'Walton_MultiFG_BOM_' + mode + '_' + stamp + '.xlsx';
+
+    var writeSheets = function (sheets) {
+      if (XLSX && XLSX.utils && XLSX.writeFile) {
+        var wb = XLSX.utils.book_new();
+        sheets.forEach(function (sh) {
+          var safeName = String(sh.name || 'Sheet').replace(/[:\\/?*\[\]]/g, '_').slice(0, 31);
+          var ws = XLSX.utils.json_to_sheet(sh.rows.length ? sh.rows : [{ Info: 'No records' }]);
+          XLSX.utils.book_append_sheet(wb, ws, safeName);
+        });
+        XLSX.writeFile(wb, fname);
+      } else {
+        // CSV fallback
+        var first = sheets[0].rows;
+        if (!first.length) return;
+        var cols = Object.keys(first[0]);
+        var csv = [cols.join(',')].concat(first.map(function (row) {
+          return cols.map(function (c) { return '"' + String(row[c] == null ? '' : row[c]).replace(/"/g, '""') + '"'; }).join(',');
+        })).join('\n');
+        var blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+        var a = document.createElement('a');
+        a.href = URL.createObjectURL(blob);
+        a.download = fname.replace('.xlsx', '.csv');
+        a.click();
+      }
+    };
+
+    if (mode === 'all') {
+      writeSheets([{ name: 'All Comparison', rows: _allRows.map(mapRowForExport) }]);
+    } else if (mode === 'filtered') {
+      writeSheets([{ name: 'Filtered Comparison', rows: _filteredRows.map(mapRowForExport) }]);
+    } else if (mode === 'new') {
+      writeSheets([{ name: 'New Added', rows: _allRows.filter(function (r) { return r.status === 'NEW ADDED'; }).map(mapRowForExport) }]);
+    } else if (mode === 'removed') {
+      writeSheets([{ name: 'Removed', rows: _allRows.filter(function (r) { return r.status === 'REMOVED'; }).map(mapRowForExport) }]);
+    } else if (mode === 'qtychange') {
+      writeSheets([{ name: 'Qty Inc-Dec', rows: _allRows.filter(function (r) { return r.status === 'INCREASED' || r.status === 'DECREASED'; }).map(mapRowForExport) }]);
+    } else if (mode === 'unique') {
+      var uRows = _filteredUniqueRows.map(function (u, i) {
+        return {
+          'SL': i + 1,
+          'Item Code': u.itemCode,
+          'Item Description': u.itemDesc,
+          'Item Category': u.category,
+          'UOM': u.uom,
+          'Total FG Usage': u.fgCount,
+          'Common / Unique': u.isCommon ? 'COMMON' : 'UNIQUE',
+          'FG-wise Qty Breakdown': u.breakdownText,
+          'Total Consolidated Qty': Number(u.totalCurrQty.toFixed(6))
+        };
+      });
+      writeSheets([{ name: 'Unique Item Analysis', rows: uRows }]);
+    } else if (mode === 'fgwise') {
+      var sheets = [];
+      _selectedFgs.forEach(function (_, fgCode) {
+        var fRows = _allRows.filter(function (r) { return r.fgCode === fgCode; }).map(mapRowForExport);
+        sheets.push({ name: 'FG_' + fgCode, rows: fRows });
+      });
+      writeSheets(sheets);
+    } else if (mode === 'uom') {
+      var uSheets = [];
+      _availableUoms.forEach(function (uom) {
+        var rows = _allRows.filter(function (r) { return r.uom === uom; }).map(mapRowForExport);
+        if (rows.length) uSheets.push({ name: 'UOM_' + uom, rows: rows });
+      });
+      writeSheets(uSheets.length ? uSheets : [{ name: 'UOM Report', rows: [] }]);
+    }
+  }
+
+  // ── Init ───────────────────────────────────────────────────────────────────
+  function initModule() {
+    ensureCatalogIndexed();
+    renderShell();
+    var catBadge = document.getElementById('mfgCatalogBadge');
+    if (catBadge) catBadge.textContent = '📦 ' + _catalog.length.toLocaleString('en-US') + ' Active Items';
+    if (!_initialized) {
+      _initialized = true;
+      renderFgPickerList();
+      renderSelectedFgTable();
+      getPrevMonthSnapshot().then(function (snap) {
+        var pb = document.getElementById('mfgPrevMonthBadge');
+        if (pb) pb.textContent = '🕒 Prev Snapshot: ' + (snap.month || 'Ready');
+        renderSelectedFgTable();
+      });
+    }
+  }
+
+  window.MultiFgBomComparator = {
+    init: initModule,
+    activate: window.mfgActivateTab,
+    runComparison: runComparison
+  };
+})(window);

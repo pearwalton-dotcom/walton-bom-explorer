@@ -17,7 +17,7 @@
     // Hide all known view panels
     var allViews = [
       'viewBOMDeviation', 'viewSingleExplorer',
-      'viewRmWhereUsed', 'viewProductAnalysis', 'viewFullBomViewer'
+      'viewRmWhereUsed', 'viewProductAnalysis', 'viewFullBomViewer', 'viewMultiFgCompare'
     ];
     for (var i = 0; i < allViews.length; i++) {
       var el = document.getElementById(allViews[i]);
@@ -26,7 +26,7 @@
     // Remove active from all mode tabs
     var allBtns = [
       'tabBtnDeviation', 'tabBtnExplorer',
-      'tabBtnWhereUsed', 'tabBtnProductAnalysis', 'tabBtnFullBomViewer'
+      'tabBtnWhereUsed', 'tabBtnProductAnalysis', 'tabBtnFullBomViewer', 'tabBtnMultiFgCompare'
     ];
     for (var j = 0; j < allBtns.length; j++) {
       var btn = document.getElementById(allBtns[j]);
