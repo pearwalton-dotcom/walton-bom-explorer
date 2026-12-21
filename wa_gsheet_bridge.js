@@ -324,8 +324,33 @@ function handleRequest_(body) {
     return uniqueBases.map(b => b + endpoint);
   }
 
+  const SS_WA_AUTH_TOKEN_KEY = 'walton_wa_sec_session_token';
+  let _waAuthTokenMem = '';
+  let _lastAuthState = null;
+  let _lastSecuritySnapshot = null;
+  let _waDurationTimer = null;
+  let _waConnectedAtMs = 0;
+  let _waQrExpiresAtMs = 0;
+  let _activeSecTab = '';
+
+  function getWaAuthToken() {
+    if (_waAuthTokenMem) return _waAuthTokenMem;
+    try { return (sessionStorage.getItem(SS_WA_AUTH_TOKEN_KEY) || '').trim(); } catch (e) { return ''; }
+  }
+  function setWaAuthToken(tok) {
+    _waAuthTokenMem = (tok || '').trim();
+    try {
+      if (_waAuthTokenMem) sessionStorage.setItem(SS_WA_AUTH_TOKEN_KEY, _waAuthTokenMem);
+      else sessionStorage.removeItem(SS_WA_AUTH_TOKEN_KEY);
+    } catch (e) {}
+  }
+
   async function apiCall(endpoint, options) {
-    const opts = Object.assign({ cache: 'no-store' }, options || {});
+    const opts = Object.assign({ cache: 'no-store', credentials: 'include' }, options || {});
+    const tok = getWaAuthToken();
+    const hdrs = Object.assign({}, opts.headers || {});
+    if (tok && !hdrs['X-WA-Auth-Token']) hdrs['X-WA-Auth-Token'] = tok;
+    opts.headers = hdrs;
     const timeoutMs = opts.timeoutMs || (endpoint.includes('gsheet-push') ? 22000 : 6000);
     const candidates = getApiCandidates(endpoint);
     let lastErr = null;
@@ -680,23 +705,51 @@ function handleRequest_(body) {
             <div id="gsheetTestStatus" style="margin-top:8px; font-size:12px;"></div>
           </div>
 
-          <!-- Section 2: WhatsApp Group Auto-Listener -->
+          <!-- Section 2: Secure Single-Admin WhatsApp Connection Management -->
           <div style="border:1.5px solid #cbd5e1; border-radius:12px; padding:14px 16px; background:#f8fafc;">
-            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
-              <strong style="font-size:13.5px; color:#0f172a;">2. WhatsApp Group Auto-Listener (PC Background Service)</strong>
-              <div style="display:flex; gap:6px; align-items:center;">
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+              <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                <strong style="font-size:13.5px; color:#0f172a;">2. Secure WhatsApp Connection Management</strong>
+                <span id="waGlobalLockBadge" style="font-size:10.5px; font-weight:800; padding:2px 8px; border-radius:999px; background:#e2e8f0; color:#475569;">🔓 UNLOCKED</span>
+              </div>
+              <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
                 <span id="waStatusBadge" style="font-size:11px; font-weight:700; padding:3px 10px; border-radius:999px; background:#e2e8f0; color:#334155;">Checking...</span>
-                <button type="button" id="btnStartWaService" style="font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:6px; border:none; background:#15803d; color:#ffffff; cursor:pointer;">▶ Start / Connect</button>
-                <button type="button" id="btnLogoutWaService" style="font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:6px; border:1px solid #cbd5e1; background:#ffffff; color:#dc2626; cursor:pointer;">Reset QR</button>
+                <button type="button" id="btnStartWaService" style="font-size:11.5px; font-weight:700; padding:5px 11px; border-radius:6px; border:none; background:#15803d; color:#ffffff; cursor:pointer;">🔐 CONNECT WHATSAPP</button>
+                <button type="button" id="btnLogoutWaService" style="font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:6px; border:1px solid #cbd5e1; background:#ffffff; color:#dc2626; cursor:pointer;">Disconnect</button>
+                <button type="button" id="btnVerifyTerminationWa" style="display:none; font-size:11.5px; font-weight:700; padding:5px 10px; border-radius:6px; border:1px solid #f59e0b; background:#fffbeb; color:#b45309; cursor:pointer;">✓ Verify Termination</button>
+                <button type="button" id="btnEmergencyDisconnectWa" style="display:none; font-size:11.5px; font-weight:800; padding:5px 10px; border-radius:6px; border:none; background:#b91c1c; color:#ffffff; cursor:pointer;">🚨 Emergency Disconnect</button>
               </div>
             </div>
+
+            <!-- Layer 1: Individual Admin Auth Bar (Separate from Background WhatsApp Session!) -->
+            <div id="waSecAuthBar" style="margin-bottom:10px; padding:9px 11px; border-radius:9px; background:#eef2ff; border:1px solid #c7d2fe; font-size:11.5px; color:#1e293b;">
+              <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <span id="waAuthStatusText" style="font-weight:700; color:#3730a3;">🔒 Checking Admin security session...</span>
+                <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                  <button type="button" id="btnWaAuthOpenLogin" style="font-size:11px; font-weight:700; padding:4px 9px; border-radius:6px; border:none; background:#4f46e5; color:#fff; cursor:pointer;">Sign In</button>
+                  <button type="button" id="btnWaAuthOpenEnroll" style="font-size:11px; font-weight:700; padding:4px 9px; border-radius:6px; border:1px solid #6366f1; background:#fff; color:#4338ca; cursor:pointer;">Enroll / MFA</button>
+                  <button type="button" id="btnWaAuthMfaSetup" style="display:none; font-size:11px; font-weight:700; padding:4px 9px; border-radius:6px; border:1px solid #0284c7; background:#fff; color:#0369a1; cursor:pointer;">Setup MFA</button>
+                  <button type="button" id="btnWaAuthSignOut" style="display:none; font-size:11px; font-weight:700; padding:4px 9px; border-radius:6px; border:1px solid #94a3b8; background:#fff; color:#334155; cursor:pointer;">Sign Out Admin</button>
+                </div>
+              </div>
+              <div id="waAuthFormDrawer" style="display:none; margin-top:9px; padding-top:9px; border-top:1px dashed #a5b4fc;"></div>
+            </div>
+
+            <!-- View-Only / Active Lock Notice -->
+            <div id="waViewOnlyLockNotice" style="display:none; padding:10px 12px; border-radius:9px; background:#f1f5f9; border:1.5px solid #94a3b8; color:#334155; font-size:12px; font-weight:700; margin-bottom:10px; line-height:1.45;"></div>
+
+            <!-- Status Banner -->
             <div id="waLinkedBanner" style="display:none; padding:12px 14px; border-radius:10px; background:linear-gradient(135deg,#dcfce7 0%,#bbf7d0 100%); border:2px solid #16a34a; color:#14532d; font-size:12.5px; font-weight:700; margin-bottom:10px; align-items:flex-start; gap:10px; box-shadow:0 4px 14px rgba(22,163,74,0.18);">
-              <span style="font-size:22px; line-height:1.1;">✅</span>
+              <span id="waLinkedBannerIcon" style="font-size:22px; line-height:1.1;">✅</span>
               <div style="flex:1; min-width:0;">
                 <div id="waLinkedBannerTitle" style="font-size:13.5px; font-weight:800; color:#14532d;">WhatsApp Connected Successfully!</div>
                 <div id="waLinkedBannerText" style="font-size:12px; font-weight:600; color:#166534; margin-top:2px; line-height:1.45;">WhatsApp Linked &amp; Auto-Sync Active!</div>
               </div>
             </div>
+
+            <!-- 10-Field Active Connection Telemetry Grid (Responsive) -->
+            <div id="waTelemetryGrid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:7px; margin-bottom:10px;"></div>
+
             <div id="waProgressCard" style="display:none; padding:12px 14px; border-radius:10px; background:#eff6ff; border:1.5px solid #60a5fa; color:#1e3a8a; margin-bottom:10px;">
               <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:7px;">
                 <span id="waProgressTitle" style="font-size:13px; font-weight:800;">⚡ Preparing WhatsApp QR Code...</span>
@@ -708,14 +761,17 @@ function handleRequest_(body) {
               <div id="waProgressSteps" style="display:flex; gap:12px; flex-wrap:wrap; margin-top:8px; font-size:11.5px; font-weight:600; color:#334155;"></div>
             </div>
             <div id="waLiveStatusText" style="font-size:12px; color:#475569; margin-bottom:8px; display:none;"></div>
-            <div id="waQrBox" style="display:none; text-align:center; padding:12px; background:#ffffff; border:1px solid #cbd5e1; border-radius:10px; margin-bottom:10px;">
-              <div style="font-size:12.5px; font-weight:700; color:#0f172a; margin-bottom:4px;">WhatsApp Linked Devices থেকে এই QR কোড স্ক্যান করুন:</div>
-              <div style="font-size:11px; color:#0369a1; margin-bottom:8px;">🔓 যে স্ক্যান করবেন তার WhatsApp লগইন হবে — লগ-আউট না করা পর্যন্ত অন্য কেউ কানেক্ট করতে পারবে না।</div>
+            <div id="waQrBox" style="display:none; text-align:center; padding:12px; background:#ffffff; border:1.5px solid #f59e0b; border-radius:10px; margin-bottom:10px;">
+              <div style="font-size:12.5px; font-weight:800; color:#0f172a; margin-bottom:3px;">🔒 Authorized Admin QR Panel (Scan with WhatsApp Linked Devices)</div>
+              <div id="waQrExpiryText" style="font-size:11px; font-weight:700; color:#b45309; margin-bottom:8px;">QR never stored in localStorage, Sheets, or public URLs.</div>
               <img id="waQrImg" src="" alt="WhatsApp QR" style="width:210px; height:210px; border:4px solid #ffffff; box-shadow:0 2px 10px rgba(0,0,0,0.12);">
             </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+
+            <!-- Group Configuration Controls (Locked for Other Admins!) -->
+            <div id="waGroupConfigRow" style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; padding:8px 10px; border-radius:9px; background:#ffffff; border:1px solid #e2e8f0;">
               <label style="font-size:12px; font-weight:700; color:#334155;">Target Group:</label>
-              <select id="selWaGroup" style="flex:1; min-width:210px; padding:7px 10px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:12.5px; background:#ffffff; color:#0f172a;">
+              <span id="waGroupLockPill" style="display:none; font-size:10.5px; font-weight:800; padding:2px 7px; border-radius:999px; background:#e2e8f0; color:#475569;">🔒 Locked</span>
+              <select id="selWaGroup" style="flex:1; min-width:190px; padding:7px 10px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:12.5px; background:#ffffff; color:#0f172a;">
                 <option value="">(All Groups with FG Code messages)</option>
               </select>
               <button type="button" id="btnRefreshWaGroups" title="Refresh WhatsApp Groups List"
@@ -723,13 +779,22 @@ function handleRequest_(body) {
                 🔄
               </button>
               <input type="text" id="inpWaGroupName" placeholder="Or type Group Name keyword"
-                style="flex:1; min-width:180px; padding:7px 10px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:12.5px; background:#ffffff; color:#0f172a;">
+                style="flex:1; min-width:160px; padding:7px 10px; border:1.5px solid #cbd5e1; border-radius:8px; font-size:12.5px; background:#ffffff; color:#0f172a;">
               <button type="button" id="btnSaveWaGroup"
                 style="padding:7px 14px; background:#0284c7; color:#ffffff; border:none; border-radius:8px; font-size:12px; font-weight:700; cursor:pointer;">
                 Save Group
               </button>
             </div>
             <div id="waGroupSaveStatus" style="margin-top:6px; font-size:11.5px; display:none;"></div>
+
+            <!-- Governance Drawers: History, Security Audit Log, Registered Devices -->
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:10px; padding-top:8px; border-top:1px solid #e2e8f0;">
+              <button type="button" id="btnWaTabHistory" style="font-size:11px; font-weight:700; padding:4px 10px; border-radius:6px; border:1px solid #cbd5e1; background:#fff; color:#334155; cursor:pointer;">📜 Connection History</button>
+              <button type="button" id="btnWaTabAudit" style="font-size:11px; font-weight:700; padding:4px 10px; border-radius:6px; border:1px solid #cbd5e1; background:#fff; color:#334155; cursor:pointer;">🛡️ Security Audit Log</button>
+              <button type="button" id="btnWaTabDevices" style="font-size:11px; font-weight:700; padding:4px 10px; border-radius:6px; border:1px solid #cbd5e1; background:#fff; color:#334155; cursor:pointer;">💻 Registered PCs</button>
+            </div>
+            <div id="waSecurityDrawerContent" style="display:none; margin-top:8px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; padding:10px; max-height:200px; overflow-y:auto; font-size:11px; color:#334155;"></div>
+
             <div id="waRecentLogs" style="margin-top:10px; font-size:11.5px; color:#475569; max-height:135px; overflow-y:auto;"></div>
           </div>
 
@@ -1367,152 +1432,4 @@ function handleRequest_(body) {
     } catch (e) {
       msgs.push(`⚠️ Sheet Editor: ${e.message}`);
     }
-    out.innerHTML = `<span style="color:#15803d;font-weight:700;">${msgs.join(' | ')}</span>`;
-  }
-
-  async function openModal() {
-    ensureWaStylesInjected();
-    ensureModalInjected();
-    requestBrowserNotificationPermission();
-    _modalIsOpen = true;
-    const modal = document.getElementById('waGsheetModal');
-    modal.style.display = 'flex';
-
-    const inpUrl = document.getElementById('inpGsheetWebhookUrl');
-    const chkRep = document.getElementById('chkAutoReportSync');
-    const chkMail = document.getElementById('chkAutoMailSync');
-    const inpGrp = document.getElementById('inpWaGroupName');
-
-    inpUrl.value = getCachedWebhookUrl();
-    chkRep.checked = isAutoReportSyncEnabled();
-    chkMail.checked = isAutoMailSyncEnabled();
-
-    try {
-      const cfg = await apiCall('/api/gsheet-config');
-      if (cfg) {
-        if (cfg.webhookUrl) {
-          inpUrl.value = cfg.webhookUrl;
-          setCachedWebhookUrl(cfg.webhookUrl);
-        }
-        if (typeof cfg.autoSyncOnGenerateReport === 'boolean') chkRep.checked = cfg.autoSyncOnGenerateReport;
-        if (typeof cfg.autoMarkMailOnOutlook === 'boolean') chkMail.checked = cfg.autoMarkMailOnOutlook;
-        if (inpGrp && cfg.whatsappGroupName) inpGrp.value = cfg.whatsappGroupName;
-      }
-    } catch (e) {}
-
-    refreshWaStatus();
-    adjustModalPollRate(_lastWaStatus || 'starting');
-  }
-
-  function closeModal() {
-    _modalIsOpen = false;
-    const modal = document.getElementById('waGsheetModal');
-    if (modal) modal.style.display = 'none';
-    if (_qrPollTimer) {
-      clearInterval(_qrPollTimer);
-      _qrPollTimer = null;
-      _qrPollIntervalMs = 0;
-    }
-    adjustBgPollRate(_lastWaStatus);
-  }
-
-  function startBackgroundStatusWatcher() {
-    ensureWaStylesInjected();
-    // Initial check after dashboard finishes painting
-    setTimeout(() => { refreshWaStatus(); }, 500);
-    adjustBgPollRate(_lastWaStatus || 'starting');
-  }
-
-  if (typeof document !== 'undefined') {
-    if (document.readyState === 'loading') {
-      document.addEventListener('DOMContentLoaded', startBackgroundStatusWatcher);
-    } else {
-      startBackgroundStatusWatcher();
-    }
-  }
-
-  async function fetchEmailBin() {
-    return await apiCall('/api/wa-email-bin');
-  }
-
-  async function completeEmailBinItem(id, fgCode) {
-    return await apiCall('/api/wa-email-bin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({ action: 'complete', id: id || '', fgCode: fgCode || '' })
-    });
-  }
-
-  async function dismissEmailBinItem(id) {
-    return await apiCall('/api/wa-email-bin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({ action: 'dismiss', id: id || '' })
-    });
-  }
-
-  async function markDraftedInEmailBin(id, fgCode, contentHash, draftSubject) {
-    return await apiCall('/api/wa-email-bin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({
-        action: 'mark_drafted',
-        id: id || '',
-        fgCode: fgCode || '',
-        contentHash: contentHash || '',
-        draftSubject: draftSubject || ''
-      })
-    });
-  }
-
-  async function scanWaMessages(groupIds, startTs, endTs) {
-    return await apiCall('/api/wa-scan-messages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({
-        groupIds: Array.isArray(groupIds) ? groupIds : [],
-        startTs: Number(startTs) || 0,
-        endTs: Number(endTs) || 0
-      }),
-      timeoutMs: 65000
-    });
-  }
-
-  async function saveGroupIdsConfig(groupIds, firstGroupName) {
-    return await apiCall('/api/gsheet-config', {
-      method: 'POST',
-      headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-      body: JSON.stringify({
-        whatsappGroupIds: Array.isArray(groupIds) ? groupIds : [],
-        whatsappGroupId: (Array.isArray(groupIds) && groupIds.length === 1) ? groupIds[0] : '',
-        whatsappGroupName: firstGroupName || '',
-        whatsappEnabled: true
-      })
-    });
-  }
-
-  async function getWaStatusSnapshot() {
-    return await apiCall('/api/wa-status');
-  }
-
-  window.WaltonGsheetBridge = {
-    openModal,
-    closeModal,
-    syncObservationRow,
-    markMailedInSheet,
-    buildRowPayloadFromObs,
-    isAutoReportSyncEnabled,
-    isAutoMailSyncEnabled,
-    getCachedWebhookUrl,
-    refreshWaStatus,
-    showWaNotificationToast,
-    fetchEmailBin,
-    completeEmailBinItem,
-    dismissEmailBinItem,
-    markDraftedInEmailBin,
-    scanWaMessages,
-    saveGroupIdsConfig,
-    getWaStatusSnapshot,
-    apiCall
-  };
-})(window);
+    out.innerHTML = `<span style="color:#15803d;font-weight
