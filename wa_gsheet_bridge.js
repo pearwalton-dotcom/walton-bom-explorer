@@ -351,7 +351,7 @@ function handleRequest_(body) {
     const hdrs = Object.assign({}, opts.headers || {});
     if (tok && !hdrs['X-WA-Auth-Token']) hdrs['X-WA-Auth-Token'] = tok;
     opts.headers = hdrs;
-    const timeoutMs = opts.timeoutMs || (endpoint.includes('gsheet-push') ? 22000 : 6000);
+    const timeoutMs = opts.timeoutMs || ((endpoint.includes('gsheet-push') || endpoint.includes('wa-auth') || endpoint.includes('wa-control')) ? 22000 : 8000);
     const candidates = getApiCandidates(endpoint);
     let lastErr = null;
     for (const u of candidates) {
