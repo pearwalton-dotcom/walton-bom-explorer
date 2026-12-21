@@ -1117,6 +1117,327 @@ function handleRequest_(body) {
     }
   }
 
+  function escHtml(v) {
+    return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function formatDurationMs(ms) {
+    if (!ms || ms < 0) return '—';
+    const totalSec = Math.floor(ms / 1000);
+    const d = Math.floor(totalSec / 86400);
+    const h = Math.floor((totalSec % 86400) / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    const s = totalSec % 60;
+    const pad = (n) => String(n).padStart(2, '0');
+    return (d > 0 ? `${d}d ` : '') + `${pad(h)}:${pad(m)}:${pad(s)}`;
+  }
+
+  function formatRelativeIso(iso) {
+    if (!iso) return '—';
+    const ms = Date.parse(iso);
+    if (isNaN(ms)) return String(iso);
+    const sec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
+    if (sec < 5) return 'Just now';
+    if (sec < 60) return `${sec}s ago`;
+    if (sec < 3600) return `${Math.floor(sec / 60)}m ${sec % 60}s ago`;
+    return `${Math.floor(sec / 3600)}h ${Math.floor((sec % 3600) / 60)}m ago`;
+  }
+
+  function startWaDurationTicker() {
+    if (_waDurationTimer) return;
+    _waDurationTimer = setInterval(() => {
+      if (!_modalIsOpen) return;
+      const durEl = document.getElementById('waTelDuration');
+      if (durEl && _waConnectedAtMs > 0) {
+        durEl.textContent = formatDurationMs(Date.now() - _waConnectedAtMs);
+      }
+      const qrExpEl = document.getElementById('waQrExpiryText');
+      if (qrExpEl && _waQrExpiresAtMs > 0) {
+        const rem = Math.max(0, _waQrExpiresAtMs - Date.now());
+        qrExpEl.textContent = rem > 0
+          ? `⏱ QR expires in ${formatDurationMs(rem).slice(-5)} • Never stored in localStorage, Sheets, or public URLs.`
+          : '⚠️ QR request expired. Click Refresh QR to issue a new authorized request.';
+      }
+    }, 1000);
+  }
+
+  function renderWaTelemetryGrid(sec, st, running) {
+    const grid = document.getElementById('waTelemetryGrid');
+    if (!grid) return;
+    const conn = (sec && sec.connection) || {};
+    const cStatus = conn.status || st.canonicalStatus || (running ? 'CONNECTION_REQUESTED' : 'DISCONNECTED');
+    const isGreen = cStatus === 'CONNECTED';
+    const isYellow = ['CONNECTION_REQUESTED', 'QR_PENDING', 'CONNECTING', 'RECOVERY_PENDING'].includes(cStatus);
+    const isRed = ['CONNECTION_LOST', 'REVOKED'].includes(cStatus);
+    const pillBg = isGreen ? '#dcfce7' : isYellow ? '#fef3c7' : isRed ? '#fee2e2' : '#e2e8f0';
+    const pillCol = isGreen ? '#166534' : isYellow ? '#92400e' : isRed ? '#991b1b' : '#475569';
+
+    _waConnectedAtMs = (conn.connectedAt && isGreen) ? (Date.parse(conn.connectedAt) || 0) : 0;
+    _waQrExpiresAtMs = (conn.qrExpiresAt && ['CONNECTION_REQUESTED', 'QR_PENDING'].includes(cStatus)) ? (Date.parse(conn.qrExpiresAt) || 0) : 0;
+
+    const connDtText = conn.connectedAt ? (() => {
+      try { return new Date(conn.connectedAt).toLocaleString(); } catch (e) { return conn.connectedAt; }
+    })() : '—';
+
+    const lStatus = conn.listenerStatus || st.listenerStatus || (running ? 'online' : 'offline');
+    const lLabel = lStatus === 'online' ? '🟢 Online' : lStatus === 'running_legacy' ? '🟢 Running (Legacy)' : lStatus === 'degraded' ? '🟡 Degraded' : lStatus === 'stale' ? '🔴 Stale' : '⚪ Offline';
+    const pidTag = conn.listenerPid ? ` (PID ${conn.listenerPid})` : '';
+
+    const cells = [
+      { label: 'Connection Status', val: `<span style="background:${pillBg};color:${pillCol};padding:2px 7px;border-radius:999px;font-weight:800;font-size:10.5px;">${escHtml(cStatus)}</span>` },
+      { label: 'Connected Admin', val: escHtml(conn.ownerAdminName || '—') },
+      { label: 'Admin Email', val: escHtml(conn.ownerAdminEmail || '—') },
+      { label: 'Masked WhatsApp #', val: escHtml(conn.maskedWhatsappNumber || st.maskedWhatsappNumber || '—') },
+      { label: 'Connection Time', val: escHtml(connDtText) },
+      { label: 'Connection Duration', val: `<span id="waTelDuration">${_waConnectedAtMs ? formatDurationMs(Date.now() - _waConnectedAtMs) : '—'}</span>` },
+      { label: 'Registered PC / Device', val: escHtml(conn.deviceId || st.deviceId || '—') },
+      { label: 'Listener Status', val: escHtml(`${lLabel}${pidTag}`) },
+      { label: 'Last Heartbeat', val: escHtml(formatRelativeIso(conn.lastHeartbeatAt || st.lastHeartbeatAt)) },
+      { label: 'Last Activity', val: escHtml(formatRelativeIso(conn.lastActivityAt || st.lastActivityAt)) }
+    ];
+
+    grid.innerHTML = cells.map(c => `
+      <div style="background:#ffffff; border:1px solid #e2e8f0; border-radius:8px; padding:7px 9px; min-width:0;">
+        <div style="font-size:10px; font-weight:700; color:#64748b; text-transform:uppercase; letter-spacing:0.03em;">${c.label}</div>
+        <div style="font-size:11.5px; font-weight:700; color:#0f172a; margin-top:2px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${c.val}</div>
+      </div>
+    `).join('');
+  }
+
+  function updateWaAuthBar(sec) {
+    const txt = document.getElementById('waAuthStatusText');
+    const btnIn = document.getElementById('btnWaAuthOpenLogin');
+    const btnEnr = document.getElementById('btnWaAuthOpenEnroll');
+    const btnMfa = document.getElementById('btnWaAuthMfaSetup');
+    const btnOut = document.getElementById('btnWaAuthSignOut');
+    if (!txt || !sec) return;
+    if (sec.authenticated) {
+      const roleTag = sec.isPrimaryOwner ? 'PRIMARY OWNER' : (sec.currentAdminRole || 'ADMIN').toUpperCase();
+      txt.innerHTML = `✅ Signed in: <strong>${escHtml(sec.currentAdminName || sec.currentAdminEmail)}</strong> (${escHtml(sec.currentAdminEmail)}) • <span style="background:#4f46e5;color:#fff;padding:1px 6px;border-radius:999px;font-size:10px;">${escHtml(roleTag)}</span>`;
+      if (btnIn) btnIn.style.display = 'none';
+      if (btnEnr) btnEnr.style.display = sec.isPrimaryOwner ? 'inline-flex' : 'none';
+      if (btnMfa) btnMfa.style.display = 'inline-flex';
+      if (btnOut) btnOut.style.display = 'inline-flex';
+    } else {
+      const modeHint = sec.authEnforced
+        ? 'View-Only until signed in. Use your individual Admin password (+ MFA) to manage your session.'
+        : 'Initial Setup: Click "Enroll / MFA" on host PC (localhost) to create the first Admin password.';
+      txt.innerHTML = `🔒 <span>${escHtml(modeHint)}</span>`;
+      if (btnIn) btnIn.style.display = 'inline-flex';
+      if (btnEnr) btnEnr.style.display = 'inline-flex';
+      if (btnMfa) btnMfa.style.display = 'none';
+      if (btnOut) btnOut.style.display = 'none';
+    }
+  }
+
+  function openWaAuthForm(mode) {
+    const drawer = document.getElementById('waAuthFormDrawer');
+    if (!drawer) return;
+    const isSame = drawer.style.display === 'block' && drawer.dataset.mode === mode;
+    if (isSame) { drawer.style.display = 'none'; return; }
+    drawer.style.display = 'block';
+    drawer.dataset.mode = mode;
+
+    if (mode === 'login') {
+      drawer.innerHTML = `
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          <input id="waLoginEmail" type="email" placeholder="Admin email" style="flex:1;min-width:170px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
+          <input id="waLoginPassword" type="password" placeholder="Password" style="flex:1;min-width:130px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
+          <input id="waLoginTotp" type="text" maxlength="6" placeholder="MFA (6-digit if enabled)" style="width:140px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
+          <button type="button" id="btnSubmitWaLogin" style="padding:6px 12px;background:#4f46e5;color:#fff;border:none;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer;">Sign In</button>
+        </div>
+        <div id="waAuthFormMsg" style="margin-top:6px;font-size:11.5px;"></div>
+      `;
+      document.getElementById('btnSubmitWaLogin').onclick = async () => {
+        const email = document.getElementById('waLoginEmail').value.trim();
+        const password = document.getElementById('waLoginPassword').value;
+        const totpCode = document.getElementById('waLoginTotp').value.trim();
+        const msg = document.getElementById('waAuthFormMsg');
+        msg.innerHTML = '<span style="color:#0284c7;">Verifying credentials...</span>';
+        try {
+          const r = await apiCall('/api/wa-auth/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, password, totpCode })
+          });
+          if (r && r.ok && r.token) {
+            setWaAuthToken(r.token);
+            msg.innerHTML = '<span style="color:#15803d;font-weight:700;">✓ Signed in successfully.</span>';
+            drawer.style.display = 'none';
+            refreshWaStatus();
+          } else {
+            msg.innerHTML = `<span style="color:${r && r.mfaRequired ? '#b45309' : '#dc2626'};font-weight:700;">${escHtml((r && r.error) || 'Login failed')}</span>`;
+          }
+        } catch (e) {
+          msg.innerHTML = `<span style="color:#dc2626;">Error: ${escHtml(e.message)}</span>`;
+        }
+      };
+    } else {
+      drawer.innerHTML = `
+        <div style="font-size:11px;color:#3730a3;margin-bottom:6px;font-weight:600;">Password Policy: min 10 chars, uppercase, lowercase, number, and special character.</div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          <input id="waEnrollEmail" type="email" placeholder="RBAC Admin email (e.g. pearul54636@gmail.com)" style="flex:1;min-width:190px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
+          <input id="waEnrollName" type="text" placeholder="Full Name" style="width:140px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
+          <input id="waEnrollPassword" type="password" placeholder="Strong Password" style="flex:1;min-width:140px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
+          <label style="font-size:11px;display:inline-flex;align-items:center;gap:4px;"><input type="checkbox" id="chkWaEnrollMfa" checked> Enable MFA</label>
+          <button type="button" id="btnSubmitWaEnroll" style="padding:6px 12px;background:#4338ca;color:#fff;border:none;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer;">Create</button>
+        </div>
+        <div id="waAuthFormMsg" style="margin-top:6px;font-size:11.5px;"></div>
+      `;
+      document.getElementById('btnSubmitWaEnroll').onclick = async () => {
+        const email = document.getElementById('waEnrollEmail').value.trim();
+        const fullName = document.getElementById('waEnrollName').value.trim();
+        const password = document.getElementById('waEnrollPassword').value;
+        const enableMfa = document.getElementById('chkWaEnrollMfa').checked;
+        const msg = document.getElementById('waAuthFormMsg');
+        msg.innerHTML = '<span style="color:#0284c7;">Enrolling admin securely...</span>';
+        try {
+          const r = await apiCall('/api/wa-auth/bootstrap', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ email, fullName, password, enableMfa })
+          });
+          if (r && r.ok) {
+            if (r.token) {
+              setWaAuthToken(r.token);
+              msg.innerHTML = '<span style="color:#15803d;font-weight:700;">✓ Admin enrolled & signed in!</span>';
+              drawer.style.display = 'none';
+              refreshWaStatus();
+            } else if (r.mfaPending && r.totpSecret) {
+              msg.innerHTML = `
+                <div style="background:#fff;border:1px solid #818cf8;border-radius:7px;padding:8px;margin-top:4px;">
+                  <div><strong>Authenticator Secret (TOTP):</strong> <code style="user-select:all;background:#f1f5f9;padding:2px 5px;border-radius:4px;">${escHtml(r.totpSecret)}</code></div>
+                  <div style="margin-top:5px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                    <input id="waConfirmMfaCode" type="text" maxlength="6" placeholder="Enter 6-digit code" style="width:140px;padding:5px 8px;border:1px solid #818cf8;border-radius:6px;font-size:12px;">
+                    <button type="button" id="btnConfirmWaMfa" style="padding:5px 10px;background:#16a34a;color:#fff;border:none;border-radius:6px;font-size:11.5px;font-weight:700;cursor:pointer;">Verify & Activate MFA</button>
+                  </div>
+                </div>`;
+              document.getElementById('btnConfirmWaMfa').onclick = async () => {
+                const code = document.getElementById('waConfirmMfaCode').value.trim();
+                const vr = await apiCall('/api/wa-auth/mfa/verify', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ email, totpCode: code })
+                });
+                if (vr && vr.ok && vr.token) {
+                  setWaAuthToken(vr.token);
+                  drawer.style.display = 'none';
+                  showWaNotificationToast('MFA Activated', 'Your account is now protected with TOTP Multi-Factor Authentication.', 'success');
+                  refreshWaStatus();
+                } else {
+                  alert((vr && vr.error) || 'Invalid 6-digit MFA code.');
+                }
+              };
+            }
+          } else {
+            msg.innerHTML = `<span style="color:#dc2626;font-weight:700;">${escHtml((r && r.error) || 'Enrollment failed')}</span>`;
+          }
+        } catch (e) {
+          msg.innerHTML = `<span style="color:#dc2626;">Error: ${escHtml(e.message)}</span>`;
+        }
+      };
+    }
+  }
+
+  async function startWaMfaSetup() {
+    const drawer = document.getElementById('waAuthFormDrawer');
+    if (!drawer) return;
+    drawer.style.display = 'block';
+    drawer.dataset.mode = 'mfa';
+    const r = await apiCall('/api/wa-auth/mfa/setup', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    if (!r || !r.ok) { alert((r && r.error) || 'Could not start MFA setup.'); return; }
+    drawer.innerHTML = `
+      <div style="font-size:11.5px;">
+        <strong>Add to Google/Microsoft Authenticator:</strong> <code style="user-select:all;background:#f1f5f9;padding:2px 6px;border-radius:4px;">${escHtml(r.totpSecret)}</code>
+        <div style="margin-top:6px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <input id="waSetupMfaCode" type="text" maxlength="6" placeholder="6-digit code" style="width:130px;padding:5px 8px;border:1px solid #818cf8;border-radius:6px;font-size:12px;">
+          <button type="button" id="btnVerifySetupMfa" style="padding:5px 10px;background:#16a34a;color:#fff;border:none;border-radius:6px;font-size:11.5px;font-weight:700;cursor:pointer;">Activate MFA</button>
+        </div>
+      </div>`;
+    document.getElementById('btnVerifySetupMfa').onclick = async () => {
+      const code = document.getElementById('waSetupMfaCode').value.trim();
+      const vr = await apiCall('/api/wa-auth/mfa/verify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ totpCode: code }) });
+      if (vr && vr.ok) {
+        if (vr.token) setWaAuthToken(vr.token);
+        drawer.style.display = 'none';
+        showWaNotificationToast('MFA Enabled', 'Authenticator MFA is now active on your account.', 'success');
+        refreshWaStatus();
+      } else {
+        alert((vr && vr.error) || 'Invalid MFA code.');
+      }
+    };
+  }
+
+  async function signOutWaAdminSession() {
+    try { await apiCall('/api/wa-auth/logout', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }); } catch (e) {}
+    setWaAuthToken('');
+    showWaNotificationToast('Admin Signed Out', 'Background WhatsApp connection and global lock remain active and untouched.', 'info', 7000);
+    refreshWaStatus();
+  }
+
+  async function loadWaSecurityDrawer(tab) {
+    const box = document.getElementById('waSecurityDrawerContent');
+    if (!box) return;
+    if (_activeSecTab === tab && box.style.display === 'block') {
+      box.style.display = 'none';
+      _activeSecTab = '';
+      return;
+    }
+    _activeSecTab = tab;
+    box.style.display = 'block';
+    box.innerHTML = '<div style="color:#0284c7;">⏳ Loading...</div>';
+    try {
+      if (tab === 'history') {
+        const r = await apiCall('/api/wa-security/history');
+        if (!r || !r.ok) { box.innerHTML = `<div style="color:#b45309;font-weight:700;">🔒 ${escHtml((r && r.error) || 'Sign in as an Admin to view connection history.')}</div>`; return; }
+        const list = r.history || [];
+        box.innerHTML = list.length === 0 ? '<div style="color:#94a3b8;">No connection history events yet.</div>' : list.map(h => `
+          <div style="padding:4px 6px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <span><strong>${escHtml(h.event)}</strong> v${escHtml(h.sessionVersion)} • ${escHtml(h.ownerAdminName || h.ownerAdminEmail)} (${escHtml(h.maskedWhatsappNumber || '—')})</span>
+            <span style="color:#64748b;">${escHtml(h.at ? new Date(h.at).toLocaleString() : '')}</span>
+          </div>`).join('');
+      } else if (tab === 'audit') {
+        const r = await apiCall('/api/wa-security/audit-logs?limit=60');
+        if (!r || !r.ok) { box.innerHTML = `<div style="color:#b45309;font-weight:700;">🔒 ${escHtml((r && r.error) || 'Sign in as an Admin to view security audit logs.')}</div>`; return; }
+        const logs = r.logs || [];
+        const hdr = `<div style="font-weight:800;margin-bottom:5px;color:#0f172a;">Audit Tier: ${escHtml((r.accessTier || 'limited').toUpperCase())} (${logs.length} events, append-only)</div>`;
+        box.innerHTML = hdr + (logs.length === 0 ? '<div style="color:#94a3b8;">No audit records yet.</div>' : logs.map(l => {
+          const sevCol = l.severity === 'critical' ? '#b91c1c' : l.severity === 'warning' ? '#b45309' : '#15803d';
+          return `<div style="padding:3px 5px;border-bottom:1px solid #f1f5f9;">
+            <span style="color:${sevCol};font-weight:800;">[${escHtml(l.eventType)}]</span>
+            <strong>${escHtml(l.outcome)}</strong> by ${escHtml(l.actorEmail || 'system')}
+            <span style="color:#64748b;">• ${escHtml(l.occurredAt ? new Date(l.occurredAt).toLocaleString() : '')}</span>
+          </div>`;
+        }).join(''));
+      } else if (tab === 'devices') {
+        const r = await apiCall('/api/wa-security/devices');
+        if (!r || !r.ok) { box.innerHTML = `<div style="color:#b45309;font-weight:700;">🔒 ${escHtml((r && r.error) || 'Sign in as an Admin to view registered PCs.')}</div>`; return; }
+        const canManage = _lastSecuritySnapshot && _lastSecuritySnapshot.permissions && _lastSecuritySnapshot.permissions.manageDevices;
+        box.innerHTML = (r.devices || []).map(d => `
+          <div style="padding:5px 6px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span><strong>${escHtml(d.deviceId)}</strong> (${escHtml(d.hostname)}) • v${escHtml(d.secretVersion)} • <em>${escHtml(d.status)}</em> • HB: ${escHtml(formatRelativeIso(d.lastHeartbeatAt))}</span>
+            ${canManage ? `<span style="display:flex;gap:4px;">
+              <button type="button" data-dev-act="rotate" data-dev-id="${escHtml(d.deviceId)}" style="font-size:10.5px;padding:2px 7px;border-radius:4px;border:1px solid #0284c7;background:#e0f2fe;color:#0369a1;cursor:pointer;">Rotate Token</button>
+              <button type="button" data-dev-act="revoke" data-dev-id="${escHtml(d.deviceId)}" style="font-size:10.5px;padding:2px 7px;border-radius:4px;border:1px solid #dc2626;background:#fee2e2;color:#b91c1c;cursor:pointer;">Revoke</button>
+            </span>` : ''}
+          </div>`).join('');
+        box.querySelectorAll('button[data-dev-act]').forEach(btn => {
+          btn.onclick = async () => {
+            const act = btn.dataset.devAct;
+            const deviceId = btn.dataset.devId;
+            if (!confirm(`${act.toUpperCase()} device ${deviceId}?`)) return;
+            const res = await apiCall('/api/wa-security/devices', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: act, deviceId }) });
+            alert((res && (res.message || res.error)) || 'Done');
+            _activeSecTab = '';
+            loadWaSecurityDrawer('devices');
+          };
+        });
+      }
+    } catch (e) {
+      box.innerHTML = `<div style="color:#dc2626;">Error: ${escHtml(e.message)}</div>`;
+    }
+  }
+
   async function refreshWaStatus() {
     const badge = document.getElementById('waStatusBadge');
     const btnStart = document.getElementById('btnStartWaService');
@@ -1133,27 +1454,21 @@ function handleRequest_(body) {
       const res = await apiCall('/api/wa-status');
       _waStatusFailCount = 0;
       const st = res.state || {};
+      const sec = res.security || {};
+      _lastSecuritySnapshot = sec;
+      const perms = sec.permissions || {};
       const status = st.status || (res.running ? 'starting' : 'stopped');
+      const canon = (sec.connection && sec.connection.status) || st.canonicalStatus || (res.running ? 'CONNECTION_REQUESTED' : 'DISCONNECTED');
       const who = st.connectedUser || 'Connected';
-      const phone = st.connectedPhone || '';
+      const phone = st.maskedWhatsappNumber || st.connectedPhone || '';
       const connectedAt = st.connectedAt || '';
       const linkedEmail = (st.linkedByEmail || '').trim().toLowerCase();
-      const myEmail = (window.RBAC && window.RBAC.getUserEmail) ? window.RBAC.getUserEmail().trim().toLowerCase() : '';
-      const myName = (window.RBAC && window.RBAC.currentUser && window.RBAC.currentUser.name) || '';
       const prevStatus = _lastWaStatus;
       _lastWaStatus = status;
       _lastWaUser = who;
 
       let justConnectedNow = false;
-      // Fire unmistakable multi-channel notification on connect (works across tab switch, modal close & reload!)
       if (status === 'connected') {
-        if (!linkedEmail && myEmail && myEmail !== 'viewer@gmail.com' && window.RBAC && window.RBAC.isOwner && window.RBAC.isOwner()) {
-          apiCall('/api/wa-control', {
-            method: 'POST',
-            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-            body: JSON.stringify({ action: 'claim_meta', callerEmail: myEmail, callerName: myName })
-          }).catch(() => {});
-        }
         const sessionKey = connectedAt || `${who}|${phone}|${st.updatedAt || ''}`;
         let storedLastNotified = '';
         try { storedLastNotified = localStorage.getItem(LS_LAST_NOTIFIED_CONN_KEY) || ''; } catch (e) {}
@@ -1170,7 +1485,7 @@ function handleRequest_(body) {
         }
       } else {
         if (prevStatus === 'connected' && (status === 'logged_out' || status === 'qr_ready')) {
-          showWaNotificationToast('WhatsApp Logged Out', 'Session unlocked. Fresh QR code is ready for the next user to scan.', 'info', 9000);
+          showWaNotificationToast('WhatsApp Disconnected', 'Session terminated and lock released.', 'info', 9000);
         }
         if (['qr_ready', 'pairing', 'stopped', 'disconnected', 'logged_out'].includes(status)) {
           _notifiedConnectedKey = '';
@@ -1183,8 +1498,59 @@ function handleRequest_(body) {
 
       if (!badge) return;
 
-      // Single-User Exclusive Lock controls
-      const canLogout = !linkedEmail || (myEmail && linkedEmail === myEmail);
+      // Update security auth bar, 10-field telemetry grid, Global Lock badge, View-Only notice & Emergency controls
+      updateWaAuthBar(sec);
+      renderWaTelemetryGrid(sec, st, res.running);
+
+      const lockBadge = document.getElementById('waGlobalLockBadge');
+      const viewOnlyNotice = document.getElementById('waViewOnlyLockNotice');
+      const btnVerify = document.getElementById('btnVerifyTerminationWa');
+      const btnEmerg = document.getElementById('btnEmergencyDisconnectWa');
+      const grpLockPill = document.getElementById('waGroupLockPill');
+      const selGrp = document.getElementById('selWaGroup');
+      const inpGrp = document.getElementById('inpWaGroupName');
+      const btnRefGrp = document.getElementById('btnRefreshWaGroups');
+      const btnSavGrp = document.getElementById('btnSaveWaGroup');
+
+      if (lockBadge) {
+        if (sec.globalLockActive) {
+          lockBadge.textContent = sec.isLockOwner ? '🔒 GLOBAL LOCK (YOUR SESSION)' : '🔒 VIEW ONLY / LOCKED';
+          lockBadge.style.background = sec.isLockOwner ? '#dcfce7' : '#e2e8f0';
+          lockBadge.style.color = sec.isLockOwner ? '#166534' : '#334155';
+        } else {
+          lockBadge.textContent = '🔓 UNLOCKED';
+          lockBadge.style.background = '#e0f2fe';
+          lockBadge.style.color = '#0369a1';
+        }
+      }
+
+      if (viewOnlyNotice) {
+        if (sec.globalLockActive && sec.lockMessage) {
+          viewOnlyNotice.textContent = `🔒 ${sec.lockMessage}`;
+          viewOnlyNotice.style.display = 'block';
+        } else {
+          viewOnlyNotice.style.display = 'none';
+        }
+      }
+
+      if (btnVerify) {
+        btnVerify.style.display = (['RECOVERY_PENDING', 'CONNECTION_LOST'].includes(canon) && (sec.isPrimaryOwner || sec.isLockOwner) && sec.authenticated) ? 'inline-flex' : 'none';
+      }
+      if (btnEmerg) {
+        btnEmerg.style.display = perms.emergencyDisconnect ? 'inline-flex' : 'none';
+      }
+
+      // Enforce Group Configuration Lock visually (strictly mirrored on backend!)
+      const canEditGroup = Boolean(perms.modifyGroupSettings);
+      if (grpLockPill) grpLockPill.style.display = canEditGroup ? 'none' : 'inline-flex';
+      [selGrp, inpGrp, btnRefGrp, btnSavGrp].forEach(el => {
+        if (!el) return;
+        el.disabled = !canEditGroup;
+        el.style.opacity = canEditGroup ? '1' : '0.55';
+        el.style.cursor = canEditGroup ? '' : 'not-allowed';
+      });
+
+      const canLogout = Boolean(perms.disconnect);
       const stateAgeMs = st.updatedAt ? Math.max(0, Date.now() - Date.parse(st.updatedAt)) : 999999;
 
       if (status === 'connected') {
@@ -1347,42 +1713,45 @@ function handleRequest_(body) {
     }
   }
 
-  async function controlWa(action) {
+  async function controlWa(action, extraPayload) {
     requestBrowserNotificationPermission();
     const badge = document.getElementById('waStatusBadge');
     const liveText = document.getElementById('waLiveStatusText');
-    const callerEmail = (window.RBAC && window.RBAC.getUserEmail) ? window.RBAC.getUserEmail() : '';
-    const callerName = (window.RBAC && window.RBAC.currentUser && window.RBAC.currentUser.name) || '';
 
     if (badge) {
       badge.textContent = action === 'logout'
-        ? '🚪 Logging Out...'
-        : (action === 'refresh_qr' ? '🔄 Refreshing QR...' : '⚡ Connecting Fast...');
+        ? '🚪 Disconnecting...'
+        : (action === 'emergency_disconnect' ? '🚨 Revoking...' : (action === 'refresh_qr' ? '🔄 Refreshing QR...' : '⚡ Authorizing...'));
       badge.style.background = '#e0f2fe';
       badge.style.color = '#0369a1';
     }
     if (liveText) {
       liveText.textContent = action === 'logout'
-        ? 'Logging out from WhatsApp & preparing fresh QR...'
-        : (action === 'refresh_qr' ? 'Requesting a fresh QR code...' : 'Starting fast WhatsApp Web session...');
+        ? 'Stopping listener, verifying termination & releasing lock...'
+        : (action === 'emergency_disconnect' ? 'Executing Owner Emergency Disconnect...' : 'Requesting authorized WhatsApp connection lock...');
       liveText.style.display = 'block';
     }
     try {
+      const payload = Object.assign({ action }, extraPayload || {});
       const res = await apiCall('/api/wa-control', {
         method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
-        body: JSON.stringify({ action, callerEmail, callerName }),
-        timeoutMs: 8000
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        timeoutMs: 10000
       });
       if (res && res.ok === false && res.error) {
-        showWaNotificationToast('WhatsApp Locked', res.error, 'warn', 9000);
+        if (res.authRequired) openWaAuthForm('login');
+        showWaNotificationToast('Security Policy', res.error, 'warn', 9000);
         refreshWaStatus();
         return;
       }
+      if (res && res.message) {
+        showWaNotificationToast('WhatsApp Security', res.message, action === 'emergency_disconnect' ? 'warn' : 'success', 6500);
+      }
       adjustModalPollRate('starting');
-      setTimeout(refreshWaStatus, 250);
-      setTimeout(refreshWaStatus, 800);
-      setTimeout(refreshWaStatus, 1600);
+      setTimeout(refreshWaStatus, 300);
+      setTimeout(refreshWaStatus, 900);
+      setTimeout(refreshWaStatus, 1800);
     } catch (e) {
       const isRemoteHttps = window.location && window.location.protocol === 'https:' && !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname || '');
       const extraHint = isRemoteHttps
@@ -1403,9 +1772,9 @@ function handleRequest_(body) {
       grpSt.innerHTML = '<span style="color:#0284c7;">⏳ Saving target group...</span>';
     }
     try {
-      await apiCall('/api/gsheet-config', {
+      const saveRes = await apiCall('/api/gsheet-config', {
         method: 'POST',
-        headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           whatsappGroupId: gid,
           whatsappGroupIds: gid ? [gid] : [],
@@ -1413,6 +1782,12 @@ function handleRequest_(body) {
           whatsappEnabled: true
         })
       });
+      if (saveRes && saveRes.ok === false && saveRes.error) {
+        if (grpSt) grpSt.innerHTML = `<span style="color:#dc2626;font-weight:700;">🔒 ${escHtml(saveRes.error)}</span>`;
+        showWaNotificationToast('Group Config Locked', saveRes.error, 'warn');
+        refreshWaStatus();
+        return;
+      }
       if (grpSt) {
         const label = gname || (gid ? 'Selected Group' : 'All Groups with FG Code messages');
         grpSt.innerHTML = `<span style="color:#15803d;font-weight:700;">✓ Target group saved: "${String(label).replace(/</g, '&lt;')}"</span>`;
@@ -1498,6 +1873,7 @@ function handleRequest_(body) {
     } catch (e) {}
 
     refreshWaStatus();
+    startWaDurationTicker();
     adjustModalPollRate(_lastWaStatus || 'starting');
   }
 
