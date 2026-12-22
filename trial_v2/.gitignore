@@ -1,0 +1,14 @@
+# Trial V2 local sensitive / runtime artifacts (never commit secrets or DB dumps)
+rollback_vault/
+data/*.db
+data/*.db-wal
+data/*.db-shm
+backups/*.enc
+backups/*.meta.json
+logs/*.log
+logs/*.jsonl
+logs/*.lock
+__pycache__/
+*.pyc
+.tmp/
+downloads/

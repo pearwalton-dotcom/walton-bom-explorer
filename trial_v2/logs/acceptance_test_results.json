@@ -1,0 +1,146 @@
+{
+  "executedAt": "2026-12-22 12:40:12",
+  "passed": 9,
+  "partial": 0,
+  "failed": 0,
+  "tests": [
+    {
+      "id": "T1",
+      "name": "V1 Backup & Rollback Vault Integrity",
+      "status": "PASS",
+      "detail": "65 V1 files verified via SHA-256 (mismatches=0), baseline tag=v1-stable-rollback",
+      "metrics": {
+        "filesVerified": 65,
+        "mismatches": 0,
+        "baselineCommit": "f9d9684"
+      }
+    },
+    {
+      "id": "T2",
+      "name": "Separate V2 Config & SQLite DB Isolation",
+      "status": "PASS",
+      "detail": "Port=8090 (V1=8080), DB=walton_bom_v2_trial.db, integrity=ok",
+      "metrics": {
+        "port": 8090,
+        "schemaVersion": "2.0.0-trial"
+      }
+    },
+    {
+      "id": "T3",
+      "name": "EBS Read-Only Safety & Auto-Fallback Signal",
+      "status": "PASS",
+      "detail": "readOnly=True, status=unavailable_fallback_recommended, fallback=google_drive, limitations=4",
+      "metrics": {
+        "limitations": [
+          "EBS direct access is disabled in V2 trial_config.json (read-only safety default).",
+          "V1 ebs_config.json reports direct Oracle EBS access is disabled ('All Active BOM' repository mode).",
+          "No browser automation driver (playwright/selenium) installed on this host.",
+          "Authorized credentials not supplied via env vars (WBOM_EBS_USER / WBOM_EBS_PASS)."
+        ]
+      }
+    },
+    {
+      "id": "T4",
+      "name": "Google Drive Live Connect & Monthly Folder Detection",
+      "status": "PASS",
+      "detail": "Connected to Drive 'Walton Active BOM Uploads': 3 folder(s), latest='December 2026'; local fallback=3 months",
+      "metrics": {
+        "gdriveConnected": true,
+        "driveFolders": [
+          "December 2026",
+          "November 2026",
+          "October 2026"
+        ],
+        "localMonths": [
+          "December 2026",
+          "November",
+          "October"
+        ]
+      }
+    },
+    {
+      "id": "T5",
+      "name": "Multi-Excel Streaming Import & SHA-256 Dedup",
+      "status": "PASS",
+      "detail": "imported=6, dup_skipped=6, failed=0, raw_lines=299369, time=62.1s",
+      "metrics": {
+        "runId": 2,
+        "elapsedSec": 62.1,
+        "imported": 6,
+        "dupSkipped": 6
+      }
+    },
+    {
+      "id": "T6",
+      "name": "FG/Version Accuracy, Zero Duplicates & Reconciliation",
+      "status": "PASS",
+      "detail": "dup_agg=0, dup_fg=0, lines_file=587395 vs db=587395; FG 540259 (VELRA-1530): V1=146 RMs/qty=133.46410 vs V2=146 RMs/qty=133.46410 (diff=0.000000)",
+      "metrics": {
+        "dupAgg": 0,
+        "dupFg": 0,
+        "lineSumFile": 587395,
+        "lineSumDb": 587395,
+        "v1Check": "FG 540259 (VELRA-1530): V1=146 RMs/qty=133.46410 vs V2=146 RMs/qty=133.46410 (diff=0.000000)"
+      }
+    },
+    {
+      "id": "T7",
+      "name": "BOM Comparison Engine (Multi-FG & Month-over-Month)",
+      "status": "PASS",
+      "detail": "Multi-FG union V2=225 vs V1=225, zero_cells=285; MoM 540259 (Nov->Dec)={'NEW ADDED': 78, 'REMOVED': 37, 'INCREASED': 10, 'DECREASED': 1, 'UOM CHANGE': 0, 'NO CHANGE': 57}",
+      "metrics": {
+        "multiFgUnique": 225,
+        "v1Union": 225,
+        "zeroCells": 285,
+        "momCounts": {
+          "NEW ADDED": 78,
+          "REMOVED": 37,
+          "INCREASED": 10,
+          "DECREASED": 1,
+          "UOM CHANGE": 0,
+          "NO CHANGE": 57
+        }
+      }
+    },
+    {
+      "id": "T8",
+      "name": "Encrypted Backup, Auth Check, Tamper Detection & Restore",
+      "status": "PASS",
+      "detail": "enc_size=48312978B (from 206368768B), sha256_match=True, wrong_key_blocked=True, tamper_blocked=True",
+      "metrics": {
+        "encSizeBytes": 48312978,
+        "plainSizeBytes": 206368768,
+        "wrongKeyBlocked": true,
+        "tamperBlocked": true
+      }
+    },
+    {
+      "id": "T9",
+      "name": "V1 Dashboard Compatibility & Untouched Source Verification",
+      "status": "PASS",
+      "detail": "V1 core files intact; V2 DB now holds 11805 FG models, 503524 agg items, 587395 raw lines, 2 backup(s).",
+      "metrics": {
+        "dbPath": "E:\\Walton\\BOM\\Walton_BOM_Explorer_Full_App\\trial_v2\\data\\walton_bom_v2_trial.db",
+        "dbSizeBytes": 206368768,
+        "integrityCheck": "ok",
+        "schemaVersion": "2.0.0-trial",
+        "months": [
+          "October",
+          "November",
+          "December 2026"
+        ],
+        "sourceFolders": 6,
+        "importedFiles": 9,
+        "duplicateFilesSkipped": 0,
+        "failedFiles": 0,
+        "fgModels": 11805,
+        "distinctFgCodes": 3527,
+        "bomLines": 587395,
+        "bomItems": 503524,
+        "distinctRmCodes": 4210,
+        "comparisonRuns": 2,
+        "backupRecords": 2
+      }
+    }
+  ]
+}

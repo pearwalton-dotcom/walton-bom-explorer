@@ -1,0 +1,59 @@
+{
+  "version": "V2-TRIAL",
+  "versionLabel": "Walton BOM Intelligence System v2.0 (Trial)",
+  "baselineV1": {
+    "version": "v12.7",
+    "gitTag": "v1-stable-rollback",
+    "gitCommit": "f9d9684",
+    "productionPort": 8080
+  },
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8090
+  },
+  "paths": {
+    "dbPath": "data/walton_bom_v2_trial.db",
+    "backupsDir": "backups",
+    "logsDir": "logs",
+    "downloadsDir": "downloads",
+    "localBomFallbackDir": "../All Active BOM",
+    "rmGroupMappingJs": "../rm_group_mapping.js",
+    "v1EbsConfigReadOnly": "../ebs_config.json",
+    "v1GdriveConfigReadOnly": "../gdrive_config.json",
+    "rollbackVaultDir": "rollback_vault/v1_snapshot_f9d9684"
+  },
+  "googleDrive": {
+    "enabled": true,
+    "folderUrl": "https://drive.google.com/drive/folders/1A5sOmWQjhHPVVdWQ3TM3temaGDugz4zX",
+    "folderId": "1A5sOmWQjhHPVVdWQ3TM3temaGDugz4zX",
+    "folderName": "Walton Active BOM Uploads",
+    "timeoutSeconds": 25,
+    "maxRetries": 2
+  },
+  "ebs": {
+    "enabled": false,
+    "readOnly": true,
+    "baseUrl": "https://webs.waltonbd.com/1225/index.php",
+    "credentialEnvUser": "WBOM_EBS_USER",
+    "credentialEnvPass": "WBOM_EBS_PASS",
+    "timeoutSeconds": 15,
+    "fallbackToGoogleDrive": true
+  },
+  "importer": {
+    "supportedExtensions": [".xls", ".xlsx", ".xlsm", ".csv"],
+    "deduplicateBySha256": true,
+    "preferMonthlySubfolders": true,
+    "batchInsertSize": 1000
+  },
+  "backup": {
+    "keyEnvVar": "WBOM_V2_BACKUP_KEY",
+    "pbkdf2Iterations": 200000,
+    "compress": true
+  },
+  "scheduler": {
+    "enabled": false,
+    "intervalMinutes": 1440,
+    "runMode": "manual",
+    "lockFile": "logs/runner.lock"
+  }
+}
