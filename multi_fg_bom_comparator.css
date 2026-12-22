@@ -126,11 +126,11 @@
 
 .mfg-selector-grid {
   display: grid;
-  grid-template-columns: minmax(300px, 1.05fr) minmax(360px, 1.25fr);
+  grid-template-columns: minmax(300px, 0.9fr) minmax(500px, 1.45fr);
   gap: 14px;
 }
 
-@media (max-width: 1024px) {
+@media (max-width: 1180px) {
   .mfg-selector-grid {
     grid-template-columns: 1fr;
   }
@@ -265,9 +265,15 @@
 }
 
 .mfg-fg-meta {
-  font-size: 10.5px;
+  font-size: 11px;
   color: var(--mfg-text-dim);
-  margin-top: 2px;
+  margin-top: 3px;
+  line-height: 1.35;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
+  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .mfg-org-tag {
@@ -284,8 +290,8 @@
 .mfg-org-vrf { background: #ede9fe; color: #5b21b6; }
 
 .mfg-selected-list {
-  max-height: 250px;
-  overflow-y: auto;
+  max-height: 330px;
+  overflow: auto;
   border: 1px solid var(--mfg-border-soft);
   border-radius: 8px;
   background: var(--mfg-card);
@@ -293,7 +299,8 @@
 
 .mfg-sel-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 11.5px;
 }
 
@@ -302,23 +309,48 @@
   top: 0;
   background: var(--mfg-thead);
   color: var(--mfg-thead-text);
-  padding: 7px 8px;
-  text-align: left;
-  font-size: 10.5px;
+  padding: 8px 10px;
+  text-align: center;
+  vertical-align: middle;
+  font-size: 11px;
   font-weight: 700;
   z-index: 2;
+  border-bottom: 1px solid var(--mfg-border);
+  border-right: 1px solid var(--mfg-border-soft);
+  white-space: normal;
+  line-height: 1.3;
+}
+
+.mfg-sel-table th:last-child {
+  border-right: none;
 }
 
 .mfg-sel-table td {
-  padding: 6px 8px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--mfg-border-soft);
+  border-right: 1px solid var(--mfg-border-soft);
+  text-align: center;
   vertical-align: middle;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  line-height: 1.35;
+}
+
+.mfg-sel-table td:last-child {
+  border-right: none;
+}
+
+.mfg-sel-table td.mfg-sel-fg-cell {
+  min-width: 230px;
+  width: 44%;
 }
 
 .mfg-sel-table select {
   width: 100%;
-  max-width: 175px;
-  padding: 4px 6px;
+  min-width: 155px;
+  max-width: none;
+  padding: 5px 7px;
   font-size: 11px;
   border-radius: 6px;
   border: 1px solid var(--mfg-border);
@@ -461,10 +493,51 @@
   color: #ffffff;
 }
 
+/* Coverage Verification Strip */
+.mfg-coverage-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-radius: 9px;
+  background: var(--mfg-card-alt);
+  border: 1px solid var(--mfg-border);
+  font-size: 11.5px;
+  color: var(--mfg-text);
+}
+
+.mfg-coverage-strip.is-filtered {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.mfg-cov-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.mfg-cov-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  background: var(--mfg-accent-soft);
+  color: var(--mfg-text);
+  border: 1px solid var(--mfg-border-soft);
+}
+
 /* Main Data Table */
 .mfg-table-wrap {
   width: 100%;
-  max-height: 580px;
+  max-height: 680px;
   overflow: auto;
   border: 1px solid var(--mfg-border);
   border-radius: 10px;
@@ -476,7 +549,7 @@
   border-collapse: separate;
   border-spacing: 0;
   font-size: 12px;
-  min-width: 1080px;
+  min-width: 1120px;
 }
 
 .mfg-table thead th {
@@ -485,12 +558,15 @@
   z-index: 4;
   background: var(--mfg-thead);
   color: var(--mfg-thead-text);
-  padding: 9px 10px;
-  text-align: left;
-  font-size: 11px;
+  padding: 10px 10px;
+  text-align: center;
+  vertical-align: middle;
+  font-size: 11.5px;
   font-weight: 700;
   border-bottom: 1px solid var(--mfg-border);
-  white-space: nowrap;
+  border-right: 1px solid rgba(148, 163, 184, 0.22);
+  white-space: normal;
+  line-height: 1.3;
   cursor: pointer;
   user-select: none;
 }
@@ -500,9 +576,15 @@
 }
 
 .mfg-table tbody td {
-  padding: 7px 10px;
+  padding: 8px 10px;
   border-bottom: 1px solid var(--mfg-border-soft);
+  border-right: 1px solid var(--mfg-border-soft);
+  text-align: center;
   vertical-align: middle;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  line-height: 1.35;
   color: var(--mfg-text);
 }
 
@@ -520,12 +602,16 @@
   color: var(--mfg-text);
   border-top: 2px solid var(--mfg-accent);
   border-bottom: 1px solid var(--mfg-border);
-  padding: 8px 12px;
+  padding: 9px 12px;
   font-size: 12px;
+  text-align: center;
+  vertical-align: middle;
+  white-space: normal;
 }
 
 .mfg-num {
-  text-align: right !important;
+  text-align: center !important;
+  vertical-align: middle;
   font-variant-numeric: tabular-nums;
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-size: 11.5px;
@@ -641,83 +727,159 @@
 }
 
 /* ============================================================================
- * 3-Tier Multi-FG Matrix Comparison Table (Exact Requested Layout)
- * SL. No. | Item Code | Item Name | UOM | Import/Local | FG Code / Version / Qty
+ * 4-Tier Multi-FG Matrix Comparison Table
+ * SL. No. | Item Code | Item Name | UOM | Import/Local | FG Code / Model Name / Version / Qty
+ * Sticky <thead> keeps all tiers locked together with zero gap even on wrapped names.
  * ============================================================================ */
 .mfg-matrix-table {
   width: 100%;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
   font-size: 12px;
   background: #ffffff;
-  border: 2px solid #002b6b;
-  min-width: 820px;
+  border-top: 2px solid #002b6b;
+  border-left: 2px solid #002b6b;
+  min-width: 900px;
+}
+
+.mfg-matrix-table thead {
+  position: sticky;
+  top: 0;
+  z-index: 6;
 }
 
 .mfg-matrix-table th,
 .mfg-matrix-table td {
-  border: 1px solid #002b6b;
-  padding: 6px 9px;
-  vertical-align: middle;
+  border-right: 1px solid #002b6b;
+  border-bottom: 1px solid #002b6b;
+  padding: 7px 10px;
+  text-align: center !important;
+  vertical-align: middle !important;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  line-height: 1.35;
 }
 
-/* Tier 1 Header: Deep Navy with White Text */
+.mfg-mx-minor {
+  min-width: 145px;
+  max-width: 195px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #1e3a8a;
+  background: #f0f6ff;
+  text-align: center !important;
+  vertical-align: middle !important;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.mfg-minor-tag {
+  display: inline-block;
+  padding: 2px 7px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  text-align: center;
+  background: rgba(37, 99, 235, 0.1);
+  color: #1e40af;
+  border: 1px solid rgba(37, 99, 235, 0.24);
+  white-space: normal;
+  word-break: break-word;
+}
+
+/* Force consistent middle alignment on all Multi-FG Compare tables */
+#viewMultiFgCompare .mfg-matrix-table th,
+#viewMultiFgCompare .mfg-matrix-table td,
+#viewMultiFgCompare .mfg-table th,
+#viewMultiFgCompare .mfg-table td,
+#viewMultiFgCompare .mfg-sel-table th,
+#viewMultiFgCompare .mfg-sel-table td {
+  text-align: center !important;
+  vertical-align: middle !important;
+}
+
+/* Tier 1 Header: Deep Navy with White Text (FG Code & Fixed Columns) */
 .mfg-matrix-table thead tr.mfg-mx-r1 th {
-  position: sticky;
-  top: 0;
-  z-index: 6;
   background: #002b6b;
   color: #ffffff;
   font-weight: 800;
-  font-size: 12px;
+  font-size: 12.5px;
   text-align: center;
-  white-space: nowrap;
-  height: 32px;
-  box-shadow: inset 0 -1px 0 #002b6b;
+  vertical-align: middle;
+  min-height: 34px;
+  padding: 8px 10px;
+  cursor: pointer;
+  user-select: none;
 }
 
-.mfg-matrix-table thead tr.mfg-mx-r1 th.mfg-mx-left {
-  text-align: left;
-  cursor: pointer;
+.mfg-matrix-table thead tr.mfg-mx-r1 th.mfg-mx-fg-col {
+  min-width: 185px;
+  max-width: 250px;
 }
 
 .mfg-matrix-table thead tr.mfg-mx-r1 th:hover {
   color: #93c5fd;
 }
 
-/* Tier 2 Header: Version (Sky-Ice Blue, Bold Dark Navy) */
+/* Tier 2 Header: Full Model Name directly under FG Code (zero ellipsis/clipping) */
 .mfg-matrix-table thead tr.mfg-mx-r2 th {
-  position: sticky;
-  top: 32px;
-  z-index: 5;
-  background: #bddbfa;
-  color: #002154;
-  font-weight: 800;
-  font-size: 11px;
+  background: #0d3f88;
+  color: #f8fafc;
+  font-weight: 600;
+  font-size: 10.5px;
   text-align: center;
-  white-space: nowrap;
-  height: 27px;
-  padding: 4px 8px;
+  vertical-align: middle;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+  padding: 6px 8px;
+  min-width: 185px;
+  max-width: 250px;
 }
 
-/* Tier 3 Header: Qty (Sky-Ice Blue, Bold Dark Navy) */
+/* Tier 3 Header: Version (Sky-Ice Blue, Bold Dark Navy) */
 .mfg-matrix-table thead tr.mfg-mx-r3 th {
-  position: sticky;
-  top: 59px;
-  z-index: 5;
   background: #bddbfa;
   color: #002154;
   font-weight: 800;
   font-size: 11px;
   text-align: center;
-  white-space: nowrap;
-  height: 25px;
-  padding: 3px 8px;
+  vertical-align: middle;
+  white-space: normal;
+  padding: 5px 8px;
+}
+
+/* Tier 4 Header: Qty (Soft Ice Blue, Bold Dark Navy) */
+.mfg-matrix-table thead tr.mfg-mx-r4 th {
+  background: #dbeafe;
+  color: #002154;
+  font-weight: 800;
+  font-size: 11px;
+  text-align: center;
+  vertical-align: middle;
+  padding: 4px 8px;
+  border-bottom: 2px solid #002b6b;
 }
 
 .mfg-matrix-table tbody td {
   background: #ffffff;
   color: #0f172a;
   font-size: 12px;
+  text-align: center;
+  vertical-align: middle;
+}
+
+.mfg-matrix-table tbody td.mfg-mx-desc {
+  min-width: 260px;
+  white-space: normal;
+  word-break: break-word;
+  overflow-wrap: break-word;
+  text-align: center;
+  vertical-align: middle;
 }
 
 .mfg-matrix-table tbody tr.mfg-mx-row {
@@ -729,7 +891,8 @@
 }
 
 .mfg-matrix-table tbody td.mfg-mx-qty {
-  text-align: right;
+  text-align: center;
+  vertical-align: middle;
   font-family: 'Cascadia Mono', Consolas, monospace;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
@@ -743,14 +906,17 @@
 
 .mfg-matrix-table tbody td.mfg-mx-qty-missing {
   text-align: center;
-  color: #94a3b8;
-  font-weight: 400;
+  vertical-align: middle;
+  color: #64748b;
+  font-weight: 500;
+  background: #f8fafc;
 }
 
 .mfg-matrix-table tbody td.mfg-mx-qty-uom {
   background: #f3e8ff !important;
   color: #6b21a8 !important;
   text-align: center;
+  vertical-align: middle;
 }
 
 /* Dark theme crisp variant (still matches exact navy + sky-blue hierarchy) */
@@ -774,17 +940,33 @@
 }
 
 :root:not([data-theme="light"]) #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r2 th,
-[data-theme="dark"] #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r2 th,
+[data-theme="dark"] #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r2 th {
+  background: #0f3a7a;
+  color: #f1f5f9;
+}
+
 :root:not([data-theme="light"]) #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r3 th,
 [data-theme="dark"] #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r3 th {
   background: #1d4e89;
   color: #e0f2fe;
 }
 
+:root:not([data-theme="light"]) #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r4 th,
+[data-theme="dark"] #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r4 th {
+  background: #2563a8;
+  color: #f8fafc;
+}
+
 :root:not([data-theme="light"]) #viewMultiFgCompare .mfg-matrix-table tbody td,
 [data-theme="dark"] #viewMultiFgCompare .mfg-matrix-table tbody td {
   background: #0c1b36;
   color: #f1f5f9;
+}
+
+:root:not([data-theme="light"]) #viewMultiFgCompare .mfg-matrix-table tbody td.mfg-mx-qty-missing,
+[data-theme="dark"] #viewMultiFgCompare .mfg-matrix-table tbody td.mfg-mx-qty-missing {
+  background: #09152b;
+  color: #94a3b8;
 }
 
 :root:not([data-theme="light"]) #viewMultiFgCompare .mfg-matrix-table tbody tr.mfg-mx-row:hover td,
@@ -794,12 +976,25 @@
 
 :root:not([data-theme="light"]) #viewMultiFgCompare .mfg-matrix-table tbody td.mfg-mx-qty-diff,
 [data-theme="dark"] #viewMultiFgCompare .mfg-matrix-table tbody td.mfg-mx-qty-diff {
-  background: rgba(245, 158, 11, 0.2) !important;
+  background: rgba(245, 158, 11, 0.22) !important;
   color: #fde68a !important;
 }
 
 :root:not([data-theme="light"]) #viewMultiFgCompare .mfg-matrix-table tbody td.mfg-mx-qty-uom,
 [data-theme="dark"] #viewMultiFgCompare .mfg-matrix-table tbody td.mfg-mx-qty-uom {
-  background: rgba(168, 85, 247, 0.22) !important;
+  background: rgba(168, 85, 247, 0.24) !important;
   color: #e9d5ff !important;
+}
+
+:root:not([data-theme="light"]) #viewMultiFgCompare .mfg-matrix-table tbody td.mfg-mx-minor,
+[data-theme="dark"] #viewMultiFgCompare .mfg-matrix-table tbody td.mfg-mx-minor {
+  background: #0e2244;
+  color: #93c5fd;
+}
+
+:root:not([data-theme="light"]) #viewMultiFgCompare .mfg-minor-tag,
+[data-theme="dark"] #viewMultiFgCompare .mfg-minor-tag {
+  background: rgba(56, 189, 248, 0.14);
+  color: #bae6fd;
+  border-color: rgba(56, 189, 248, 0.3);
 }

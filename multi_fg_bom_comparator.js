@@ -58,7 +58,7 @@
   var _uniqueSort = { col: 'fgCount', dir: 'desc' };
   var _matrixSort = { col: 'itemCode', dir: 'asc' };
   var _page = 1;
-  var _pageSize = 100;
+  var _pageSize = 0; // 0 = Show All Items (100% BOM coverage, nothing hidden by pagination)
 
   // ── Utilities ──────────────────────────────────────────────────────────────
   function esc(v) {
@@ -88,6 +88,28 @@
     if (raw.indexOf('import') !== -1 || raw === 'imp') return 'Import';
     if (raw.indexOf('local') !== -1 || raw === 'loc') return 'Local';
     return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Unspecified';
+  }
+
+  /**
+   * Resolves Item-wise Minor Category (RM Group) via rm_group_mapping.js (window.getRmGroup).
+   */
+  function resolveMinorCategory(rmCode, rmName) {
+    var code = String(rmCode || '').trim();
+    var name = String(rmName || '').trim();
+    try {
+      if (typeof window.getRmGroup === 'function') {
+        var grp = window.getRmGroup(code, name);
+        if (grp && String(grp).trim()) return String(grp).trim();
+      }
+      if (window.RM_CODE_TO_GROUP && window.RM_CODE_TO_GROUP[code]) {
+        return String(window.RM_CODE_TO_GROUP[code]).trim();
+      }
+      if (typeof getRmGroup === 'function') {
+        var grp2 = getRmGroup(code, name);
+        if (grp2 && String(grp2).trim()) return String(grp2).trim();
+      }
+    } catch (e) {}
+    return 'GENERAL / OTHERS';
   }
 
   function detectOrg(item) {
@@ -542,15 +564,17 @@
 
           var desc = (cAgg && cAgg.rmName) || (pAgg && pAgg.rmName) || ('RM #' + rmCode);
           var cat = (cAgg && cAgg.category !== 'Unspecified') ? cAgg.category : ((pAgg && pAgg.category) || 'Unspecified');
+          var minorCat = resolveMinorCategory(rmCode, desc);
 
           _allRows.push({
             fgCode: fgCode,
-            fgName: sel.item.ItemName || fgCode,
+            fgName: (currBom && currBom.ItemName) || sel.item.ItemName || fgCode,
             fgOrg: org,
             fgVersion: currVerLabel,
             prevVersion: prevVerLabel,
             itemCode: rmCode,
             itemDesc: desc,
+            minorCategory: minorCat,
             category: cat,
             uom: displayUom,
             prevUom: pUom,
@@ -565,7 +589,9 @@
             prevLines: pAgg ? pAgg.lines : [],
             currLines: cAgg ? cAgg.lines : [],
             prevLineCount: pAgg ? pAgg.lineCount : 0,
-            currLineCount: cAgg ? cAgg.lineCount : 0
+            currLineCount: cAgg ? cAgg.lineCount : 0,
+            inCurrBom: Boolean(cAgg),
+            inPrevBom: Boolean(pAgg)
           });
         });
       }
@@ -604,6 +630,7 @@
         byKey.set(key, {
           itemCode: r.itemCode,
           itemDesc: r.itemDesc,
+          minorCategory: r.minorCategory || resolveMinorCategory(r.itemCode, r.itemDesc),
           category: r.category,
           uom: r.uom,
           fgSet: new Set(),
@@ -634,6 +661,7 @@
       return {
         itemCode: u.itemCode,
         itemDesc: u.itemDesc,
+        minorCategory: u.minorCategory || resolveMinorCategory(u.itemCode, u.itemDesc),
         category: u.category,
         uom: u.uom,
         fgCount: u.fgSet.size,
@@ -659,8 +687,9 @@
   }
 
   /**
-   * Builds the 3-tier Matrix Compare table dataset:
-   *   SL. No. | Item Code | Item Name | UOM | Import/Local | FG Code 1 (Ver 1 / Qty) | FG Code 2 (Ver 2 / Qty) | ...
+   * Builds the 4-tier Matrix Compare table dataset:
+   *   SL. No. | Item Code | Item Name | UOM | Import/Local | FG Code (Model Name / Ver / Qty) | ...
+   * Guarantees 100% union of all unique Item Codes across all selected FGs.
    */
   function buildMatrixData() {
     var colMap = new Map();
@@ -670,20 +699,27 @@
       colMap.set(fgCode, {
         fgCode: fgCode,
         fgName: fgList[f].item.ItemName || fgCode,
-        version: (fgList[f].item.Version || 'Standard')
+        version: (fgList[f].item.Version || 'Standard'),
+        activeItemCount: 0,
+        masterItemCount: 0
       });
     }
 
     var rowMap = new Map();
     for (var i = 0; i < _allRows.length; i++) {
       var r = _allRows[i];
-      if (colMap.has(r.fgCode) && r.fgVersion) {
-        colMap.get(r.fgCode).version = r.fgVersion;
+      if (colMap.has(r.fgCode)) {
+        var colInfo = colMap.get(r.fgCode);
+        if (r.fgVersion) colInfo.version = r.fgVersion;
+        if (r.fgName && (!colInfo.fgName || colInfo.fgName === r.fgCode)) colInfo.fgName = r.fgName;
+        colInfo.masterItemCount += 1;
+        if (r.inCurrBom) colInfo.activeItemCount += 1;
       }
       if (!rowMap.has(r.itemCode)) {
         rowMap.set(r.itemCode, {
           itemCode: r.itemCode,
           itemName: r.itemDesc,
+          minorCategory: r.minorCategory || resolveMinorCategory(r.itemCode, r.itemDesc),
           uom: r.uom,
           category: r.category,
           cells: {},
@@ -696,7 +732,10 @@
         });
       }
       var mx = rowMap.get(r.itemCode);
-      if ((!mx.itemName || mx.itemName.indexOf('RM #') === 0) && r.itemDesc) mx.itemName = r.itemDesc;
+      if ((!mx.itemName || mx.itemName.indexOf('RM #') === 0) && r.itemDesc) {
+        mx.itemName = r.itemDesc;
+        mx.minorCategory = resolveMinorCategory(r.itemCode, r.itemDesc);
+      }
       if (mx.category === 'Unspecified' && r.category !== 'Unspecified') mx.category = r.category;
       mx.uoms.add(r.uom);
       if (r.prevUom) mx.uoms.add(r.prevUom);
@@ -710,27 +749,30 @@
         uom: r.uom,
         status: r.status,
         uomConflict: r.uomConflict,
+        inCurrBom: r.inCurrBom,
+        inPrevBom: r.inPrevBom,
         rawRow: r
       };
     }
 
     _matrixCols = Array.from(colMap.values());
     _matrixRows = Array.from(rowMap.values()).map(function (mx) {
-      var presentVals = [];
+      var allVals = [];
       var fgCount = 0;
       for (var c = 0; c < _matrixCols.length; c++) {
         var cell = mx.cells[_matrixCols[c].fgCode];
+        var val = (cell && isFinite(cell.currQty)) ? cell.currQty : 0;
+        allVals.push(val);
         if (cell && (cell.currQty > 1e-12 || cell.uomConflict)) {
           fgCount++;
-          presentVals.push(cell.currQty);
         }
       }
       mx.fgCount = fgCount;
       mx.hasUomMismatch = mx.uoms.size > 1;
-      if (presentVals.length > 1) {
-        var first = presentVals[0];
-        for (var p = 1; p < presentVals.length; p++) {
-          if (Math.abs(presentVals[p] - first) > 1e-9) { mx.hasDiffAcrossFgs = true; break; }
+      if (allVals.length > 1) {
+        var first = allVals[0];
+        for (var p = 1; p < allVals.length; p++) {
+          if (Math.abs(allVals[p] - first) > 1e-9) { mx.hasDiffAcrossFgs = true; break; }
         }
       }
       return mx;
@@ -787,7 +829,7 @@
       if (fg !== 'ALL' && r.fgCode !== fg) return false;
       if (ver !== 'ALL' && r.fgVersion !== ver && r.prevVersion !== ver) return false;
       if (q) {
-        var hay = (r.itemCode + ' ' + r.itemDesc + ' ' + r.fgCode + ' ' + r.fgName).toLowerCase();
+        var hay = (r.itemCode + ' ' + r.itemDesc + ' ' + (r.minorCategory || '') + ' ' + r.fgCode + ' ' + r.fgName).toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
@@ -823,7 +865,7 @@
       if (ver !== 'ALL' && !u.breakdown.some(function (b) { return b.fgVersion === ver; })) return false;
       if (st !== 'ALL' && !u.breakdown.some(function (b) { return b.status === st; })) return false;
       if (q) {
-        var h = (u.itemCode + ' ' + u.itemDesc + ' ' + u.breakdownText).toLowerCase();
+        var h = (u.itemCode + ' ' + u.itemDesc + ' ' + (u.minorCategory || '') + ' ' + u.breakdownText).toLowerCase();
         if (h.indexOf(q) === -1) return false;
       }
       return true;
@@ -852,7 +894,7 @@
       }
       if (ver !== 'ALL' && !mx.versions.has(ver)) return false;
       if (q) {
-        var mHay = (mx.itemCode + ' ' + mx.itemName + ' ' + mx.category + ' ' + mx.uom).toLowerCase();
+        var mHay = (mx.itemCode + ' ' + mx.itemName + ' ' + (mx.minorCategory || '') + ' ' + mx.category + ' ' + mx.uom).toLowerCase();
         if (mHay.indexOf(q) === -1) return false;
       }
       return true;
@@ -864,11 +906,14 @@
       var va = a[mCol], vb = b[mCol];
       if (mCol.indexOf('FG:') === 0) {
         var fk = mCol.slice(3);
-        var na = a.cells[fk] ? a.cells[fk].currQty : -1;
-        var nb = b.cells[fk] ? b.cells[fk].currQty : -1;
-        return (na - nb) * mMul;
+        var na = a.cells[fk] ? (Number(a.cells[fk].currQty) || 0) : 0;
+        var nb = b.cells[fk] ? (Number(b.cells[fk].currQty) || 0) : 0;
+        if (na !== nb) return (na - nb) * mMul;
+        return String(a.itemCode || '').localeCompare(String(b.itemCode || ''), undefined, { numeric: true });
       }
-      return String(va || '').localeCompare(String(vb || '')) * mMul;
+      var cmp = String(va || '').localeCompare(String(vb || ''), undefined, { numeric: true });
+      if (cmp !== 0) return cmp * mMul;
+      return String(a.itemCode || '').localeCompare(String(b.itemCode || ''), undefined, { numeric: true });
     });
 
     renderWarnings();
@@ -955,7 +1000,7 @@
                 '<input type="checkbox" id="mfgChkGroupByFg" checked> Group by FG (Diff)' +
               '</label>' +
               '<select class="mfg-select" id="mfgExportMenuSel" style="font-size:11.5px; font-weight:700;">' +
-                '<option value="matrix">📥 Export Matrix Format (3-Tier Excel)</option>' +
+                '<option value="matrix">📥 Export Matrix Format (4-Tier Excel)</option>' +
                 '<option value="all">Export All Detailed Comparison</option>' +
                 '<option value="filtered">Export Filtered Results</option>' +
                 '<option value="fgwise">Export FG-wise BOM Comparison</option>' +
@@ -978,6 +1023,8 @@
             '<div class="mfg-field"><label>FG Filter</label><select class="mfg-select" id="mfgFltFg"><option value="ALL">All Selected FG</option></select></div>' +
             '<div class="mfg-field"><label>Version Filter</label><select class="mfg-select" id="mfgFltVer"><option value="ALL">All Versions</option></select></div>' +
           '</div>' +
+
+          '<div id="mfgCoverageStrip"></div>' +
 
           '<div class="mfg-table-wrap" id="mfgTableWrap">' +
             '<div class="mfg-empty">Select FG models &amp; versions above, then click <strong>⚖️ Compare BOM</strong> to view live item-wise analysis.</div>' +
@@ -1153,7 +1200,7 @@
         '<input type="checkbox" ' + (checked ? 'checked' : '') + ' style="margin-top:2px; pointer-events:none;">' +
         '<div style="min-width:0; flex:1;">' +
           '<div><span class="mfg-org-tag ' + orgCls + '">' + esc(org) + '</span><span class="mfg-fg-code">' + esc(code) + '</span> <span style="font-size:10.5px;color:var(--mfg-text-dim);">• ' + esc(verTxt) + '</span></div>' +
-          '<div class="mfg-fg-meta" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + esc(it.ItemName || '') + '</div>' +
+          '<div class="mfg-fg-meta">' + esc(it.ItemName || '') + '</div>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -1202,15 +1249,17 @@
       var currOptionsHtml = opts.currOpts.map(function (o) {
         return '<option value="' + esc(o.value) + '" ' + (sel.currSource === o.value ? 'selected' : '') + '>' + esc(o.label) + '</option>';
       }).join('');
+      var prevSelObj = opts.prevOpts.find(function (o) { return o.value === sel.prevSource; });
+      var currSelObj = opts.currOpts.find(function (o) { return o.value === sel.currSource; });
       return '<tr>' +
-        '<td><div class="mfg-fg-code">' + esc(code) + '</div><div class="mfg-fg-meta" style="max-width:145px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + esc(sel.item.ItemName || '') + '">' + esc(sel.item.ItemName || '') + '</div></td>' +
-        '<td><select data-ver-role="prev" data-fg="' + esc(code) + '">' + prevOptionsHtml + '</select></td>' +
-        '<td><select data-ver-role="curr" data-fg="' + esc(code) + '">' + currOptionsHtml + '</select></td>' +
+        '<td class="mfg-sel-fg-cell"><div class="mfg-fg-code">' + esc(code) + '</div><div class="mfg-fg-meta">' + esc(sel.item.ItemName || '') + '</div></td>' +
+        '<td><select data-ver-role="prev" data-fg="' + esc(code) + '" title="' + esc(prevSelObj ? prevSelObj.label : '') + '">' + prevOptionsHtml + '</select></td>' +
+        '<td><select data-ver-role="curr" data-fg="' + esc(code) + '" title="' + esc(currSelObj ? currSelObj.label : '') + '">' + currOptionsHtml + '</select></td>' +
         '<td><button type="button" class="mfg-btn mfg-btn-sm mfg-btn-danger" data-rm-fg="' + esc(code) + '" title="Remove">✕</button></td>' +
       '</tr>';
     }).join('');
 
-    box.innerHTML = '<table class="mfg-sel-table"><thead><tr><th>FG Code &amp; Model</th><th>Previous BOM Version</th><th>Current BOM Version</th><th></th></tr></thead><tbody>' + rows + '</tbody></table>';
+    box.innerHTML = '<table class="mfg-sel-table"><thead><tr><th>FG Code &amp; Model Name</th><th>Previous BOM Version</th><th>Current BOM Version</th><th>Action</th></tr></thead><tbody>' + rows + '</tbody></table>';
 
     box.querySelectorAll('select[data-ver-role]').forEach(function (selEl) {
       selEl.onchange = function () {
@@ -1219,6 +1268,8 @@
         if (!entry) return;
         if (selEl.dataset.verRole === 'prev') entry.prevSource = selEl.value;
         else entry.currSource = selEl.value;
+        var opt = selEl.options[selEl.selectedIndex];
+        selEl.title = opt ? opt.text : '';
       };
     });
     box.querySelectorAll('button[data-rm-fg]').forEach(function (btn) {
@@ -1362,21 +1413,39 @@
   function renderResultsTable() {
     var wrap = document.getElementById('mfgTableWrap');
     var pagBar = document.getElementById('mfgPaginationBar');
+    var covStrip = document.getElementById('mfgCoverageStrip');
     if (!wrap) return;
 
     if (!_allRows.length) {
       wrap.innerHTML = '<div class="mfg-empty">Select FG models &amp; versions above, then click <strong>⚖️ Compare BOM</strong> to view live item-wise analysis.</div>';
       if (pagBar) pagBar.innerHTML = '';
+      if (covStrip) covStrip.innerHTML = '';
       return;
     }
 
+    var masterTotal = _viewMode === 'matrix' ? _matrixRows.length
+      : (_viewMode === 'unique' ? _uniqueRows.length : _allRows.length);
     var dataset = _viewMode === 'matrix' ? _filteredMatrixRows
       : (_viewMode === 'unique' ? _filteredUniqueRows : _filteredRows);
     var total = dataset.length;
-    var totalPages = Math.max(1, Math.ceil(total / _pageSize));
+    var isFiltered = total !== masterTotal;
+
+    if (covStrip) {
+      var fgChips = _matrixCols.map(function (c) {
+        return '<span class="mfg-cov-chip" title="' + esc(c.fgName) + '">' + esc(c.fgCode) + ': ' + c.activeItemCount + ' active' + (c.masterItemCount > c.activeItemCount ? (' / ' + c.masterItemCount + ' total') : '') + '</span>';
+      }).join('');
+      var statusMsg = isFiltered
+        ? ('⚠️ Filtered: showing <strong>' + total.toLocaleString('en-US') + '</strong> of <strong>' + masterTotal.toLocaleString('en-US') + '</strong> master items (click <em>Reset Filters</em> for 100% coverage)')
+        : ('✅ <strong>100% BOM Coverage:</strong> <strong>' + masterTotal.toLocaleString('en-US') + '</strong> unique master items across <strong>' + _matrixCols.length + '</strong> selected FG(s) — zero items omitted');
+      covStrip.innerHTML = '<div class="mfg-coverage-strip ' + (isFiltered ? 'is-filtered' : '') + '"><div>' + statusMsg + '</div><div class="mfg-cov-chips">' + fgChips + '</div></div>';
+    }
+
+    var showAll = (_pageSize === 0);
+    var effectiveSize = showAll ? Math.max(1, total) : _pageSize;
+    var totalPages = showAll ? 1 : Math.max(1, Math.ceil(total / effectiveSize));
     if (_page > totalPages) _page = totalPages;
-    var start = (_page - 1) * _pageSize;
-    var pageSlice = dataset.slice(start, start + _pageSize);
+    var start = showAll ? 0 : (_page - 1) * effectiveSize;
+    var pageSlice = showAll ? dataset : dataset.slice(start, start + effectiveSize);
 
     if (!total) {
       wrap.innerHTML = '<div class="mfg-empty">No items match your active filters. Click <strong>Reset Filters</strong> to view all results.</div>';
@@ -1385,38 +1454,48 @@
     }
 
     if (_viewMode === 'matrix') {
-      // EXACT 3-tier Matrix Table Format:
-      // Row 1: SL. No. | Item Code | Item Name | UOM | Import/Local | FG Code 1 | FG Code 2 | ...
-      // Row 2:                                                       | Version 1 | Version 2 | ...
-      // Row 3:                                                       |    Qty    |    Qty    | ...
+      // EXACT 4-tier Matrix Table Format:
+      // Row 1: SL. No. | Minor Category | Item Code | Item Name / Description | UOM | Import/Local | FG Code 1    | FG Code 2    | ...
+      // Row 2:                                                                                     | Model Name 1 | Model Name 2 | ...
+      // Row 3:                                                                                     | Version 1    | Version 2    | ...
+      // Row 4:                                                                                     | Qty          | Qty          | ...
       var r1Cols = _matrixCols.map(function (c) {
-        return '<th data-mxsort="FG:' + esc(c.fgCode) + '" title="' + esc(c.fgName) + '" style="cursor:pointer;">' + esc(c.fgCode) + sortIndicator('FG:' + c.fgCode, _matrixSort) + '</th>';
+        return '<th class="mfg-mx-fg-col" data-mxsort="FG:' + esc(c.fgCode) + '" title="' + esc(c.fgName) + '">' + esc(c.fgCode) + sortIndicator('FG:' + c.fgCode, _matrixSort) + '</th>';
       }).join('');
       var r2Cols = _matrixCols.map(function (c) {
+        return '<th title="' + esc(c.fgName) + '">' + esc(c.fgName || c.fgCode) + '</th>';
+      }).join('');
+      var r3Cols = _matrixCols.map(function (c) {
         return '<th title="' + esc(c.fgName) + '">' + esc(c.version || 'Standard') + '</th>';
       }).join('');
-      var r3Cols = _matrixCols.map(function () {
+      var r4Cols = _matrixCols.map(function () {
         return '<th>Qty</th>';
       }).join('');
 
       var mxThead = '<thead>' +
         '<tr class="mfg-mx-r1">' +
-          '<th rowspan="3" style="width:62px;">SL. No.</th>' +
-          '<th rowspan="3" class="mfg-mx-left" data-mxsort="itemCode" style="width:105px;">Item Code' + sortIndicator('itemCode', _matrixSort) + '</th>' +
-          '<th rowspan="3" class="mfg-mx-left" data-mxsort="itemName" style="min-width:240px;">Item Name' + sortIndicator('itemName', _matrixSort) + '</th>' +
-          '<th rowspan="3" data-mxsort="uom" style="width:68px;cursor:pointer;">UOM' + sortIndicator('uom', _matrixSort) + '</th>' +
-          '<th rowspan="3" data-mxsort="category" style="width:105px;cursor:pointer;">Import/Local' + sortIndicator('category', _matrixSort) + '</th>' +
+          '<th rowspan="4" style="width:64px;">SL. No.</th>' +
+          '<th rowspan="4" data-mxsort="minorCategory" style="min-width:145px;max-width:195px;">Minor Category' + sortIndicator('minorCategory', _matrixSort) + '</th>' +
+          '<th rowspan="4" data-mxsort="itemCode" style="width:112px;">Item Code' + sortIndicator('itemCode', _matrixSort) + '</th>' +
+          '<th rowspan="4" data-mxsort="itemName" style="min-width:260px;">Item Name / Description' + sortIndicator('itemName', _matrixSort) + '</th>' +
+          '<th rowspan="4" data-mxsort="uom" style="width:72px;">UOM' + sortIndicator('uom', _matrixSort) + '</th>' +
+          '<th rowspan="4" data-mxsort="category" style="width:108px;">Import/Local' + sortIndicator('category', _matrixSort) + '</th>' +
           r1Cols +
         '</tr>' +
         '<tr class="mfg-mx-r2">' + r2Cols + '</tr>' +
         '<tr class="mfg-mx-r3">' + r3Cols + '</tr>' +
+        '<tr class="mfg-mx-r4">' + r4Cols + '</tr>' +
       '</thead>';
 
       var mxBody = pageSlice.map(function (mx, i) {
         var qtyTds = _matrixCols.map(function (c) {
           var cell = mx.cells[c.fgCode];
-          if (!cell || (cell.currQty <= 1e-12 && !cell.uomConflict)) {
-            return '<td class="mfg-mx-qty mfg-mx-qty-missing">—</td>';
+          if (!cell) {
+            return '<td class="mfg-mx-qty mfg-mx-qty-missing" title="' + esc(c.fgCode + ' (' + c.fgName + '): Not in BOM (0)') + '">0</td>';
+          }
+          if (cell.currQty <= 1e-12 && !cell.uomConflict) {
+            var reason = cell.status === 'REMOVED' ? ('Removed from ' + c.version + ' (Prev: ' + fmtQty(cell.prevQty) + ')') : 'Qty: 0';
+            return '<td class="mfg-mx-qty mfg-mx-qty-missing" title="' + esc(c.fgCode + ' (' + c.version + '): ' + reason) + '">0</td>';
           }
           if (cell.uomConflict || mx.hasUomMismatch) {
             return '<td class="mfg-mx-qty mfg-mx-qty-uom" title="UOM: ' + esc(cell.uom) + '">' + fmtQty(cell.currQty) + ' ' + esc(cell.uom) + '</td>';
@@ -1426,11 +1505,12 @@
         }).join('');
         var uomShow = mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom;
         return '<tr class="mfg-mx-row" data-mxidx="' + (start + i) + '">' +
-          '<td style="text-align:center;font-weight:700;">' + (start + i + 1) + '</td>' +
+          '<td style="font-weight:700;">' + (start + i + 1) + '</td>' +
+          '<td class="mfg-mx-minor">' + esc(mx.minorCategory || 'GENERAL / OTHERS') + '</td>' +
           '<td class="mfg-fg-code">' + esc(mx.itemCode) + '</td>' +
-          '<td>' + esc(mx.itemName) + '</td>' +
-          '<td style="text-align:center;font-weight:700;">' + esc(uomShow) + '</td>' +
-          '<td style="text-align:center;">' + esc(mx.category) + '</td>' +
+          '<td class="mfg-mx-desc">' + esc(mx.itemName) + '</td>' +
+          '<td style="font-weight:700;">' + esc(uomShow) + '</td>' +
+          '<td>' + esc(mx.category) + '</td>' +
           qtyTds +
         '</tr>';
       }).join('');
@@ -1451,18 +1531,20 @@
       });
     } else if (_viewMode === 'unique') {
       var uThead = '<thead><tr>' +
-        '<th>SL</th>' +
-        '<th data-usort="itemCode">Item Code' + sortIndicator('itemCode', _uniqueSort) + '</th>' +
-        '<th data-usort="itemDesc">Item Description' + sortIndicator('itemDesc', _uniqueSort) + '</th>' +
-        '<th data-usort="category">Category' + sortIndicator('category', _uniqueSort) + '</th>' +
-        '<th data-usort="uom">UOM' + sortIndicator('uom', _uniqueSort) + '</th>' +
-        '<th data-usort="fgCount" class="mfg-num">Total FG Usage' + sortIndicator('fgCount', _uniqueSort) + '</th>' +
-        '<th>FG-wise Qty Breakdown</th>' +
-        '<th data-usort="totalCurrQty" class="mfg-num">Consolidated Qty' + sortIndicator('totalCurrQty', _uniqueSort) + '</th>' +
+        '<th style="width:60px;">SL</th>' +
+        '<th data-usort="minorCategory" style="min-width:140px;">Minor Category' + sortIndicator('minorCategory', _uniqueSort) + '</th>' +
+        '<th data-usort="itemCode" style="width:110px;">Item Code' + sortIndicator('itemCode', _uniqueSort) + '</th>' +
+        '<th data-usort="itemDesc" style="min-width:250px;">Item Description' + sortIndicator('itemDesc', _uniqueSort) + '</th>' +
+        '<th data-usort="category" style="width:110px;">Category' + sortIndicator('category', _uniqueSort) + '</th>' +
+        '<th data-usort="uom" style="width:74px;">UOM' + sortIndicator('uom', _uniqueSort) + '</th>' +
+        '<th data-usort="fgCount" class="mfg-num" style="width:130px;">Total FG Usage' + sortIndicator('fgCount', _uniqueSort) + '</th>' +
+        '<th style="min-width:280px;">FG-wise Qty Breakdown</th>' +
+        '<th data-usort="totalCurrQty" class="mfg-num" style="width:140px;">Consolidated Qty' + sortIndicator('totalCurrQty', _uniqueSort) + '</th>' +
       '</tr></thead>';
       var uBody = pageSlice.map(function (u, i) {
         return '<tr class="mfg-data-row" data-uidx="' + (start + i) + '">' +
           '<td>' + (start + i + 1) + '</td>' +
+          '<td><span class="mfg-minor-tag">' + esc(u.minorCategory || 'GENERAL / OTHERS') + '</span></td>' +
           '<td class="mfg-fg-code">' + esc(u.itemCode) + '</td>' +
           '<td>' + esc(u.itemDesc) + '</td>' +
           '<td>' + catBadgeHtml(u.category) + '</td>' +
@@ -1489,10 +1571,11 @@
     } else {
       var thead = '<thead><tr>' +
         '<th>SL</th>' +
-        '<th data-sort="fgCode">FG Item Code' + sortIndicator('fgCode', _sort) + '</th>' +
+        '<th data-sort="minorCategory" style="min-width:140px;">Minor Category' + sortIndicator('minorCategory', _sort) + '</th>' +
+        '<th data-sort="fgCode" style="min-width:190px;">FG Item Code &amp; Model' + sortIndicator('fgCode', _sort) + '</th>' +
         '<th data-sort="fgVersion">FG Version' + sortIndicator('fgVersion', _sort) + '</th>' +
         '<th data-sort="itemCode">Item Code' + sortIndicator('itemCode', _sort) + '</th>' +
-        '<th data-sort="itemDesc">Item Description' + sortIndicator('itemDesc', _sort) + '</th>' +
+        '<th data-sort="itemDesc" style="min-width:240px;">Item Description' + sortIndicator('itemDesc', _sort) + '</th>' +
         '<th data-sort="category">Item Category' + sortIndicator('category', _sort) + '</th>' +
         '<th data-sort="uom">UOM' + sortIndicator('uom', _sort) + '</th>' +
         '<th data-sort="prevQty" class="mfg-num">Previous Qty' + sortIndicator('prevQty', _sort) + '</th>' +
@@ -1522,7 +1605,7 @@
           lastFg = r.fgCode;
           var gs = fgStats.get(r.fgCode);
           bodyParts.push(
-            '<tr class="mfg-group-row"><td colspan="11">' +
+            '<tr class="mfg-group-row"><td colspan="12">' +
               '📦 FG ' + esc(r.fgCode) + ' — ' + esc(gs.name) + ' <span style="font-weight:600;color:var(--mfg-text-dim);">(' + esc(gs.ver) + ')</span>' +
               ' &nbsp;•&nbsp; ' + gs.total + ' items' +
               ' &nbsp;<span class="mfg-badge mfg-st-new">+' + gs.added + ' Added</span>' +
@@ -1541,7 +1624,8 @@
         bodyParts.push(
           '<tr class="mfg-data-row" data-ridx="' + (start + i) + '">' +
             '<td>' + (start + i + 1) + '</td>' +
-            '<td class="mfg-fg-code">' + esc(r.fgCode) + '</td>' +
+            '<td><span class="mfg-minor-tag">' + esc(r.minorCategory || 'GENERAL / OTHERS') + '</span></td>' +
+            '<td style="min-width:190px;"><div class="mfg-fg-code">' + esc(r.fgCode) + '</div><div class="mfg-fg-meta">' + esc(r.fgName || '') + '</div></td>' +
             '<td>' + esc(r.fgVersion) + '</td>' +
             '<td class="mfg-fg-code">' + esc(r.itemCode) + (r.currLineCount > 1 ? ' <span title="Aggregated from ' + r.currLineCount + ' BOM lines" style="font-size:9.5px;color:#f59e0b;">×' + r.currLineCount + '</span>' : '') + '</td>' +
             '<td>' + esc(r.itemDesc) + '</td>' +
@@ -1573,11 +1657,13 @@
 
     // Render Pagination Bar
     if (pagBar) {
+      var shownTo = showAll ? total : Math.min(total, start + effectiveSize);
       pagBar.innerHTML =
-        '<div>Showing <strong>' + (start + 1).toLocaleString('en-US') + '–' + Math.min(total, start + _pageSize).toLocaleString('en-US') + '</strong> of <strong>' + total.toLocaleString('en-US') + '</strong> records</div>' +
+        '<div>Showing <strong>' + (start + 1).toLocaleString('en-US') + '–' + shownTo.toLocaleString('en-US') + '</strong> of <strong>' + total.toLocaleString('en-US') + '</strong> records' + (showAll ? ' <span class="mfg-badge mfg-st-new">ALL VISIBLE</span>' : '') + '</div>' +
         '<div class="mfg-row">' +
           '<select class="mfg-select" id="mfgPageSizeSel" style="padding:4px 8px;font-size:11.5px;">' +
-            [50, 100, 250, 500].map(function (sz) {
+            '<option value="0" ' + (_pageSize === 0 ? 'selected' : '') + '>All Items (100%)</option>' +
+            [100, 250, 500, 1000].map(function (sz) {
               return '<option value="' + sz + '" ' + (_pageSize === sz ? 'selected' : '') + '>' + sz + ' / page</option>';
             }).join('') +
           '</select>' +
@@ -1586,7 +1672,8 @@
           '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgPageNext" ' + (_page >= totalPages ? 'disabled' : '') + '>Next ▶</button>' +
         '</div>';
       document.getElementById('mfgPageSizeSel').onchange = function (e) {
-        _pageSize = Number(e.target.value) || 100;
+        var val = Number(e.target.value);
+        _pageSize = isNaN(val) ? 0 : val;
         _page = 1;
         renderResultsTable();
       };
@@ -1655,11 +1742,12 @@
     closeDetailModal();
     var fgRowsHtml = _matrixCols.map(function (c) {
       var cell = mx.cells[c.fgCode];
+      var fgLabel = '<div class="mfg-fg-code">' + esc(c.fgCode) + '</div><div class="mfg-fg-meta">' + esc(c.fgName || '') + '</div>';
       if (!cell) {
-        return '<tr><td class="mfg-fg-code">' + esc(c.fgCode) + '</td><td>' + esc(c.version) + '</td><td>—</td><td class="mfg-num">0</td><td class="mfg-num">0</td><td class="mfg-num">—</td><td><span class="mfg-badge mfg-st-unchanged">NOT IN BOM</span></td></tr>';
+        return '<tr><td class="mfg-sel-fg-cell">' + fgLabel + '</td><td>' + esc(c.version) + '</td><td>—</td><td class="mfg-num">0</td><td class="mfg-num"><strong>0</strong></td><td class="mfg-num">0</td><td><span class="mfg-badge mfg-st-unchanged">NOT IN BOM</span></td></tr>';
       }
-      var diffTxt = cell.uomConflict ? 'UOM!' : (cell.qtyDiff == null ? '—' : ((cell.qtyDiff > 0 ? '+' : '') + fmtQty(cell.qtyDiff)));
-      return '<tr><td class="mfg-fg-code">' + esc(c.fgCode) + '</td><td>' + esc(c.version) + '</td><td>' + esc(cell.uom) + '</td><td class="mfg-num">' + fmtQty(cell.prevQty) + '</td><td class="mfg-num"><strong>' + fmtQty(cell.currQty) + '</strong></td><td class="mfg-num">' + esc(diffTxt) + '</td><td>' + statusBadgeHtml(cell.status) + '</td></tr>';
+      var diffTxt = cell.uomConflict ? 'UOM!' : (cell.qtyDiff == null ? '0' : ((cell.qtyDiff > 0 ? '+' : '') + fmtQty(cell.qtyDiff)));
+      return '<tr><td class="mfg-sel-fg-cell">' + fgLabel + '</td><td>' + esc(c.version) + '</td><td>' + esc(cell.uom) + '</td><td class="mfg-num">' + fmtQty(cell.prevQty) + '</td><td class="mfg-num"><strong>' + fmtQty(cell.currQty) + '</strong></td><td class="mfg-num">' + esc(diffTxt) + '</td><td>' + statusBadgeHtml(cell.status) + '</td></tr>';
     }).join('');
 
     var div = document.createElement('div');
@@ -1668,12 +1756,12 @@
     div.innerHTML =
       '<div class="mfg-modal">' +
         '<div class="mfg-modal-head">' +
-          '<div><div style="font-weight:800;font-size:15px;">Item ' + esc(mx.itemCode) + ' — Side-by-Side FG Matrix Detail</div><div style="font-size:11.5px;color:#cbd5e1;">' + esc(mx.itemName) + ' • ' + esc(mx.uom) + ' • ' + esc(mx.category) + '</div></div>' +
+          '<div><div style="font-weight:800;font-size:15px;">Item ' + esc(mx.itemCode) + ' — Side-by-Side FG Matrix Detail</div><div style="font-size:11.5px;color:#cbd5e1;">' + esc(mx.itemName) + ' • ' + esc(mx.minorCategory || 'GENERAL / OTHERS') + ' • ' + esc(mx.uom) + ' • ' + esc(mx.category) + '</div></div>' +
           '<button type="button" id="mfgModalClose" style="background:rgba(255,255,255,0.16);border:none;color:#fff;width:30px;height:30px;border-radius:7px;cursor:pointer;font-size:16px;">✕</button>' +
         '</div>' +
         '<div class="mfg-modal-body">' +
           '<div><strong>Used in:</strong> ' + mx.fgCount + ' / ' + _matrixCols.length + ' selected FG(s)' + (mx.hasDiffAcrossFgs ? ' &nbsp;<span class="mfg-badge mfg-st-increased">QTY DIFFERS ACROSS FGs</span>' : '') + (mx.hasUomMismatch ? ' &nbsp;<span class="mfg-badge mfg-st-uom">UOM MISMATCH</span>' : '') + '</div>' +
-          '<table class="mfg-sel-table"><thead><tr><th>FG Code</th><th>Version</th><th>UOM</th><th class="mfg-num">Prev Qty</th><th class="mfg-num">Curr Qty</th><th class="mfg-num">Diff</th><th>Status</th></tr></thead><tbody>' + fgRowsHtml + '</tbody></table>' +
+          '<table class="mfg-sel-table"><thead><tr><th>FG Code &amp; Model Name</th><th>Version</th><th>UOM</th><th class="mfg-num">Prev Qty</th><th class="mfg-num">Curr Qty</th><th class="mfg-num">Diff</th><th>Status</th></tr></thead><tbody>' + fgRowsHtml + '</tbody></table>' +
         '</div>' +
       '</div>';
     document.body.appendChild(div);
@@ -1711,6 +1799,7 @@
   function mapRowForExport(r, idx) {
     return {
       'SL': idx + 1,
+      'Minor Category': r.minorCategory || resolveMinorCategory(r.itemCode, r.itemDesc),
       'FG Item Code': r.fgCode,
       'FG Name': r.fgName,
       'Org': r.fgOrg,
@@ -1759,21 +1848,23 @@
     };
 
     if (mode === 'matrix') {
-      // EXACT 3-tier merged-header Excel export matching the screenshot layout!
-      var r1 = ['SL. No.', 'Item Code', 'Item Name', 'UOM', 'Import/Local'];
-      var r2 = ['', '', '', '', ''];
-      var r3 = ['', '', '', '', ''];
+      // EXACT 4-tier merged-header Excel export matching the dashboard layout (with Minor Category, full Model Name & 0 for missing items)
+      var r1 = ['SL. No.', 'Minor Category', 'Item Code', 'Item Name / Description', 'UOM', 'Import/Local'];
+      var r2 = ['', '', '', '', '', ''];
+      var r3 = ['', '', '', '', '', ''];
+      var r4 = ['', '', '', '', '', ''];
       _matrixCols.forEach(function (c) {
         r1.push(c.fgCode);
-        r2.push(c.version || 'Standard');
-        r3.push('Qty');
+        r2.push(c.fgName || c.fgCode);
+        r3.push(c.version || 'Standard');
+        r4.push('Qty');
       });
-      var aoa = [r1, r2, r3];
+      var aoa = [r1, r2, r3, r4];
       _filteredMatrixRows.forEach(function (mx, i) {
-        var rowArr = [i + 1, mx.itemCode, mx.itemName, mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom, mx.category];
+        var rowArr = [i + 1, mx.minorCategory || 'GENERAL / OTHERS', mx.itemCode, mx.itemName, mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom, mx.category];
         _matrixCols.forEach(function (c) {
           var cell = mx.cells[c.fgCode];
-          if (!cell || (cell.currQty <= 1e-12 && !cell.uomConflict)) rowArr.push('');
+          if (!cell || (cell.currQty <= 1e-12 && !cell.uomConflict)) rowArr.push(0);
           else if (cell.uomConflict || mx.hasUomMismatch) rowArr.push(cell.currQty + ' ' + cell.uom);
           else rowArr.push(Number(cell.currQty.toFixed(6)));
         });
@@ -1783,13 +1874,14 @@
         var wbM = XLSX.utils.book_new();
         var wsM = XLSX.utils.aoa_to_sheet(aoa);
         wsM['!merges'] = [
-          { s: { r: 0, c: 0 }, e: { r: 2, c: 0 } },
-          { s: { r: 0, c: 1 }, e: { r: 2, c: 1 } },
-          { s: { r: 0, c: 2 }, e: { r: 2, c: 2 } },
-          { s: { r: 0, c: 3 }, e: { r: 2, c: 3 } },
-          { s: { r: 0, c: 4 }, e: { r: 2, c: 4 } }
+          { s: { r: 0, c: 0 }, e: { r: 3, c: 0 } },
+          { s: { r: 0, c: 1 }, e: { r: 3, c: 1 } },
+          { s: { r: 0, c: 2 }, e: { r: 3, c: 2 } },
+          { s: { r: 0, c: 3 }, e: { r: 3, c: 3 } },
+          { s: { r: 0, c: 4 }, e: { r: 3, c: 4 } },
+          { s: { r: 0, c: 5 }, e: { r: 3, c: 5 } }
         ];
-        wsM['!cols'] = [{ wch: 8 }, { wch: 13 }, { wch: 42 }, { wch: 8 }, { wch: 13 }].concat(_matrixCols.map(function () { return { wch: 15 }; }));
+        wsM['!cols'] = [{ wch: 8 }, { wch: 24 }, { wch: 14 }, { wch: 44 }, { wch: 9 }, { wch: 14 }].concat(_matrixCols.map(function () { return { wch: 28 }; }));
         XLSX.utils.book_append_sheet(wbM, wsM, 'Multi_FG_Matrix');
         XLSX.writeFile(wbM, fname);
       } else {
@@ -1814,6 +1906,7 @@
       var uRows = _filteredUniqueRows.map(function (u, i) {
         return {
           'SL': i + 1,
+          'Minor Category': u.minorCategory || resolveMinorCategory(u.itemCode, u.itemDesc),
           'Item Code': u.itemCode,
           'Item Description': u.itemDesc,
           'Item Category': u.category,

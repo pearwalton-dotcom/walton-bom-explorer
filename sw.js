@@ -1,5 +1,5 @@
 /* Walton BOM Live PWA Service Worker (Strict No-Store Live First) */
-const CACHE_NAME = 'walton-bom-shell-v30';
+const CACHE_NAME = 'walton-bom-shell-v31';
 const SHELL_ASSETS = [
   './manifest.json',
   './icons/icon-192.png'
