@@ -1,5 +1,5 @@
 /* Walton BOM Live PWA Service Worker (Strict No-Store Live First) */
-const CACHE_NAME = 'walton-bom-shell-v31';
+const CACHE_NAME = 'walton-bom-shell-v32';
 const SHELL_ASSETS = [
   './manifest.json',
   './icons/icon-192.png'
@@ -27,10 +27,12 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Live APIs & large data catalogs must always bypass SW cache
+  // Live APIs, version metadata & large data catalogs must always bypass SW cache
   if (
     url.pathname.indexOf('/api/') !== -1 ||
     url.pathname.indexOf('/boms/') !== -1 ||
+    url.pathname.indexOf('version_state.json') !== -1 ||
+    url.pathname.indexOf('system_version.js') !== -1 ||
     url.pathname.indexOf('rm_where_used_data.js') !== -1 ||
     url.pathname.indexOf('active_bom_catalog.js') !== -1 ||
     url.pathname.indexOf('boms_manifest.js') !== -1 ||
