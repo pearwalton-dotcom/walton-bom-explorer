@@ -28,6 +28,8 @@ scratch/
 .vscode/
 boms/.boms_hashes.json
 
+# Local automation DB, encrypted secret vault & staging archives (NEVER upload)
+data/
 # Local Windows server, docs & automation scripts
 wa_listener/
 gsheet_sync_config.json
