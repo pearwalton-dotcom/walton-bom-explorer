@@ -10019,6 +10019,22 @@ body {
   background: transparent;
 }
 
+.exec-dock-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 9580;
+  background: rgba(2, 9, 24, 0.42);
+  backdrop-filter: blur(2px);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+
+.exec-dock-backdrop.dock-backdrop-open {
+  opacity: 1;
+  pointer-events: auto;
+}
+
 .exec-dock-handle {
   position: fixed;
   left: 0;
@@ -10038,10 +10054,59 @@ body {
   justify-content: center;
   gap: 2px;
   cursor: pointer;
-  z-index: 9550;
+  z-index: 9590;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   box-shadow: 4px 0 18px rgba(2, 9, 24, 0.45), 0 0 12px rgba(22, 133, 255, 0.25);
   backdrop-filter: blur(12px);
   transition: opacity 0.2s ease, transform 0.2s ease, width 0.18s ease, background 0.18s ease;
+}
+
+.exec-dock-handle::after {
+  content: '';
+  position: absolute;
+  top: -14px;
+  bottom: -14px;
+  left: 0;
+  right: -18px;
+  background: transparent;
+}
+
+.exec-dock-handle-grip,
+.exec-dock-handle-arrow {
+  pointer-events: none;
+}
+
+@media (max-width: 900px), (hover: none) and (pointer: coarse) {
+  .exec-dock-hotspot {
+    width: 22px;
+  }
+  .exec-dock-handle {
+    width: 28px;
+    height: 88px;
+    border-radius: 0 14px 14px 0;
+    border-width: 1.5px;
+    border-left: none;
+    background: linear-gradient(180deg, rgba(22, 133, 255, 0.94) 0%, rgba(11, 44, 102, 0.96) 100%);
+    color: #ffffff;
+    box-shadow: 6px 0 22px rgba(2, 9, 24, 0.55), 0 0 16px rgba(56, 189, 248, 0.45);
+  }
+  .exec-dock-handle::after {
+    top: -18px;
+    bottom: -18px;
+    right: -22px;
+  }
+  .exec-dock-handle-arrow {
+    font-size: 18px;
+  }
+  .exec-left-sidebar {
+    width: 108px;
+    z-index: 9650;
+  }
+  .exec-left-sidebar .tab-btn.exec-sidebar-item {
+    width: 90px !important;
+    min-height: 58px !important;
+  }
 }
 
 .exec-dock-handle:hover {

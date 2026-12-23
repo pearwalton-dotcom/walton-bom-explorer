@@ -7443,46 +7443,94 @@ document.addEventListener('DOMContentLoaded', () => {
     }
   });
 
-  // Auto-hide Floating Left Dock Controller (hover left edge -> floats over dashboard)
+  // Auto-hide Floating Left Dock Controller (hover on desktop mouse, clean tap/swipe on mobile touch)
   const dock = document.getElementById('execLeftSidebar');
   const hotspot = document.getElementById('execDockHotspot');
   const handle = document.getElementById('execDockHandle');
+  const backdrop = document.getElementById('execDockBackdrop');
   if (dock) {
     let hideTimer = null;
+    const isDesktopHover = () => {
+      try {
+        return window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
+      } catch (e) {
+        return true;
+      }
+    };
+    const isMobileViewport = () => window.innerWidth <= 900 || !isDesktopHover();
+
     const showDock = () => {
       if (hideTimer) {
         clearTimeout(hideTimer);
         hideTimer = null;
       }
       dock.classList.add('dock-open');
-      if (handle) handle.classList.add('dock-hidden');
+      if (handle) {
+        handle.classList.add('dock-hidden');
+        handle.setAttribute('aria-expanded', 'true');
+      }
+      if (backdrop && isMobileViewport()) backdrop.classList.add('dock-backdrop-open');
+    };
+    const hideDockNow = () => {
+      if (hideTimer) {
+        clearTimeout(hideTimer);
+        hideTimer = null;
+      }
+      dock.classList.remove('dock-open');
+      if (handle) {
+        handle.classList.remove('dock-hidden');
+        handle.setAttribute('aria-expanded', 'false');
+      }
+      if (backdrop) backdrop.classList.remove('dock-backdrop-open');
     };
     const scheduleHideDock = (delayMs = 240) => {
       if (hideTimer) clearTimeout(hideTimer);
-      hideTimer = setTimeout(() => {
-        dock.classList.remove('dock-open');
-        if (handle) handle.classList.remove('dock-hidden');
-      }, delayMs);
+      if (delayMs <= 0) {
+        hideDockNow();
+        return;
+      }
+      hideTimer = setTimeout(hideDockNow, delayMs);
     };
 
     if (hotspot) {
-      hotspot.addEventListener('mouseenter', showDock);
-      hotspot.addEventListener('mouseleave', () => scheduleHideDock(260));
+      hotspot.addEventListener('mouseenter', () => { if (isDesktopHover()) showDock(); });
+      hotspot.addEventListener('mouseleave', () => { if (isDesktopHover()) scheduleHideDock(260); });
+      hotspot.addEventListener('click', (e) => {
+        if (!isDesktopHover()) {
+          e.stopPropagation();
+          showDock();
+        }
+      });
     }
     if (handle) {
-      handle.addEventListener('mouseenter', showDock);
-      handle.addEventListener('mouseleave', () => scheduleHideDock(260));
+      handle.addEventListener('mouseenter', () => { if (isDesktopHover()) showDock(); });
+      handle.addEventListener('mouseleave', () => { if (isDesktopHover()) scheduleHideDock(260); });
       handle.addEventListener('click', (e) => {
+        e.preventDefault();
         e.stopPropagation();
-        if (dock.classList.contains('dock-open')) scheduleHideDock(0);
+        if (dock.classList.contains('dock-open')) hideDockNow();
         else showDock();
       });
     }
-    dock.addEventListener('mouseenter', showDock);
-    dock.addEventListener('mouseleave', () => scheduleHideDock(240));
+    if (backdrop) {
+      backdrop.addEventListener('click', (e) => {
+        e.stopPropagation();
+        hideDockNow();
+      });
+    }
+    dock.addEventListener('mouseenter', () => { if (isDesktopHover()) showDock(); });
+    dock.addEventListener('mouseleave', () => { if (isDesktopHover()) scheduleHideDock(240); });
 
-    // Also reveal/auto-hide seamlessly based on cursor edge proximity
+    // Auto-close dock after choosing a tab on mobile/touch so content is immediately visible
+    dock.querySelectorAll('.exec-sidebar-item').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        if (isMobileViewport()) scheduleHideDock(90);
+      });
+    });
+
+    // Edge proximity auto-reveal ONLY on true hover-capable desktop mice (never synthetic touch mousemove!)
     document.addEventListener('mousemove', (e) => {
+      if (!isDesktopHover()) return;
       if (e.clientX <= 16 && e.clientY >= 52) {
         showDock();
       } else if (dock.classList.contains('dock-open') && e.clientX > 125 && !dock.matches(':hover') && !hideTimer) {
@@ -7490,11 +7538,39 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }, { passive: true });
 
-    // Hide gracefully after clicking outside on touch devices
-    document.addEventListener('click', (e) => {
-      if (dock.classList.contains('dock-open') && !dock.contains(e.target) && e.target !== handle) {
-        scheduleHideDock(120);
+    // Mobile touch swipe: swipe right from left edge to open, swipe left on dock to close
+    let touchStartX = null;
+    let touchStartY = null;
+    let touchStartedOpen = false;
+    document.addEventListener('touchstart', (e) => {
+      if (!e.touches || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      touchStartX = t.clientX;
+      touchStartY = t.clientY;
+      touchStartedOpen = dock.classList.contains('dock-open');
+    }, { passive: true });
+    document.addEventListener('touchend', (e) => {
+      if (touchStartX === null || !e.changedTouches || e.changedTouches.length !== 1) return;
+      const t = e.changedTouches[0];
+      const dx = t.clientX - touchStartX;
+      const dy = Math.abs(t.clientY - touchStartY);
+      if (!touchStartedOpen && touchStartX <= 36 && dx > 40 && dy < 70) {
+        showDock();
+      } else if (touchStartedOpen && dx < -40 && dy < 70) {
+        hideDockNow();
       }
+      touchStartX = null;
+      touchStartY = null;
+    }, { passive: true });
+
+    // Hide gracefully after clicking outside (check .contains so inner grip/arrow spans never trigger close!)
+    document.addEventListener('click', (e) => {
+      if (!dock.classList.contains('dock-open')) return;
+      const target = e.target;
+      if (dock.contains(target)) return;
+      if (handle && handle.contains(target)) return;
+      if (hotspot && hotspot.contains(target)) return;
+      hideDockNow();
     });
   }
 });
