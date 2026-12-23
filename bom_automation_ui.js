@@ -437,18 +437,21 @@
         saveBtn.disabled = true;
         if (testBtn) testBtn.disabled = true;
         msg.innerHTML = testConnection
-          ? '<span style="color:#38bdf8;">Encrypting into DPAPI vault &amp; running real Edge EBS login test (may take 30–60s)...</span>'
+          ? '<span style="color:#38bdf8;">Encrypting into DPAPI vault &amp; testing real EBS login (~2–5s)...</span>'
           : '<span style="color:#38bdf8;">Encrypting into DPAPI vault...</span>';
         try {
           const r = await autoApi('/api/automation/password-update', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ userId, password, testConnection }),
-            timeoutMs: testConnection ? 120000 : 30000,
+            timeoutMs: testConnection ? 30000 : 15000,
           });
           document.getElementById('inpAutoEbsPass').value = '';
+          const linksHtml = (Array.isArray(r.discoveredLinks) && r.discoveredLinks.length)
+            ? `<div style="margin-top:6px;font-size:11.5px;color:#334155;"><strong>Discovered links:</strong> ${r.discoveredLinks.slice(0, 8).map(l => `<code>${esc(l.label)}</code>`).join(' · ')}</div>`
+            : '';
           msg.innerHTML = r.ok
-            ? `<span style="color:#4ade80;">✓ Stored securely for ${esc(r.rotationMonth)}.</span>`
+            ? `<span style="color:#4ade80;">✓ Stored securely for ${esc(r.rotationMonth)}.</span> ${esc(r.errorSafe || '')}${linksHtml}`
             : `<span style="color:#f87171;">✗ ${esc(r.errorSafe || r.error || 'Failed')}</span>`;
           await refreshStatus();
           renderActiveTab();
@@ -465,13 +468,13 @@
         const msg = document.getElementById('autoCredMsg');
         testBtn.disabled = true;
         if (saveBtn) saveBtn.disabled = true;
-        msg.innerHTML = '<span style="color:#38bdf8;">Testing real EBS login &amp; report access via Edge (may take 30–60s)...</span>';
+        msg.innerHTML = '<span style="color:#38bdf8;">Testing real EBS login (~2–5s)...</span>';
         try {
           const r = await autoApi('/api/automation/ebs-test', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: '{}',
-            timeoutMs: 120000,
+            timeoutMs: 30000,
           });
           const linksHtml = (Array.isArray(r.discoveredLinks) && r.discoveredLinks.length)
             ? `<div style="margin-top:6px;font-size:11.5px;color:#334155;"><strong>Discovered links:</strong> ${r.discoveredLinks.slice(0, 8).map(l => `<code>${esc(l.label)}</code>`).join(' · ')}</div>`
