@@ -325,6 +325,7 @@ function handleRequest_(body) {
   }
 
   const SS_WA_AUTH_TOKEN_KEY = 'walton_wa_sec_session_token';
+  const LS_WA_AUTH_TOKEN_KEY = 'walton_wa_sec_session_token_v1';
   let _waAuthTokenMem = '';
   let _lastAuthState = null;
   let _lastSecuritySnapshot = null;
@@ -332,16 +333,27 @@ function handleRequest_(body) {
   let _waConnectedAtMs = 0;
   let _waQrExpiresAtMs = 0;
   let _activeSecTab = '';
+  let _waStatusInFlight = false;
 
   function getWaAuthToken() {
     if (_waAuthTokenMem) return _waAuthTokenMem;
-    try { return (sessionStorage.getItem(SS_WA_AUTH_TOKEN_KEY) || '').trim(); } catch (e) { return ''; }
+    try {
+      const fromSession = (sessionStorage.getItem(SS_WA_AUTH_TOKEN_KEY) || '').trim();
+      if (fromSession) return fromSession;
+    } catch (e) {}
+    try {
+      return (localStorage.getItem(LS_WA_AUTH_TOKEN_KEY) || '').trim();
+    } catch (e) { return ''; }
   }
   function setWaAuthToken(tok) {
     _waAuthTokenMem = (tok || '').trim();
     try {
       if (_waAuthTokenMem) sessionStorage.setItem(SS_WA_AUTH_TOKEN_KEY, _waAuthTokenMem);
       else sessionStorage.removeItem(SS_WA_AUTH_TOKEN_KEY);
+    } catch (e) {}
+    try {
+      if (_waAuthTokenMem) localStorage.setItem(LS_WA_AUTH_TOKEN_KEY, _waAuthTokenMem);
+      else localStorage.removeItem(LS_WA_AUTH_TOKEN_KEY);
     } catch (e) {}
   }
 
@@ -735,6 +747,9 @@ function handleRequest_(body) {
               <div id="waAuthFormDrawer" style="display:none; margin-top:9px; padding-top:9px; border-top:1px dashed #a5b4fc;"></div>
             </div>
 
+            <!-- Local Server Offline / Stale Telemetry Notice -->
+            <div id="waServerOfflineNotice" style="display:none; padding:9px 12px; border-radius:9px; background:#fef2f2; border:1.5px solid #fca5a5; color:#991b1b; font-size:11.5px; font-weight:700; margin-bottom:10px; line-height:1.45;"></div>
+
             <!-- View-Only / Active Lock Notice -->
             <div id="waViewOnlyLockNotice" style="display:none; padding:10px 12px; border-radius:9px; background:#f1f5f9; border:1.5px solid #94a3b8; color:#334155; font-size:12px; font-weight:700; margin-bottom:10px; line-height:1.45;"></div>
 
@@ -856,8 +871,8 @@ function handleRequest_(body) {
     document.getElementById('btnLogoutWaService').onclick = () => {
       const sec = _lastSecuritySnapshot || {};
       if (!sec.authenticated) {
-        openWaAuthForm('login');
-        showWaNotificationToast('Authentication Required', 'Sign in as the active connection owner to disconnect.', 'info');
+        openWaAuthForm('login', true);
+        showWaNotificationToast('Sign In Required', 'Enter your Admin password to disconnect this WhatsApp session.', 'info', 7000);
         return;
       }
       if (sec.globalLockActive && !sec.isLockOwner) {
@@ -1042,7 +1057,7 @@ function handleRequest_(body) {
   function adjustModalPollRate(status) {
     if (!_modalIsOpen) return;
     const isBusy = ['starting', 'logged_out', 'qr_ready', 'pairing', 'authenticating', 'loading', 'disconnected'].includes(status);
-    const desired = isBusy ? 500 : 2500;
+    const desired = isBusy ? 1200 : 3500;
     if (_qrPollIntervalMs === desired && _qrPollTimer) return;
     if (_qrPollTimer) clearInterval(_qrPollTimer);
     _qrPollIntervalMs = desired;
@@ -1051,7 +1066,7 @@ function handleRequest_(body) {
 
   function adjustBgPollRate(status) {
     const inTransition = ['starting', 'logged_out', 'qr_ready', 'pairing', 'authenticating', 'loading'].includes(status) || !status;
-    const desired = inTransition ? 1000 : 6000;
+    const desired = inTransition ? 2500 : 10000;
     if (_bgWatchIntervalMs === desired && _bgWatchTimer) return;
     if (_bgWatchTimer) clearInterval(_bgWatchTimer);
     _bgWatchIntervalMs = desired;
@@ -1230,26 +1245,38 @@ function handleRequest_(body) {
     }
   }
 
-  function openWaAuthForm(mode) {
+  function openWaAuthForm(mode, forceOpen) {
     const drawer = document.getElementById('waAuthFormDrawer');
     if (!drawer) return;
     const isSame = drawer.style.display === 'block' && drawer.dataset.mode === mode;
-    if (isSame) { drawer.style.display = 'none'; return; }
+    if (isSame && !forceOpen) { drawer.style.display = 'none'; return; }
     drawer.style.display = 'block';
     drawer.dataset.mode = mode;
 
     if (mode === 'login') {
+      const ownerConn = (_lastSecuritySnapshot && _lastSecuritySnapshot.connection) || {};
+      let suggestedEmail = ownerConn.ownerAdminEmail || '';
+      if (!suggestedEmail) {
+        try {
+          if (window.RBAC && typeof window.RBAC.getCurrentUser === 'function') {
+            const u = window.RBAC.getCurrentUser();
+            if (u && u.email) suggestedEmail = String(u.email).trim();
+          }
+          if (!suggestedEmail) suggestedEmail = localStorage.getItem('walton_user_email') || '';
+        } catch (e) {}
+      }
       drawer.innerHTML = `
         <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
-          <input id="waLoginEmail" type="email" placeholder="Admin email" style="flex:1;min-width:170px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
+          <input id="waLoginEmail" type="email" value="${escHtml(suggestedEmail)}" placeholder="Admin email" style="flex:1;min-width:170px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
           <input id="waLoginPassword" type="password" placeholder="Password" style="flex:1;min-width:130px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
           <input id="waLoginTotp" type="text" maxlength="6" placeholder="MFA (6-digit if enabled)" style="width:140px;padding:6px 8px;border:1px solid #a5b4fc;border-radius:6px;font-size:12px;">
           <button type="button" id="btnSubmitWaLogin" style="padding:6px 12px;background:#4f46e5;color:#fff;border:none;border-radius:6px;font-size:12px;font-weight:700;cursor:pointer;">Sign In</button>
         </div>
+        <div style="font-size:10.5px;color:#475569;margin-top:4px;">Sign in as the active connection owner to disconnect, or as <strong>pearwalton@gmail.com</strong> for Owner Emergency Disconnect.</div>
         <div id="waAuthFormMsg" style="margin-top:6px;font-size:11.5px;"></div>
       `;
-      document.getElementById('btnSubmitWaLogin').onclick = async (ev) => {
-        const btn = ev.currentTarget;
+      const doLogin = async () => {
+        const btn = document.getElementById('btnSubmitWaLogin');
         const email = document.getElementById('waLoginEmail').value.trim();
         const password = document.getElementById('waLoginPassword').value;
         const totpCode = document.getElementById('waLoginTotp').value.trim();
@@ -1276,6 +1303,15 @@ function handleRequest_(body) {
           btn.disabled = false;
         }
       };
+      document.getElementById('btnSubmitWaLogin').onclick = doLogin;
+      ['waLoginEmail', 'waLoginPassword', 'waLoginTotp'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); doLogin(); } });
+      });
+      setTimeout(() => {
+        const pw = document.getElementById(suggestedEmail ? 'waLoginPassword' : 'waLoginEmail');
+        if (pw) pw.focus();
+      }, 40);
     } else {
       const ownerConn = (_lastSecuritySnapshot && _lastSecuritySnapshot.connection) || {};
       const defaultEmail = ownerConn.ownerAdminEmail || 'pearul54636@gmail.com';
@@ -1468,9 +1504,15 @@ function handleRequest_(body) {
     const liveText = document.getElementById('waLiveStatusText');
     const logsBox = document.getElementById('waRecentLogs');
 
+    if (_waStatusInFlight) return;
+    _waStatusInFlight = true;
     try {
       const res = await apiCall('/api/wa-status');
       _waStatusFailCount = 0;
+      const telGridEl = document.getElementById('waTelemetryGrid');
+      if (telGridEl) telGridEl.style.opacity = '1';
+      const offBannerEl = document.getElementById('waServerOfflineNotice');
+      if (offBannerEl) offBannerEl.style.display = 'none';
       const st = res.state || {};
       const sec = res.security || {};
       _lastSecuritySnapshot = sec;
@@ -1587,12 +1629,27 @@ function handleRequest_(body) {
             btnLogout.textContent = '🚪 Disconnect WhatsApp';
             btnLogout.style.opacity = '1';
             btnLogout.style.cursor = 'pointer';
+            btnLogout.style.background = '#fee2e2';
+            btnLogout.style.borderColor = '#ef4444';
+            btnLogout.style.color = '#b91c1c';
             btnLogout.title = 'Stop listener, verify session termination, and release global lock';
+          } else if (!sec.authenticated) {
+            btnLogout.disabled = false;
+            btnLogout.textContent = '🔑 Sign In to Disconnect';
+            btnLogout.style.opacity = '1';
+            btnLogout.style.cursor = 'pointer';
+            btnLogout.style.background = '#eef2ff';
+            btnLogout.style.borderColor = '#6366f1';
+            btnLogout.style.color = '#3730a3';
+            btnLogout.title = 'Sign in with your Admin password to disconnect this WhatsApp session';
           } else {
             btnLogout.disabled = true;
             btnLogout.textContent = '🔒 View Only (Locked)';
             btnLogout.style.opacity = '0.55';
             btnLogout.style.cursor = 'not-allowed';
+            btnLogout.style.background = '#ffffff';
+            btnLogout.style.borderColor = '#cbd5e1';
+            btnLogout.style.color = '#dc2626';
             btnLogout.title = sec.lockMessage || `Locked to ${who}. Only the active connection owner can disconnect.`;
           }
         }
@@ -1737,7 +1794,19 @@ function handleRequest_(body) {
         badge.textContent = '⚠️ Local Server Offline';
         badge.style.background = '#fee2e2';
         badge.style.color = '#b91c1c';
+        const telGridEl = document.getElementById('waTelemetryGrid');
+        if (telGridEl) telGridEl.style.opacity = '0.55';
+        const offBannerEl = document.getElementById('waServerOfflineNotice');
+        if (offBannerEl) {
+          const isRemoteHttps = window.location && window.location.protocol === 'https:' && !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname || '');
+          offBannerEl.style.display = 'block';
+          offBannerEl.innerHTML = isRemoteHttps
+            ? '⚠️ <strong>Local Server Unreachable</strong> (showing last known status below). Since you are on GitHub Pages, make sure <code>start_server.bat</code> is running on this PC and Chrome allows Local Network Access — or open <a href="http://localhost:8080/" target="_blank" style="color:#b91c1c;text-decoration:underline;">http://localhost:8080/</a> directly to disconnect/manage WhatsApp.'
+            : '⚠️ <strong>Local Server Unreachable</strong> (showing last known status below). Please run <code>start_server.bat</code> on this PC, then refresh.';
+        }
       }
+    } finally {
+      _waStatusInFlight = false;
     }
   }
 
