@@ -450,11 +450,13 @@
           const linksHtml = (Array.isArray(r.discoveredLinks) && r.discoveredLinks.length)
             ? `<div style="margin-top:6px;font-size:11.5px;color:#334155;"><strong>Discovered links:</strong> ${r.discoveredLinks.slice(0, 8).map(l => `<code>${esc(l.label)}</code>`).join(' · ')}</div>`
             : '';
-          msg.innerHTML = r.ok
+          const finalMsgHtml = r.ok
             ? `<span style="color:#4ade80;">✓ Stored securely for ${esc(r.rotationMonth)}.</span> ${esc(r.errorSafe || '')}${linksHtml}`
             : `<span style="color:#f87171;">✗ ${esc(r.errorSafe || r.error || 'Failed')}</span>`;
           await refreshStatus();
           renderActiveTab();
+          const refreshedMsg = document.getElementById('autoCredMsg');
+          if (refreshedMsg) refreshedMsg.innerHTML = finalMsgHtml;
         } catch (e) {
           msg.innerHTML = `<span style="color:#f87171;">Error: ${esc(e.message)}</span>`;
         } finally {
