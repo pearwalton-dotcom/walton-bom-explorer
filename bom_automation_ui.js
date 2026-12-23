@@ -14,6 +14,7 @@
   let _lastStatus = null;
   let _lastSettings = null;
   let _isLocalLive = false;
+  let _serverNeedsRestart = false;
 
   function esc(v) {
     return String(v == null ? '' : v)
@@ -54,14 +55,20 @@
     opts.headers = hdrs;
     const bases = getApiBases();
     let lastErr = null;
+    _serverNeedsRestart = false;
     for (const b of bases) {
       try {
         const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
         const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeoutMs || 15000) : null;
         const r = await fetch(b + endpoint, Object.assign({}, opts, { signal: ctrl ? ctrl.signal : undefined }));
         if (timer) clearTimeout(timer);
+        if (r.status === 404 && endpoint.startsWith('/api/automation/')) {
+          _serverNeedsRestart = true;
+          continue;
+        }
         if (r.headers.get('content-type')?.includes('application/json')) {
           _isLocalLive = true;
+          _serverNeedsRestart = false;
           return await r.json();
         }
       } catch (e) {
@@ -69,16 +76,17 @@
       }
     }
     _isLocalLive = false;
-    throw lastErr || new Error('Local automation server unreachable.');
+    throw lastErr || new Error(_serverNeedsRestart ? 'Local server needs restart to load /api/automation/* routes.' : 'Local automation server unreachable.');
   }
 
   function statusPill(val) {
     const s = String(val || 'pending').toLowerCase();
-    if (['success', 'approved for synchronization', 'passed', 'uploaded_verified', 'active', 'up_to_date', 'downloaded', 'configured', 'ready'].some(k => s.includes(k))) {
-      return `<span class="auto-pill auto-pill-green">● ${esc(val)}</span>`;
-    }
-    if (['partial', 'pending_credentials', 'pending_auth', 'pending_rotation', 'warning', 'fallback', 'overdue', 'pending_configuration', 'pending_config'].some(k => s.includes(k))) {
+    // Check fallback/not-live strings BEFORE generic "active" so they don't falsely render green!
+    if (['not live ebs', 'partial', 'pending_credentials', 'pending_auth', 'pending_rotation', 'warning', 'fallback', 'overdue', 'pending_configuration', 'pending_config'].some(k => s.includes(k))) {
       return `<span class="auto-pill auto-pill-amber">● ${esc(val)}</span>`;
+    }
+    if (['success', 'approved for synchronization', 'passed', 'uploaded_verified', 'up_to_date', 'downloaded', 'configured', 'ready'].some(k => s.includes(k)) || s === 'active') {
+      return `<span class="auto-pill auto-pill-green">● ${esc(val)}</span>`;
     }
     if (['failed', 'rejected', 'error', 'critical', 'urgent', 'missing', 'no valid source'].some(k => s.includes(k))) {
       return `<span class="auto-pill auto-pill-red">● ${esc(val)}</span>`;
@@ -172,13 +180,18 @@
     const cats = st.categoryMatrix || [];
 
     const modeBanner = !_isLocalLive
-      ? `<div class="auto-alert-banner auto-alert-warning">⚠️ Showing last synced snapshot (GitHub Pages / offline view). Start <code>start_server.bat</code> on host PC for live controls, credential vault updates, and manual sync runs.</div>`
+      ? `<div class="auto-alert-banner auto-alert-warning"><span class="auto-alert-text">${
+          _serverNeedsRestart
+            ? '🔄 Local server is running an older version without <code>/api/automation/*</code> routes. Restart <code>start_server.bat</code> on this PC, then click Refresh.'
+            : '⚠️ Showing last synced snapshot (GitHub Pages / offline view). Start <code>start_server.bat</code> on host PC for live controls, credential vault updates, and manual sync runs.'
+        }</span><button type="button" class="auto-btn auto-btn-ghost" id="btnAutoBannerRetry">↻ Retry Live</button></div>`
       : '';
     const pwBanner = (pw.message && !pw.rotatedThisMonth && pw.status !== 'disabled')
-      ? `<div class="auto-alert-banner auto-alert-${esc(pw.severity || 'warning')}"><span>🔑 ${esc(pw.message)}</span><button type="button" class="auto-btn auto-btn-warn" id="btnAutoJumpCreds">Update Credentials</button></div>`
+      ? `<div class="auto-alert-banner auto-alert-${esc(pw.severity || 'warning')}"><span class="auto-alert-text">🔑 ${esc(pw.message)}</span><button type="button" class="auto-btn auto-btn-warn" id="btnAutoJumpCreds">Update Credentials</button></div>`
       : '';
+    const fbIsRepoInfo = (ebs.integrationMethod || 'disabled') === 'disabled' && String(src.label || '').toLowerCase().includes('local active bom repo');
     const fbBanner = (src.priority && src.priority >= 2 && src.fallbackReason)
-      ? `<div class="auto-alert-banner auto-alert-warning">⚠️ Data Source Notice (Priority ${esc(src.priority)} — ${esc(src.label)}): ${esc(src.fallbackReason)}</div>`
+      ? `<div class="auto-alert-banner ${fbIsRepoInfo ? 'auto-alert-info' : 'auto-alert-warning'}"><span class="auto-alert-text">${fbIsRepoInfo ? 'ℹ️' : '⚠️'} Active Source (Priority ${esc(src.priority)} — <strong>${esc(src.label)}</strong>): ${esc(src.fallbackReason)}</span></div>`
       : '';
 
     body.innerHTML = `
@@ -280,6 +293,8 @@
         renderActiveTab();
       };
     }
+    const retryBannerBtn = document.getElementById('btnAutoBannerRetry');
+    if (retryBannerBtn) retryBannerBtn.onclick = async () => { await refreshStatus(); renderOverview(body); };
     const refBtn = document.getElementById('btnAutoRefresh');
     if (refBtn) refBtn.onclick = async () => { await refreshStatus(); renderOverview(body); };
 
