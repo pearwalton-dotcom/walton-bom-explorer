@@ -1,0 +1,629 @@
+/**
+ * Walton Enterprise BOM Automation, EBS Integration, Drive Archive & Data Source Manager UI
+ * File: bom_automation_ui.js
+ *
+ * Strictly zero mock data:
+ *   - Reads live backend status from /api/automation/status (local server).
+ *   - Falls back to sanitized window.BOM_AUTOMATION_SNAPSHOT on static hosts (GitHub Pages).
+ *   - Never stores or exposes passwords in frontend code or localStorage.
+ */
+(function (window) {
+  'use strict';
+
+  let _activeTab = 'overview';
+  let _lastStatus = null;
+  let _lastSettings = null;
+  let _isLocalLive = false;
+
+  function esc(v) {
+    return String(v == null ? '' : v)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function getApiBases() {
+    const loc = window.location || {};
+    const bases = [];
+    if ((loc.protocol === 'http:' || loc.protocol === 'https:') && (loc.port === '8080' || loc.port === '8081')) {
+      bases.push('');
+    }
+    bases.push('http://127.0.0.1:8080');
+    bases.push('http://localhost:8080');
+    return [...new Set(bases)];
+  }
+
+  function getCurrentUserEmail() {
+    try {
+      if (window.RBAC && typeof window.RBAC.getCurrentUser === 'function') {
+        const u = window.RBAC.getCurrentUser();
+        if (u && u.email) return String(u.email).trim();
+      }
+      return localStorage.getItem('walton_user_email') || '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  async function autoApi(endpoint, options) {
+    const opts = Object.assign({ cache: 'no-store' }, options || {});
+    const hdrs = Object.assign({}, opts.headers || {});
+    const email = getCurrentUserEmail();
+    if (email && !hdrs['X-User-Email']) hdrs['X-User-Email'] = email;
+    opts.headers = hdrs;
+    const bases = getApiBases();
+    let lastErr = null;
+    for (const b of bases) {
+      try {
+        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeoutMs || 15000) : null;
+        const r = await fetch(b + endpoint, Object.assign({}, opts, { signal: ctrl ? ctrl.signal : undefined }));
+        if (timer) clearTimeout(timer);
+        if (r.headers.get('content-type')?.includes('application/json')) {
+          _isLocalLive = true;
+          return await r.json();
+        }
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    _isLocalLive = false;
+    throw lastErr || new Error('Local automation server unreachable.');
+  }
+
+  function statusPill(val) {
+    const s = String(val || 'pending').toLowerCase();
+    if (['success', 'approved for synchronization', 'passed', 'uploaded_verified', 'active', 'up_to_date', 'downloaded', 'configured', 'ready'].some(k => s.includes(k))) {
+      return `<span class="auto-pill auto-pill-green">● ${esc(val)}</span>`;
+    }
+    if (['partial', 'pending_credentials', 'pending_auth', 'pending_rotation', 'warning', 'fallback', 'overdue', 'pending_configuration', 'pending_config'].some(k => s.includes(k))) {
+      return `<span class="auto-pill auto-pill-amber">● ${esc(val)}</span>`;
+    }
+    if (['failed', 'rejected', 'error', 'critical', 'urgent', 'missing', 'no valid source'].some(k => s.includes(k))) {
+      return `<span class="auto-pill auto-pill-red">● ${esc(val)}</span>`;
+    }
+    if (['disabled', 'not_configured', 'untested', 'unavailable'].some(k => s.includes(k))) {
+      return `<span class="auto-pill auto-pill-gray">● ${esc(val)}</span>`;
+    }
+    return `<span class="auto-pill auto-pill-blue">● ${esc(val)}</span>`;
+  }
+
+  function ensureModal() {
+    let overlay = document.getElementById('bomAutomationModal');
+    if (overlay) return overlay;
+    overlay = document.createElement('div');
+    overlay.id = 'bomAutomationModal';
+    overlay.className = 'auto-modal-overlay';
+    overlay.innerHTML = `
+      <div class="auto-modal-card" role="dialog" aria-label="Enterprise BOM Automation Control Center">
+        <div class="auto-modal-head">
+          <div>
+            <div class="auto-modal-title"><span>⚙️</span> Enterprise BOM Automation &amp; Sync Control Center</div>
+            <div class="auto-modal-sub" id="autoHeaderSub">Oracle EBS • Google Drive Rolling Archive • Data Source Manager • Password Rotation (Asia/Dhaka)</div>
+          </div>
+          <button type="button" class="auto-close-btn" id="btnCloseAutoModal" aria-label="Close">✕</button>
+        </div>
+        <div class="auto-tabs" id="autoModalTabs">
+          <button type="button" class="auto-tab-btn active" data-tab="overview">📊 Monitoring Dashboard</button>
+          <button type="button" class="auto-tab-btn" data-tab="history">📜 Sync History</button>
+          <button type="button" class="auto-tab-btn" data-tab="credentials">🔐 Password Rotation &amp; EBS Auth</button>
+          <button type="button" class="auto-tab-btn" data-tab="settings">🛠️ Admin Settings</button>
+          <button type="button" class="auto-tab-btn" data-tab="audit">🛡️ Audit Log</button>
+        </div>
+        <div class="auto-modal-body" id="autoModalBody"></div>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
+    document.getElementById('btnCloseAutoModal').onclick = closeModal;
+    overlay.querySelectorAll('.auto-tab-btn').forEach(btn => {
+      btn.onclick = () => {
+        _activeTab = btn.dataset.tab;
+        overlay.querySelectorAll('.auto-tab-btn').forEach(b => b.classList.toggle('active', b === btn));
+        renderActiveTab();
+      };
+    });
+    return overlay;
+  }
+
+  function closeModal() {
+    const el = document.getElementById('bomAutomationModal');
+    if (el) el.classList.remove('open');
+  }
+
+  async function refreshStatus() {
+    try {
+      const res = await autoApi('/api/automation/status');
+      if (res && res.ok) {
+        _lastStatus = res;
+        updateHeaderButton(res);
+        return res;
+      }
+    } catch (e) {
+      _isLocalLive = false;
+    }
+    if (window.BOM_AUTOMATION_SNAPSHOT) {
+      _lastStatus = Object.assign({ ok: true, snapshotFallback: true }, window.BOM_AUTOMATION_SNAPSHOT);
+      updateHeaderButton(_lastStatus);
+    }
+    return _lastStatus;
+  }
+
+  function updateHeaderButton(st) {
+    const btn = document.getElementById('btnHeaderAutomationCenter');
+    if (!btn || !st) return;
+    const pw = st.passwordRotation || {};
+    const badge = (pw.status === 'pending_rotation' || pw.status === 'overdue') && !pw.rotatedThisMonth ? ' • 🔑' : '';
+    btn.innerHTML = `<span>⚙️</span> <span class="gdrive-btn-text">Sync Monitor${badge}</span>`;
+    const srcLbl = (st.activeSource && st.activeSource.label) || 'No Valid Source';
+    btn.title = `Active Source: ${srcLbl}${_isLocalLive ? ' (Live Server)' : ' (Snapshot View)'}`;
+  }
+
+  function renderOverview(body) {
+    const st = _lastStatus || {};
+    const src = st.activeSource || {};
+    const ebs = st.ebsCapabilities || st.ebs || {};
+    const gd = st.googleDriveStatus || st.googleDrive || {};
+    const pw = st.passwordRotation || {};
+    const arch = st.archiveStats || {};
+    const mLatest = st.monthlyLatest || null;
+    const dLatest = st.dailyLatest || null;
+    const cats = st.categoryMatrix || [];
+
+    const modeBanner = !_isLocalLive
+      ? `<div class="auto-alert-banner auto-alert-warning">⚠️ Showing last synced snapshot (GitHub Pages / offline view). Start <code>start_server.bat</code> on host PC for live controls, credential vault updates, and manual sync runs.</div>`
+      : '';
+    const pwBanner = (pw.message && !pw.rotatedThisMonth && pw.status !== 'disabled')
+      ? `<div class="auto-alert-banner auto-alert-${esc(pw.severity || 'warning')}"><span>🔑 ${esc(pw.message)}</span><button type="button" class="auto-btn auto-btn-warn" id="btnAutoJumpCreds">Update Credentials</button></div>`
+      : '';
+    const fbBanner = (src.priority && src.priority >= 2 && src.fallbackReason)
+      ? `<div class="auto-alert-banner auto-alert-warning">⚠️ Data Source Notice (Priority ${esc(src.priority)} — ${esc(src.label)}): ${esc(src.fallbackReason)}</div>`
+      : '';
+
+    body.innerHTML = `
+      ${modeBanner}
+      ${pwBanner}
+      ${fbBanner}
+      <div class="auto-kpi-grid">
+        <div class="auto-kpi-card">
+          <div class="auto-kpi-label">EBS Connection</div>
+          <div class="auto-kpi-value">${statusPill(ebs.readyForLiveRetrieval ? 'ready' : (ebs.integrationMethod || 'disabled'))}</div>
+          <div class="auto-kpi-sub">${esc((ebs.blockers && ebs.blockers[0]) || 'Authorized adapter ready')}</div>
+        </div>
+        <div class="auto-kpi-card">
+          <div class="auto-kpi-label">Monthly BOM Status</div>
+          <div class="auto-kpi-value">${statusPill(mLatest ? mLatest.status : 'not_run_yet')}</div>
+          <div class="auto-kpi-sub">${mLatest ? esc(`${mLatest.reporting_month || mLatest.reportingMonth || ''} • ${mLatest.run_id || mLatest.runId || ''}`) : 'Scheduled 1st of month (Asia/Dhaka)'}</div>
+        </div>
+        <div class="auto-kpi-card">
+          <div class="auto-kpi-label">Daily Sync Status</div>
+          <div class="auto-kpi-value">${statusPill(dLatest ? dLatest.status : 'not_run_yet')}</div>
+          <div class="auto-kpi-sub">${dLatest ? esc(`${dLatest.run_id || dLatest.runId || ''} • ${(dLatest.started_at || dLatest.startedAt || '').slice(0, 16)}`) : 'No daily run recorded yet'}</div>
+        </div>
+        <div class="auto-kpi-card">
+          <div class="auto-kpi-label">Google Drive Write Auth</div>
+          <div class="auto-kpi-value">${statusPill(gd.writeAuthConfigured ? 'configured' : 'pending_credentials')}</div>
+          <div class="auto-kpi-sub">${gd.writeAuthConfigured ? 'OAuth/Service Account active' : 'Staged locally until OAuth/SA configured'}</div>
+        </div>
+        <div class="auto-kpi-card">
+          <div class="auto-kpi-label">Active Data Source</div>
+          <div class="auto-kpi-value">${statusPill(src.label || 'No Valid Source')}</div>
+          <div class="auto-kpi-sub">Priority ${esc(src.priority || 4)} • ${esc(src.reportingMonth || '—')}</div>
+        </div>
+        <div class="auto-kpi-card">
+          <div class="auto-kpi-label">Last Successful / Active Sync</div>
+          <div class="auto-kpi-value">${esc(src.sourceSyncedAt ? String(src.sourceSyncedAt).slice(0, 19).replace('T', ' ') : '—')}</div>
+          <div class="auto-kpi-sub">Run ID: ${esc(src.activeRunId || '—')}</div>
+        </div>
+        <div class="auto-kpi-card">
+          <div class="auto-kpi-label">Password Rotation</div>
+          <div class="auto-kpi-value">${statusPill(pw.status || 'pending_rotation')}</div>
+          <div class="auto-kpi-sub">${esc(pw.currentMonth || '')} • Window Day ${esc(pw.windowStartDay || 1)}–${esc(pw.windowEndDay || 5)}</div>
+        </div>
+        <div class="auto-kpi-card">
+          <div class="auto-kpi-label">Daily Archive Storage</div>
+          <div class="auto-kpi-value">${esc(`${arch.dailySnapshotsActive || 0} / ${arch.dailyRetentionLimit || 3} snapshots`)}</div>
+          <div class="auto-kpi-sub">Monthly masters protected: ${esc(arch.monthlyMastersActive || 0)}</div>
+        </div>
+      </div>
+
+      <div class="auto-panel">
+        <div class="auto-panel-title">
+          <span>Category-wise Pipeline Status (RAC / CAC / Chiller)</span>
+          <div class="auto-row">
+            <button type="button" class="auto-btn auto-btn-success" id="btnAutoValidateRepo" ${!_isLocalLive ? 'disabled' : ''}>✅ Validate Current Active BOMs</button>
+            <button type="button" class="auto-btn auto-btn-primary" id="btnAutoRunDaily" ${!_isLocalLive ? 'disabled' : ''}>▶ Run Daily Sync</button>
+            <button type="button" class="auto-btn auto-btn-warn" id="btnAutoRunMonthly" ${!_isLocalLive ? 'disabled' : ''}>📅 Run Monthly Sync</button>
+            <button type="button" class="auto-btn auto-btn-ghost" id="btnAutoRefresh">↻ Refresh</button>
+          </div>
+        </div>
+        <div id="autoActionMsg" style="font-size:12px; margin-bottom:8px;"></div>
+        <div class="auto-table-wrap">
+          <table class="auto-table">
+            <thead>
+              <tr>
+                <th>Category</th>
+                <th>EBS Retrieval</th>
+                <th>Validation</th>
+                <th>Record Count</th>
+                <th>Drive Upload</th>
+                <th>Active Dataset</th>
+                <th>SHA-256</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${cats.length === 0 ? '<tr><td colspan="8">No category runs recorded yet. Click "Validate Current Active BOMs" to run real validation on All Active BOM files.</td></tr>' : cats.map(c => `
+                <tr>
+                  <td><strong>${esc(c.category)}</strong></td>
+                  <td>${statusPill(c.ebsStatus)}</td>
+                  <td>${statusPill(c.validationStatus)}</td>
+                  <td>${Number(c.recordCount || 0).toLocaleString()}</td>
+                  <td>${statusPill(c.driveStatus)}</td>
+                  <td>${statusPill(c.activeDataset)}</td>
+                  <td><code>${esc(c.sha256 || '—')}</code></td>
+                  <td style="white-space:normal; max-width:260px;">${esc(c.errorSafe || '—')}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+
+    const jumpBtn = document.getElementById('btnAutoJumpCreds');
+    if (jumpBtn) {
+      jumpBtn.onclick = () => {
+        _activeTab = 'credentials';
+        document.querySelectorAll('#autoModalTabs .auto-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === 'credentials'));
+        renderActiveTab();
+      };
+    }
+    const refBtn = document.getElementById('btnAutoRefresh');
+    if (refBtn) refBtn.onclick = async () => { await refreshStatus(); renderOverview(body); };
+
+    const bindAction = (id, endpoint, payload, label) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.onclick = async () => {
+        const msg = document.getElementById('autoActionMsg');
+        el.disabled = true;
+        if (msg) msg.innerHTML = `<span style="color:#38bdf8;">⏳ Running ${esc(label)}...</span>`;
+        try {
+          const r = await autoApi(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload || {}),
+            timeoutMs: 120000,
+          });
+          await refreshStatus();
+          renderOverview(body);
+          const msg2 = document.getElementById('autoActionMsg');
+          if (msg2) {
+            msg2.innerHTML = `<strong>${esc(label)}</strong> → ${statusPill(r.status || (r.ok ? 'success' : 'failed'))} ${esc(r.runId ? `(Run: ${r.runId})` : '')} ${esc(r.message || (r.errors && r.errors.join(' | ')) || r.error || '')}`;
+          }
+        } catch (e) {
+          if (msg) msg.innerHTML = `<span style="color:#f87171;">Error: ${esc(e.message)}</span>`;
+        } finally {
+          el.disabled = false;
+        }
+      };
+    };
+    bindAction('btnAutoValidateRepo', '/api/automation/validate-repo', { snapshotType: 'daily_archive' }, 'Validate Active BOMs');
+    bindAction('btnAutoRunDaily', '/api/automation/run-daily', {}, 'Daily Sync');
+    bindAction('btnAutoRunMonthly', '/api/automation/run-monthly', {}, 'Monthly Sync');
+  }
+
+  function renderHistory(body) {
+    const runs = (_lastStatus && _lastStatus.recentRuns) || [];
+    body.innerHTML = `
+      <div class="auto-panel">
+        <div class="auto-panel-title">
+          <span>Synchronization Run History</span>
+          <div class="auto-row">
+            <input type="text" id="autoHistRunId" placeholder="Filter Run ID..." style="padding:5px 8px;border-radius:7px;border:1px solid #64748b;background:transparent;color:inherit;font-size:11.5px;">
+            <select id="autoHistCat" style="padding:5px 8px;border-radius:7px;border:1px solid #64748b;background:#0f172a;color:#f8fafc;font-size:11.5px;">
+              <option value="">All Categories</option><option value="RAC">RAC</option><option value="CAC">CAC</option><option value="Chiller">Chiller</option>
+            </select>
+            <select id="autoHistStatus" style="padding:5px 8px;border-radius:7px;border:1px solid #64748b;background:#0f172a;color:#f8fafc;font-size:11.5px;">
+              <option value="">All Status</option><option value="success">success</option><option value="partial">partial</option><option value="pending_auth">pending_auth</option><option value="pending_config">pending_config</option><option value="failed">failed</option>
+            </select>
+            <button type="button" class="auto-btn auto-btn-primary" id="btnAutoHistFilter" ${!_isLocalLive ? 'disabled' : ''}>Filter</button>
+          </div>
+        </div>
+        <div class="auto-table-wrap">
+          <table class="auto-table">
+            <thead><tr><th>Run ID</th><th>Started (Asia/Dhaka)</th><th>Type</th><th>Month</th><th>Source</th><th>DL / Val / Up</th><th>Status</th><th>Active After</th><th>Details</th></tr></thead>
+            <tbody id="autoHistTbody">
+              ${runs.length === 0 ? '<tr><td colspan="9">No synchronization runs recorded yet.</td></tr>' : runs.map(r => `
+                <tr>
+                  <td><code>${esc(r.runId)}</code></td>
+                  <td>${esc(String(r.startedAt || '').slice(0, 19).replace('T', ' '))}</td>
+                  <td>${esc(r.runType)}</td>
+                  <td>${esc(r.reportingMonth)}</td>
+                  <td>${esc(r.sourceUsed)}</td>
+                  <td>${esc(`${r.filesDownloaded} / ${r.filesValidated} / ${r.filesUploaded}`)}</td>
+                  <td>${statusPill(r.status)}</td>
+                  <td>${esc(r.activeSourceAfter || '—')}</td>
+                  <td style="white-space:normal;max-width:260px;">${esc(r.errorSafe || '—')}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+    const fb = document.getElementById('btnAutoHistFilter');
+    if (fb) {
+      fb.onclick = async () => {
+        const qs = new URLSearchParams();
+        const rid = document.getElementById('autoHistRunId').value.trim();
+        const cat = document.getElementById('autoHistCat').value;
+        const stv = document.getElementById('autoHistStatus').value;
+        if (rid) qs.set('runId', rid);
+        if (cat) qs.set('category', cat);
+        if (stv) qs.set('status', stv);
+        const r = await autoApi('/api/automation/status?' + qs.toString());
+        if (r && r.ok) { _lastStatus = r; renderHistory(body); }
+      };
+    }
+  }
+
+  function renderCredentials(body) {
+    const pw = (_lastStatus && _lastStatus.passwordRotation) || {};
+    const meta = pw.credentialsMeta || {};
+    body.innerHTML = `
+      <div class="auto-alert-banner auto-alert-${esc(pw.severity || 'info')}">
+        <span>${esc(pw.message || 'Monthly EBS password rotation policy: 1st to 5th of every month (Asia/Dhaka).')}</span>
+      </div>
+      <div class="auto-panel">
+        <div class="auto-panel-title"><span>Admin-Only Secure EBS Credential Management (Windows DPAPI Vault)</span></div>
+        <div style="font-size:11.5px; color:#94a3b8; margin-bottom:10px;">
+          Passwords are <strong>never</strong> stored in plaintext, browser localStorage, frontend JS, or Google Drive. Stored strictly encrypted via server-side DPAPI vault / environment variables.
+        </div>
+        <div class="auto-form-grid" style="margin-bottom:12px;">
+          <div class="auto-kpi-card"><div class="auto-kpi-label">Configured User ID</div><div class="auto-kpi-value">${esc(meta.userId || '(Not set)')}</div></div>
+          <div class="auto-kpi-card"><div class="auto-kpi-label">Vault Password</div><div class="auto-kpi-value">${statusPill(meta.passwordConfigured ? `configured (${meta.passwordSource})` : 'not_configured')}</div></div>
+          <div class="auto-kpi-card"><div class="auto-kpi-label">Last Rotated</div><div class="auto-kpi-value">${esc(meta.rotatedAt ? String(meta.rotatedAt).slice(0, 19).replace('T', ' ') : '—')}</div></div>
+          <div class="auto-kpi-card"><div class="auto-kpi-label">Last Connection Test</div><div class="auto-kpi-value">${statusPill(meta.lastTestStatus || 'untested')}</div></div>
+        </div>
+        <div class="auto-form-grid">
+          <label class="auto-field">EBS User ID <input type="text" id="inpAutoEbsUser" value="${esc(meta.userId || '')}" placeholder="Authorized EBS User ID" ${!_isLocalLive ? 'disabled' : ''}></label>
+          <label class="auto-field">New EBS Password (masked) <input type="password" id="inpAutoEbsPass" autocomplete="new-password" placeholder="Enter new monthly password" ${!_isLocalLive ? 'disabled' : ''}></label>
+        </div>
+        <div class="auto-row" style="margin-top:12px;">
+          <label style="font-size:11.5px; display:inline-flex; gap:6px; align-items:center;"><input type="checkbox" id="chkAutoValidateOnSave"> Test EBS endpoint before activating</label>
+          <button type="button" class="auto-btn auto-btn-success" id="btnAutoSaveCreds" ${!_isLocalLive ? 'disabled' : ''}>🔐 Save to Vault</button>
+          <button type="button" class="auto-btn auto-btn-primary" id="btnAutoTestConn" ${!_isLocalLive ? 'disabled' : ''}>🔌 Test Connection &amp; Report Access</button>
+        </div>
+        <div id="autoCredMsg" style="margin-top:10px; font-size:12px;"></div>
+      </div>
+    `;
+    const saveBtn = document.getElementById('btnAutoSaveCreds');
+    if (saveBtn) {
+      saveBtn.onclick = async () => {
+        const msg = document.getElementById('autoCredMsg');
+        const userId = document.getElementById('inpAutoEbsUser').value.trim();
+        const password = document.getElementById('inpAutoEbsPass').value;
+        const testConnection = document.getElementById('chkAutoValidateOnSave').checked;
+        if (!userId || !password) { msg.innerHTML = '<span style="color:#f87171;">User ID and new password are required.</span>'; return; }
+        msg.innerHTML = '<span style="color:#38bdf8;">Encrypting into DPAPI vault...</span>';
+        try {
+          const r = await autoApi('/api/automation/password-update', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ userId, password, testConnection }),
+          });
+          document.getElementById('inpAutoEbsPass').value = '';
+          msg.innerHTML = r.ok ? `<span style="color:#4ade80;">✓ Stored securely for ${esc(r.rotationMonth)}.</span>` : `<span style="color:#f87171;">✗ ${esc(r.errorSafe || r.error || 'Failed')}</span>`;
+          await refreshStatus();
+        } catch (e) {
+          msg.innerHTML = `<span style="color:#f87171;">Error: ${esc(e.message)}</span>`;
+        }
+      };
+    }
+    const testBtn = document.getElementById('btnAutoTestConn');
+    if (testBtn) {
+      testBtn.onclick = async () => {
+        const msg = document.getElementById('autoCredMsg');
+        msg.innerHTML = '<span style="color:#38bdf8;">Testing EBS endpoint...</span>';
+        try {
+          const r = await autoApi('/api/automation/ebs-test', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: '{}',
+          });
+          msg.innerHTML = `${statusPill(r.status || (r.ok ? 'passed' : 'failed'))} ${esc(r.errorSafe || 'Connection verified.')}`;
+          await refreshStatus();
+        } catch (e) {
+          msg.innerHTML = `<span style="color:#f87171;">Error: ${esc(e.message)}</span>`;
+        }
+      };
+    }
+  }
+
+  async function renderSettings(body) {
+    if (!_isLocalLive) {
+      body.innerHTML = '<div class="auto-alert-banner auto-alert-warning">⚠️ Admin Settings can only be edited when connected to the local host server (<code>start_server.bat</code>).</div>';
+      return;
+    }
+    if (!_lastSettings) {
+      try {
+        const r = await autoApi('/api/automation/settings');
+        if (r && r.ok) _lastSettings = r.settings;
+      } catch (e) {
+        body.innerHTML = `<div class="auto-alert-banner auto-alert-critical">Unable to load Admin Settings: ${esc(e.message)}</div>`;
+        return;
+      }
+    }
+    const s = _lastSettings || {};
+    const ebs = s.ebs || {};
+    const orgs = ebs.orgMappings || {};
+    const ms = s.monthlyScheduler || {};
+    const ds = s.dailyScheduler || {};
+    const ret = s.retention || {};
+
+    body.innerHTML = `
+      <div class="auto-panel">
+        <div class="auto-panel-title"><span>EBS Integration &amp; Inventory Organization Mappings</span></div>
+        <div class="auto-form-grid">
+          <label class="auto-field">Integration Method
+            <select id="setEbsMethod">
+              <option value="disabled" ${ebs.integrationMethod === 'disabled' ? 'selected' : ''}>disabled (Local / Drive only)</option>
+              <option value="scheduled_export" ${ebs.integrationMethod === 'scheduled_export' ? 'selected' : ''}>scheduled_export (IT Drop Folder)</option>
+              <option value="api" ${ebs.integrationMethod === 'api' ? 'selected' : ''}>api (Approved Oracle EBS API)</option>
+              <option value="rpa_authorized" ${ebs.integrationMethod === 'rpa_authorized' ? 'selected' : ''}>rpa_authorized (IT-Approved RPA)</option>
+            </select>
+          </label>
+          <label class="auto-field">EBS Endpoint URL <input id="setEbsUrl" value="${esc(ebs.endpointUrl || '')}" placeholder="https://erpservice.waltonbd.com/..."></label>
+          <label class="auto-field">Scheduled Export Drop Folder <input id="setEbsDrop" value="${esc(ebs.scheduledExportDropDir || '')}" placeholder="e.g. D:\\EBS_Exports"></label>
+          <label class="auto-field">RAC Org ID <input id="setOrgRac" value="${esc((orgs.RAC && orgs.RAC.orgId) || '')}" placeholder="Verified RAC Org ID"></label>
+          <label class="auto-field">CAC Org ID <input id="setOrgCac" value="${esc((orgs.CAC && orgs.CAC.orgId) || '')}" placeholder="Verified CAC Org ID"></label>
+          <label class="auto-field">Chiller Org ID <input id="setOrgChiller" value="${esc((orgs.Chiller && orgs.Chiller.orgId) || '')}" placeholder="Verified Chiller Org ID"></label>
+        </div>
+        <div class="auto-row" style="margin-top:10px;"><button type="button" class="auto-btn auto-btn-primary" id="btnSaveEbsSet">Save EBS Settings</button><span id="msgSaveEbsSet" style="font-size:12px;"></span></div>
+      </div>
+
+      <div class="auto-panel">
+        <div class="auto-panel-title"><span>Schedulers &amp; 3-Day Rolling Retention Policy (Asia/Dhaka)</span></div>
+        <div class="auto-form-grid">
+          <label class="auto-field">Monthly Enabled <select id="setMonEn"><option value="false" ${!ms.enabled ? 'selected' : ''}>Disabled</option><option value="true" ${ms.enabled ? 'selected' : ''}>Enabled</option></select></label>
+          <label class="auto-field">Monthly Day / Time <input id="setMonTime" value="${esc(ms.timeHHMM || '06:00')}" placeholder="HH:MM"></label>
+          <label class="auto-field">Daily Enabled <select id="setDayEn"><option value="false" ${!ds.enabled ? 'selected' : ''}>Disabled</option><option value="true" ${ds.enabled ? 'selected' : ''}>Enabled</option></select></label>
+          <label class="auto-field">Daily Time (HH:MM) <input id="setDayTime" value="${esc(ds.timeHHMM || '07:00')}" placeholder="HH:MM"></label>
+          <label class="auto-field">Daily Archive Retention (runs) <input type="number" min="1" max="30" id="setRetDays" value="${esc(ret.dailySuccessfulRuns || 3)}"></label>
+        </div>
+        <div class="auto-row" style="margin-top:10px;"><button type="button" class="auto-btn auto-btn-success" id="btnSaveSchedSet">Save Scheduler &amp; Retention</button><span id="msgSaveSchedSet" style="font-size:12px;"></span></div>
+      </div>
+    `;
+
+    document.getElementById('btnSaveEbsSet').onclick = async () => {
+      const m = document.getElementById('msgSaveEbsSet');
+      const r = await autoApi('/api/automation/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          section: 'ebs',
+          patch: {
+            integrationMethod: document.getElementById('setEbsMethod').value,
+            endpointUrl: document.getElementById('setEbsUrl').value.trim(),
+            scheduledExportDropDir: document.getElementById('setEbsDrop').value.trim(),
+            orgMappings: {
+              RAC: { orgId: document.getElementById('setOrgRac').value.trim() },
+              CAC: { orgId: document.getElementById('setOrgCac').value.trim() },
+              Chiller: { orgId: document.getElementById('setOrgChiller').value.trim() },
+            },
+          },
+        }),
+      });
+      m.innerHTML = r.ok ? '<span style="color:#4ade80;">✓ Saved</span>' : `<span style="color:#f87171;">${esc(r.error)}</span>`;
+      _lastSettings = null;
+      await refreshStatus();
+    };
+
+    document.getElementById('btnSaveSchedSet').onclick = async () => {
+      const m = document.getElementById('msgSaveSchedSet');
+      await autoApi('/api/automation/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ section: 'monthlyScheduler', patch: { enabled: document.getElementById('setMonEn').value === 'true', timeHHMM: document.getElementById('setMonTime').value.trim() } }),
+      });
+      await autoApi('/api/automation/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ section: 'dailyScheduler', patch: { enabled: document.getElementById('setDayEn').value === 'true', timeHHMM: document.getElementById('setDayTime').value.trim() } }),
+      });
+      const r = await autoApi('/api/automation/settings', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ section: 'retention', patch: { dailySuccessfulRuns: parseInt(document.getElementById('setRetDays').value, 10) || 3 } }),
+      });
+      m.innerHTML = r.ok ? '<span style="color:#4ade80;">✓ Saved</span>' : `<span style="color:#f87171;">${esc(r.error)}</span>`;
+      _lastSettings = null;
+      await refreshStatus();
+    };
+  }
+
+  async function renderAudit(body) {
+    if (!_isLocalLive) {
+      body.innerHTML = '<div class="auto-alert-banner auto-alert-warning">⚠️ Audit logs require live connection to local host server (Admin only).</div>';
+      return;
+    }
+    body.innerHTML = '<div class="auto-panel">Loading audit logs...</div>';
+    try {
+      const r = await autoApi('/api/automation/audit-logs?limit=80');
+      const logs = (r && r.logs) || [];
+      body.innerHTML = `
+        <div class="auto-panel">
+          <div class="auto-panel-title"><span>Append-Only Security &amp; Synchronization Audit Log (Secrets Redacted)</span></div>
+          <div class="auto-table-wrap">
+            <table class="auto-table">
+              <thead><tr><th>Timestamp</th><th>Action</th><th>Outcome</th><th>Actor</th><th>Run ID</th><th>Details</th></tr></thead>
+              <tbody>
+                ${logs.length === 0 ? '<tr><td colspan="6">No audit entries yet.</td></tr>' : logs.map(l => `
+                  <tr>
+                    <td>${esc(String(l.occurredAt || '').slice(0, 19).replace('T', ' '))}</td>
+                    <td><strong>${esc(l.action)}</strong></td>
+                    <td>${statusPill(l.outcome)}</td>
+                    <td>${esc(l.actor)}</td>
+                    <td><code>${esc(l.runId || '—')}</code></td>
+                    <td style="white-space:normal;max-width:340px;">${esc(JSON.stringify(l.details || {}))}</td>
+                  </tr>
+                `).join('')}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    } catch (e) {
+      body.innerHTML = `<div class="auto-alert-banner auto-alert-critical">${esc(e.message)}</div>`;
+    }
+  }
+
+  function renderActiveTab() {
+    const body = document.getElementById('autoModalBody');
+    if (!body) return;
+    if (_activeTab === 'overview') renderOverview(body);
+    else if (_activeTab === 'history') renderHistory(body);
+    else if (_activeTab === 'credentials') renderCredentials(body);
+    else if (_activeTab === 'settings') renderSettings(body);
+    else if (_activeTab === 'audit') renderAudit(body);
+  }
+
+  async function openModal(tab) {
+    if (tab) _activeTab = tab;
+    const ov = ensureModal();
+    ov.classList.add('open');
+    ov.querySelectorAll('.auto-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === _activeTab));
+    document.getElementById('autoModalBody').innerHTML = '<div class="auto-panel">Loading live synchronization telemetry...</div>';
+    await refreshStatus();
+    renderActiveTab();
+  }
+
+  function injectHeaderButton() {
+    if (document.getElementById('btnHeaderAutomationCenter')) return;
+    const cluster = document.querySelector('.header-telemetry-cluster');
+    if (!cluster) return;
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.id = 'btnHeaderAutomationCenter';
+    btn.className = 'auto-hdr-btn';
+    btn.innerHTML = '<span>⚙️</span> <span class="gdrive-btn-text">Sync Monitor</span>';
+    btn.title = 'Open Enterprise BOM Automation, EBS & Google Drive Sync Control Center';
+    btn.onclick = () => openModal('overview');
+    const gdriveBtn = document.getElementById('btnHeaderGDriveSync');
+    if (gdriveBtn && gdriveBtn.parentNode === cluster) {
+      cluster.insertBefore(btn, gdriveBtn);
+    } else {
+      cluster.appendChild(btn);
+    }
+  }
+
+  window.BomAutomationUI = { openModal, closeModal, refreshStatus };
+
+  document.addEventListener('DOMContentLoaded', () => {
+    injectHeaderButton();
+    refreshStatus();
+  });
+})(window);
