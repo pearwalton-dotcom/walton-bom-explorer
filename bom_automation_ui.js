@@ -54,12 +54,16 @@
     if (email && !hdrs['X-User-Email']) hdrs['X-User-Email'] = email;
     opts.headers = hdrs;
     const bases = getApiBases();
+    const timeoutMs = opts.timeoutMs || 15000;
+    const isMutating = String(opts.method || 'GET').toUpperCase() !== 'GET';
     let lastErr = null;
     _serverNeedsRestart = false;
     for (const b of bases) {
+      let ctrl = null;
+      let timer = null;
       try {
-        const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        const timer = ctrl ? setTimeout(() => ctrl.abort(), opts.timeoutMs || 15000) : null;
+        ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
         const r = await fetch(b + endpoint, Object.assign({}, opts, { signal: ctrl ? ctrl.signal : undefined }));
         if (timer) clearTimeout(timer);
         if (r.status === 404 && endpoint.startsWith('/api/automation/')) {
@@ -72,7 +76,13 @@
           return await r.json();
         }
       } catch (e) {
+        if (timer) clearTimeout(timer);
+        if (e && (e.name === 'AbortError' || String(e.message || '').includes('aborted'))) {
+          throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s. Real browser EBS check may still be running — wait a moment and click Refresh.`);
+        }
         lastErr = e;
+        // Never duplicate mutating POST requests across multiple host aliases after starting
+        if (isMutating && b === '') break;
       }
     }
     _isLocalLive = false;
@@ -416,6 +426,7 @@
       </div>
     `;
     const saveBtn = document.getElementById('btnAutoSaveCreds');
+    const testBtn = document.getElementById('btnAutoTestConn');
     if (saveBtn) {
       saveBtn.onclick = async () => {
         const msg = document.getElementById('autoCredMsg');
@@ -423,36 +434,55 @@
         const password = document.getElementById('inpAutoEbsPass').value;
         const testConnection = document.getElementById('chkAutoValidateOnSave').checked;
         if (!userId || !password) { msg.innerHTML = '<span style="color:#f87171;">User ID and new password are required.</span>'; return; }
-        msg.innerHTML = '<span style="color:#38bdf8;">Encrypting into DPAPI vault...</span>';
+        saveBtn.disabled = true;
+        if (testBtn) testBtn.disabled = true;
+        msg.innerHTML = testConnection
+          ? '<span style="color:#38bdf8;">Encrypting into DPAPI vault &amp; running real Edge EBS login test (may take 30–60s)...</span>'
+          : '<span style="color:#38bdf8;">Encrypting into DPAPI vault...</span>';
         try {
           const r = await autoApi('/api/automation/password-update', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ userId, password, testConnection }),
+            timeoutMs: testConnection ? 120000 : 30000,
           });
           document.getElementById('inpAutoEbsPass').value = '';
-          msg.innerHTML = r.ok ? `<span style="color:#4ade80;">✓ Stored securely for ${esc(r.rotationMonth)}.</span>` : `<span style="color:#f87171;">✗ ${esc(r.errorSafe || r.error || 'Failed')}</span>`;
+          msg.innerHTML = r.ok
+            ? `<span style="color:#4ade80;">✓ Stored securely for ${esc(r.rotationMonth)}.</span>`
+            : `<span style="color:#f87171;">✗ ${esc(r.errorSafe || r.error || 'Failed')}</span>`;
           await refreshStatus();
+          renderActiveTab();
         } catch (e) {
           msg.innerHTML = `<span style="color:#f87171;">Error: ${esc(e.message)}</span>`;
+        } finally {
+          saveBtn.disabled = false;
+          if (testBtn) testBtn.disabled = false;
         }
       };
     }
-    const testBtn = document.getElementById('btnAutoTestConn');
     if (testBtn) {
       testBtn.onclick = async () => {
         const msg = document.getElementById('autoCredMsg');
-        msg.innerHTML = '<span style="color:#38bdf8;">Testing EBS endpoint...</span>';
+        testBtn.disabled = true;
+        if (saveBtn) saveBtn.disabled = true;
+        msg.innerHTML = '<span style="color:#38bdf8;">Testing real EBS login &amp; report access via Edge (may take 30–60s)...</span>';
         try {
           const r = await autoApi('/api/automation/ebs-test', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: '{}',
+            timeoutMs: 120000,
           });
-          msg.innerHTML = `${statusPill(r.status || (r.ok ? 'passed' : 'failed'))} ${esc(r.errorSafe || 'Connection verified.')}`;
+          const linksHtml = (Array.isArray(r.discoveredLinks) && r.discoveredLinks.length)
+            ? `<div style="margin-top:6px;font-size:11.5px;color:#334155;"><strong>Discovered links:</strong> ${r.discoveredLinks.slice(0, 8).map(l => `<code>${esc(l.label)}</code>`).join(' · ')}</div>`
+            : '';
+          msg.innerHTML = `${statusPill(r.status || (r.ok ? 'passed' : 'failed'))} ${esc(r.errorSafe || 'Connection verified.')}${linksHtml}`;
           await refreshStatus();
         } catch (e) {
           msg.innerHTML = `<span style="color:#f87171;">Error: ${esc(e.message)}</span>`;
+        } finally {
+          testBtn.disabled = false;
+          if (saveBtn) saveBtn.disabled = false;
         }
       };
     }
