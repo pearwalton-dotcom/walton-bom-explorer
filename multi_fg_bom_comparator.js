@@ -930,9 +930,17 @@
     root.innerHTML =
       '<div class="mfg-shell">' +
         '<div class="mfg-hero">' +
-          '<div>' +
+          '<div class="mfg-hero-left">' +
             '<div class="mfg-hero-title"><span>🧮</span> Multi-FG BOM Version Comparison &amp; Item Analysis</div>' +
             '<div class="mfg-hero-sub">Compare multiple FG models &amp; BOM versions side-by-side — New Added, Removed, Increased, Decreased, UOM Change, Local/Import &amp; Unique Consolidated Analysis</div>' +
+          '</div>' +
+          '<div class="mfg-source-status-card" id="mfgSourceStatusCard" title="Checking BOM data source...">' +
+            '<div class="mfg-source-status-top">' +
+              '<span class="mfg-source-dot"></span>' +
+              '<span class="mfg-source-title" id="mfgSourceStatusTitle">Source: Checking...</span>' +
+              '<span class="mfg-source-tag" id="mfgSourceStatusTag">NOT Live EBS</span>' +
+            '</div>' +
+            '<div class="mfg-source-sub" id="mfgSourceStatusSub">Loading sync metadata...</div>' +
           '</div>' +
           '<div class="mfg-hero-badges">' +
             '<span class="mfg-pill" id="mfgCatalogBadge">📦 Loading catalog...</span>' +
@@ -1935,10 +1943,62 @@
     }
   }
 
+  function renderDataSourceStatus(prevSnap) {
+    var card = document.getElementById('mfgSourceStatusCard');
+    var titleEl = document.getElementById('mfgSourceStatusTitle');
+    var tagEl = document.getElementById('mfgSourceStatusTag');
+    var subEl = document.getElementById('mfgSourceStatusSub');
+    if (!card || !titleEl || !subEl) return;
+
+    var gSnap = window.GDRIVE_SYNC_SNAPSHOT || null;
+    var hasGdrive = Boolean(gSnap && (gSnap.status === 'completed' || gSnap.folderName || (Array.isArray(gSnap.fileDetails) && gSnap.fileDetails.length > 0)));
+
+    if (hasGdrive) {
+      var recentMonth = gSnap.recentMonth || 'Latest';
+      var syncTime = gSnap.timestamp ? String(gSnap.timestamp).slice(0, 16) : '';
+      var importedFiles = Array.isArray(gSnap.fileDetails)
+        ? gSnap.fileDetails.filter(function (f) { return f && f.importStatus === 'Imported'; })
+        : [];
+      var latestUploadDate = importedFiles.length > 0 ? (importedFiles[0].modifiedDate || '') : '';
+      var tags = [];
+      importedFiles.forEach(function (f) {
+        if (f.tag && tags.indexOf(f.tag) === -1) tags.push(f.tag);
+      });
+
+      card.classList.remove('is-local');
+      card.classList.add('is-gdrive');
+      titleEl.textContent = '☁️ Source: Google Drive Uploaded BOM';
+      if (tagEl) tagEl.textContent = 'NOT Live EBS';
+
+      var parts = [recentMonth];
+      if (syncTime) parts.push('Synced: ' + syncTime);
+      if (latestUploadDate) parts.push('Uploaded: ' + latestUploadDate);
+      if (tags.length) parts.push(tags.join(', '));
+      subEl.textContent = parts.join(' • ');
+
+      var tooltipLines = [
+        'Data Source: Google Drive Recent Uploaded Active BOM (NOT Live Oracle EBS)',
+        'Folder: ' + (gSnap.folderName || 'Walton Active BOM Uploads'),
+        'Active Month: ' + recentMonth + (syncTime ? ' | Synced at: ' + gSnap.timestamp : ''),
+        'Files: ' + (importedFiles.map(function (f) { return f.name + ' (' + (f.modifiedDate || '') + ')'; }).join(', ') || 'RAC, CAC, Chiller'),
+        'Prev Baseline: boms/.prev_month_qty.json (' + ((prevSnap && prevSnap.month) || 'Previous Snapshot') + ')'
+      ];
+      card.title = tooltipLines.join('\n');
+    } else {
+      card.classList.remove('is-gdrive');
+      card.classList.add('is-local');
+      titleEl.textContent = '📂 Source: Local Active BOM Repo';
+      if (tagEl) tagEl.textContent = 'NOT Live EBS';
+      subEl.textContent = 'Reading from ACTIVE_BOM_CATALOG & boms/*.json (No Drive sync snapshot found)';
+      card.title = 'Comparing from local pre-extracted Active BOM JSON files (NOT Live Oracle EBS).\nPrev Baseline: boms/.prev_month_qty.json';
+    }
+  }
+
   // ── Init ───────────────────────────────────────────────────────────────────
   function initModule() {
     ensureCatalogIndexed();
     renderShell();
+    renderDataSourceStatus(_prevMonthData);
     var catBadge = document.getElementById('mfgCatalogBadge');
     if (catBadge) catBadge.textContent = '📦 ' + _catalog.length.toLocaleString('en-US') + ' Active Items';
     if (!_initialized) {
@@ -1948,6 +2008,7 @@
       getPrevMonthSnapshot().then(function (snap) {
         var pb = document.getElementById('mfgPrevMonthBadge');
         if (pb) pb.textContent = '🕒 Prev Snapshot: ' + (snap.month || 'Ready');
+        renderDataSourceStatus(snap);
         renderSelectedFgTable();
       });
     }
