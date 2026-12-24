@@ -57,6 +57,14 @@
   var _sort = { col: 'fgCode', dir: 'asc' };
   var _uniqueSort = { col: 'fgCount', dir: 'desc' };
   var _matrixSort = { col: 'itemCode', dir: 'asc' };
+  var _colFilters = {
+    matrix: {},      // colKey -> { label, mode: 'values'|'nonzero'|'zero', values: Set<string> | null }
+    comparison: {},
+    unique: {}
+  };
+  var _baseFilteredRows = [];
+  var _baseFilteredUniqueRows = [];
+  var _baseFilteredMatrixRows = [];
   var _page = 1;
   var _pageSize = 0; // 0 = Show All Items (100% BOM coverage, nothing hidden by pagination)
 
@@ -927,6 +935,10 @@
       return true;
     });
 
+    // Save base-filtered arrays (before Excel column header filters) for cascading filter popovers
+    _baseFilteredRows = _filteredRows.slice();
+    _filteredRows = _baseFilteredRows.filter(function (r) { return matchesColFilters(r, 'comparison'); });
+
     // Sort comparison rows
     var sCol = _sort.col;
     var sMul = _sort.dir === 'asc' ? 1 : -1;
@@ -962,6 +974,9 @@
       }
       return true;
     });
+
+    _baseFilteredUniqueRows = _filteredUniqueRows.slice();
+    _filteredUniqueRows = _baseFilteredUniqueRows.filter(function (u) { return matchesColFilters(u, 'unique'); });
 
     var uCol = _uniqueSort.col;
     var uMul = _uniqueSort.dir === 'asc' ? 1 : -1;
