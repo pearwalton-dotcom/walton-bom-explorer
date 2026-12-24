@@ -578,6 +578,10 @@
 
     _warnings = [];
     _allRows = [];
+    _colFilters.matrix = {};
+    _colFilters.comparison = {};
+    _colFilters.unique = {};
+    closeColFilterPopover();
     _activeKpiKey = '';
     var versionsCompared = new Set();
     var uomSet = new Set();
@@ -1007,6 +1011,9 @@
       return true;
     });
 
+    _baseFilteredMatrixRows = _filteredMatrixRows.slice();
+    _filteredMatrixRows = _baseFilteredMatrixRows.filter(function (mx) { return matchesColFilters(mx, 'matrix'); });
+
     var mCol = _matrixSort.col;
     var mMul = _matrixSort.dir === 'asc' ? 1 : -1;
     _filteredMatrixRows.sort(function (a, b) {
@@ -1204,6 +1211,10 @@
     document.getElementById('mfgBtnCompare').onclick = runComparison;
     document.getElementById('mfgBtnResetFilters').onclick = function () {
       _filters = { search: '', uom: 'ALL', category: 'ALL', status: 'ALL', uniqueMode: 'ALL', fg: 'ALL', version: 'ALL' };
+      _colFilters.matrix = {};
+      _colFilters.comparison = {};
+      _colFilters.unique = {};
+      closeColFilterPopover();
       _activeKpiKey = '';
       syncFilterInputsFromState();
       _page = 1;
@@ -1468,6 +1479,7 @@
   }
 
   function activateViewTabButton(mode) {
+    closeColFilterPopover();
     var m = document.getElementById('mfgTabMatrix');
     var c = document.getElementById('mfgTabComparison');
     var u = document.getElementById('mfgTabUnique');
@@ -1526,6 +1538,323 @@
     return state.dir === 'asc' ? ' ▲' : ' ▼';
   }
 
+  // ── Excel-Style Column Header Filters ──────────────────────────────────────
+  function isNumericColKey(colKey) {
+    return colKey.indexOf('FG:') === 0 || colKey === 'prevQty' || colKey === 'currQty' || colKey === 'qtyDiff' || colKey === 'totalCurrQty' || colKey === 'fgCount';
+  }
+
+  function getColFilterValue(row, colKey, viewMode) {
+    if (!row) return '';
+    if (viewMode === 'matrix') {
+      if (colKey.indexOf('FG:') === 0) {
+        var fk = colKey.slice(3);
+        var cell = row.cells && row.cells[fk];
+        if (!cell || (cell.currQty <= 1e-12 && !cell.uomConflict)) return '0';
+        if (cell.uomConflict || row.hasUomMismatch) return fmtQty(cell.currQty) + ' ' + cell.uom;
+        return fmtQty(cell.currQty);
+      }
+      if (colKey === 'minorCategory') return row.minorCategory || 'GENERAL / OTHERS';
+      if (colKey === 'itemCode') return String(row.itemCode || '');
+      if (colKey === 'itemName') return String(row.itemName || '');
+      if (colKey === 'uom') return row.hasUomMismatch ? Array.from(row.uoms).join('/') : String(row.uom || '');
+      if (colKey === 'category') return String(row.category || 'Unspecified');
+      return String(row[colKey] || '');
+    }
+    if (viewMode === 'unique') {
+      if (colKey === 'minorCategory') return row.minorCategory || 'GENERAL / OTHERS';
+      if (colKey === 'fgCount') return String(row.fgCount) + ' FG';
+      if (colKey === 'totalCurrQty') return fmtQty(row.totalCurrQty);
+      return String(row[colKey] == null ? '' : row[colKey]);
+    }
+    // comparison
+    if (colKey === 'minorCategory') return row.minorCategory || 'GENERAL / OTHERS';
+    if (colKey === 'prevQty') return fmtQty(row.prevQty);
+    if (colKey === 'currQty') return fmtQty(row.currQty);
+    if (colKey === 'qtyDiff') return row.uomConflict ? (row.prevUom + ' -> ' + row.currUom) : (row.qtyDiff == null ? '0' : fmtQty(row.qtyDiff));
+    return String(row[colKey] == null ? '' : row[colKey]);
+  }
+
+  function getColNumericValue(row, colKey, viewMode) {
+    if (!row) return 0;
+    if (viewMode === 'matrix' && colKey.indexOf('FG:') === 0) {
+      var cell = row.cells && row.cells[colKey.slice(3)];
+      return cell && isFinite(cell.currQty) ? Number(cell.currQty) : 0;
+    }
+    var raw = row[colKey];
+    return isFinite(Number(raw)) ? Number(raw) : 0;
+  }
+
+  function matchesColFilters(row, viewMode, skipColKey) {
+    var map = _colFilters[viewMode] || {};
+    var keys = Object.keys(map);
+    for (var i = 0; i < keys.length; i++) {
+      var ck = keys[i];
+      if (skipColKey && ck === skipColKey) continue;
+      var f = map[ck];
+      if (!f) continue;
+      if (f.mode === 'nonzero') {
+        if (Math.abs(getColNumericValue(row, ck, viewMode)) <= 1e-12) return false;
+      } else if (f.mode === 'zero') {
+        if (Math.abs(getColNumericValue(row, ck, viewMode)) > 1e-12) return false;
+      } else if (f.values instanceof Set) {
+        var val = getColFilterValue(row, ck, viewMode);
+        if (!f.values.has(val)) return false;
+      }
+    }
+    return true;
+  }
+
+  function getActiveColFilterKeys(viewMode) {
+    var map = _colFilters[viewMode] || {};
+    return Object.keys(map).filter(function (k) {
+      var f = map[k];
+      return Boolean(f && (f.mode === 'nonzero' || f.mode === 'zero' || (f.values instanceof Set)));
+    });
+  }
+
+  function thFilterBtnHtml(colKey, label, viewMode) {
+    var map = _colFilters[viewMode] || {};
+    var active = Boolean(map[colKey] && (map[colKey].mode === 'nonzero' || map[colKey].mode === 'zero' || map[colKey].values instanceof Set));
+    return '<button type="button" class="mfg-th-filter-btn' + (active ? ' is-active' : '') + '" data-colfilter="' + esc(colKey) + '" data-collabel="' + esc(label) + '" title="Filter ' + esc(label) + (active ? ' (active)' : '') + '" aria-label="Filter ' + esc(label) + '">' +
+      '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M1.5 2.5h13l-5 5.8v4.2l-3 1.5V8.3l-5-5.8z"/></svg>' +
+    '</button>';
+  }
+
+  function closeColFilterPopover() {
+    var existing = document.getElementById('mfgColFilterPopover');
+    if (existing) existing.remove();
+    document.removeEventListener('mousedown', _onDocMouseDownColFilter, true);
+    document.removeEventListener('keydown', _onDocKeyDownColFilter, true);
+  }
+
+  function _onDocMouseDownColFilter(e) {
+    var pop = document.getElementById('mfgColFilterPopover');
+    if (!pop) return;
+    if (pop.contains(e.target)) return;
+    if (e.target && e.target.closest && e.target.closest('.mfg-th-filter-btn')) return;
+    closeColFilterPopover();
+  }
+
+  function _onDocKeyDownColFilter(e) {
+    if (e.key === 'Escape') closeColFilterPopover();
+  }
+
+  function openColFilterPopover(anchorEl, colKey, colLabel, viewMode) {
+    var existing = document.getElementById('mfgColFilterPopover');
+    if (existing && existing.dataset.colkey === colKey && existing.dataset.view === viewMode) {
+      closeColFilterPopover();
+      return;
+    }
+    closeColFilterPopover();
+
+    var baseRows = viewMode === 'matrix' ? _baseFilteredMatrixRows
+      : (viewMode === 'unique' ? _baseFilteredUniqueRows : _baseFilteredRows);
+    var counts = new Map();
+    for (var i = 0; i < baseRows.length; i++) {
+      var r = baseRows[i];
+      if (!matchesColFilters(r, viewMode, colKey)) continue;
+      var v = getColFilterValue(r, colKey, viewMode);
+      counts.set(v, (counts.get(v) || 0) + 1);
+    }
+
+    var isNum = isNumericColKey(colKey);
+    var allVals = Array.from(counts.keys()).sort(function (a, b) {
+      if (isNum) {
+        var na = parseFloat(String(a).replace(/,/g, ''));
+        var nb = parseFloat(String(b).replace(/,/g, ''));
+        if (isFinite(na) && isFinite(nb) && na !== nb) return na - nb;
+      }
+      return String(a).localeCompare(String(b), undefined, { numeric: true });
+    });
+
+    var current = (_colFilters[viewMode] && _colFilters[viewMode][colKey]) || null;
+    var draftMode = (current && current.mode) ? current.mode : 'values';
+    var draftSelected = (current && current.values instanceof Set) ? new Set(current.values) : new Set(allVals);
+    var sortState = viewMode === 'matrix' ? _matrixSort : (viewMode === 'unique' ? _uniqueSort : _sort);
+    var searchTerm = '';
+
+    var pop = document.createElement('div');
+    pop.id = 'mfgColFilterPopover';
+    pop.className = 'mfg-cf-popover';
+    pop.dataset.colkey = colKey;
+    pop.dataset.view = viewMode;
+    pop.innerHTML =
+      '<div class="mfg-cf-head">' +
+        '<span class="mfg-cf-head-title">Filter: ' + esc(colLabel) + '</span>' +
+        '<button type="button" class="mfg-cf-close" id="mfgCfCloseBtn" title="Close">✕</button>' +
+      '</div>' +
+      '<div class="mfg-cf-body">' +
+        '<div class="mfg-cf-sort-row">' +
+          '<button type="button" class="mfg-cf-sort-btn' + (sortState.col === colKey && sortState.dir === 'asc' ? ' is-active' : '') + '" id="mfgCfSortAsc">' + (isNum ? '↑ Low → High' : '↑ A → Z') + '</button>' +
+          '<button type="button" class="mfg-cf-sort-btn' + (sortState.col === colKey && sortState.dir === 'desc' ? ' is-active' : '') + '" id="mfgCfSortDesc">' + (isNum ? '↓ High → Low' : '↓ Z → A') + '</button>' +
+        '</div>' +
+        (isNum ? (
+          '<div class="mfg-cf-quick-row">' +
+            '<button type="button" class="mfg-cf-quick-btn' + (draftMode === 'values' ? ' is-active' : '') + '" data-cf-mode="values">All / List</button>' +
+            '<button type="button" class="mfg-cf-quick-btn' + (draftMode === 'nonzero' ? ' is-active' : '') + '" data-cf-mode="nonzero">&gt; 0 Only</button>' +
+            '<button type="button" class="mfg-cf-quick-btn' + (draftMode === 'zero' ? ' is-active' : '') + '" data-cf-mode="zero">= 0 Only</button>' +
+          '</div>'
+        ) : '') +
+        '<input type="text" class="mfg-cf-search" id="mfgCfSearch" placeholder="Search ' + esc(colLabel) + '..." autocomplete="off">' +
+        '<div class="mfg-cf-links">' +
+          '<div><button type="button" id="mfgCfSelAll">Select All</button> • <button type="button" id="mfgCfClrAll">Clear</button></div>' +
+          '<span id="mfgCfCountInfo"></span>' +
+        '</div>' +
+        '<div class="mfg-cf-list" id="mfgCfList"></div>' +
+      '</div>' +
+      '<div class="mfg-cf-foot">' +
+        '<button type="button" class="mfg-cf-foot-btn" id="mfgCfClearCol">Clear Filter</button>' +
+        '<button type="button" class="mfg-cf-foot-btn primary" id="mfgCfApply">Apply</button>' +
+      '</div>';
+
+    document.body.appendChild(pop);
+
+    // Position cleanly under anchor header button (clamped within viewport)
+    var rect = anchorEl.getBoundingClientRect();
+    var popW = 280;
+    var left = rect.left;
+    if (left + popW > window.innerWidth - 10) left = Math.max(10, window.innerWidth - popW - 10);
+    if (left < 10) left = 10;
+    var top = rect.bottom + 6;
+    if (top + 380 > window.innerHeight - 10 && rect.top > 320) {
+      top = Math.max(10, rect.top - 380);
+    }
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(top) + 'px';
+
+    function getVisibleVals() {
+      var q = searchTerm.trim().toLowerCase();
+      if (!q) return allVals;
+      return allVals.filter(function (v) { return String(v).toLowerCase().indexOf(q) !== -1; });
+    }
+
+    function updateList() {
+      var listEl = document.getElementById('mfgCfList');
+      var infoEl = document.getElementById('mfgCfCountInfo');
+      if (!listEl) return;
+      var vis = getVisibleVals();
+      if (infoEl) infoEl.textContent = draftSelected.size + ' / ' + allVals.length + ' selected';
+      if (!vis.length) {
+        listEl.innerHTML = '<div style="padding:14px;text-align:center;color:var(--mfg-text-dim);font-size:11px;">No matching values</div>';
+        return;
+      }
+      var maxRender = 250;
+      var slice = vis.slice(0, maxRender);
+      var html = slice.map(function (v, idx) {
+        var checked = draftSelected.has(v) ? 'checked' : '';
+        var display = v === '' ? '(Blank)' : v;
+        return '<label class="mfg-cf-opt" title="' + esc(display) + '">' +
+          '<span class="mfg-cf-opt-left"><input type="checkbox" data-cf-idx="' + idx + '" ' + checked + '><span class="mfg-cf-opt-text">' + esc(display) + '</span></span>' +
+          '<span class="mfg-cf-opt-cnt">' + (counts.get(v) || 0) + '</span>' +
+        '</label>';
+      }).join('');
+      if (vis.length > maxRender) {
+        html += '<div style="padding:5px 8px;text-align:center;font-size:10.5px;color:var(--mfg-text-dim);">Showing ' + maxRender + ' of ' + vis.length + ' — refine search above</div>';
+      }
+      listEl.innerHTML = html;
+      listEl.querySelectorAll('input[data-cf-idx]').forEach(function (chk) {
+        chk.onchange = function () {
+          var val = slice[Number(chk.dataset.cfIdx)];
+          draftMode = 'values';
+          pop.querySelectorAll('[data-cf-mode]').forEach(function (b) { b.classList.toggle('is-active', b.dataset.cfMode === 'values'); });
+          if (chk.checked) draftSelected.add(val);
+          else draftSelected.delete(val);
+          if (infoEl) infoEl.textContent = draftSelected.size + ' / ' + allVals.length + ' selected';
+        };
+      });
+    }
+
+    updateList();
+
+    var searchEl = document.getElementById('mfgCfSearch');
+    if (searchEl) {
+      searchEl.focus();
+      searchEl.oninput = function (e) {
+        searchTerm = e.target.value || '';
+        // When typing in search, make it easy to apply just the matching items if user hits Enter
+        updateList();
+      };
+      searchEl.onkeydown = function (e) {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (searchTerm.trim()) {
+            draftMode = 'values';
+            draftSelected = new Set(getVisibleVals());
+          }
+          document.getElementById('mfgCfApply').click();
+        }
+      };
+    }
+
+    pop.querySelectorAll('[data-cf-mode]').forEach(function (btn) {
+      btn.onclick = function () {
+        draftMode = btn.dataset.cfMode;
+        pop.querySelectorAll('[data-cf-mode]').forEach(function (b) { b.classList.toggle('is-active', b === btn); });
+      };
+    });
+
+    document.getElementById('mfgCfSelAll').onclick = function () {
+      var vis = getVisibleVals();
+      draftMode = 'values';
+      vis.forEach(function (v) { draftSelected.add(v); });
+      updateList();
+    };
+    document.getElementById('mfgCfClrAll').onclick = function () {
+      var vis = getVisibleVals();
+      draftMode = 'values';
+      vis.forEach(function (v) { draftSelected.delete(v); });
+      updateList();
+    };
+    document.getElementById('mfgCfSortAsc').onclick = function () {
+      sortState.col = colKey;
+      sortState.dir = 'asc';
+      closeColFilterPopover();
+      applyFiltersAndRender();
+    };
+    document.getElementById('mfgCfSortDesc').onclick = function () {
+      sortState.col = colKey;
+      sortState.dir = 'desc';
+      closeColFilterPopover();
+      applyFiltersAndRender();
+    };
+    document.getElementById('mfgCfClearCol').onclick = function () {
+      delete _colFilters[viewMode][colKey];
+      closeColFilterPopover();
+      _page = 1;
+      applyFiltersAndRender();
+    };
+    document.getElementById('mfgCfApply').onclick = function () {
+      if (draftMode === 'nonzero' || draftMode === 'zero') {
+        _colFilters[viewMode][colKey] = { label: colLabel, mode: draftMode, values: null };
+      } else if (draftSelected.size >= allVals.length && !searchTerm.trim()) {
+        delete _colFilters[viewMode][colKey];
+      } else {
+        _colFilters[viewMode][colKey] = { label: colLabel, mode: 'values', values: new Set(draftSelected) };
+      }
+      closeColFilterPopover();
+      _page = 1;
+      applyFiltersAndRender();
+    };
+    document.getElementById('mfgCfCloseBtn').onclick = closeColFilterPopover;
+
+    setTimeout(function () {
+      document.addEventListener('mousedown', _onDocMouseDownColFilter, true);
+      document.addEventListener('keydown', _onDocKeyDownColFilter, true);
+    }, 0);
+  }
+
+  function renderActiveColFilterBarHtml(viewMode) {
+    var keys = getActiveColFilterKeys(viewMode);
+    if (!keys.length) return '';
+    var map = _colFilters[viewMode] || {};
+    var chips = keys.map(function (ck) {
+      var f = map[ck];
+      var desc = f.mode === 'nonzero' ? '> 0' : (f.mode === 'zero' ? '= 0' : (f.values.size === 1 ? Array.from(f.values)[0] : (f.values.size + ' selected')));
+      return '<span class="mfg-active-cf-chip">' + esc(f.label || ck) + ': ' + esc(desc) + '<button type="button" data-rm-cf="' + esc(ck) + '" title="Remove filter">×</button></span>';
+    }).join('');
+    return '<div class="mfg-cf-bar"><span class="mfg-cf-bar-label">Header Filters:</span>' + chips + '<button type="button" class="mfg-cf-clear-all" id="mfgBtnClearColFilters">✕ Clear Header Filters</button></div>';
+  }
+
   function renderResultsTable() {
     var wrap = document.getElementById('mfgTableWrap');
     var pagBar = document.getElementById('mfgPaginationBar');
@@ -1553,7 +1882,23 @@
       var statusMsg = isFiltered
         ? ('⚠️ Filtered: showing <strong>' + total.toLocaleString('en-US') + '</strong> of <strong>' + masterTotal.toLocaleString('en-US') + '</strong> master items (click <em>Reset Filters</em> for 100% coverage)')
         : ('✅ <strong>100% BOM Coverage:</strong> <strong>' + masterTotal.toLocaleString('en-US') + '</strong> unique master items across <strong>' + _matrixCols.length + '</strong> selected FG(s) — zero items omitted');
-      covStrip.innerHTML = '<div class="mfg-coverage-strip ' + (isFiltered ? 'is-filtered' : '') + '"><div>' + statusMsg + '</div><div class="mfg-cov-chips">' + fgChips + '</div></div>';
+      covStrip.innerHTML = '<div class="mfg-coverage-strip ' + (isFiltered ? 'is-filtered' : '') + '"><div>' + statusMsg + '</div><div class="mfg-cov-chips">' + fgChips + '</div></div>' + renderActiveColFilterBarHtml(_viewMode);
+      covStrip.querySelectorAll('button[data-rm-cf]').forEach(function (b) {
+        b.onclick = function () {
+          delete _colFilters[_viewMode][b.dataset.rmCf];
+          _page = 1;
+          applyFiltersAndRender();
+        };
+      });
+      var clearCfBtn = document.getElementById('mfgBtnClearColFilters');
+      if (clearCfBtn) {
+        clearCfBtn.onclick = function () {
+          _colFilters[_viewMode] = {};
+          closeColFilterPopover();
+          _page = 1;
+          applyFiltersAndRender();
+        };
+      }
     }
 
     var showAll = (_pageSize === 0);
@@ -1576,7 +1921,8 @@
       // Row 3:                                                                                     | Version 1    | Version 2    | ...
       // Row 4:                                                                                     | Qty          | Qty          | ...
       var r1Cols = _matrixCols.map(function (c) {
-        return '<th class="mfg-mx-fg-col" data-mxsort="FG:' + esc(c.fgCode) + '" title="' + esc(c.fgName) + '">' + esc(c.fgCode) + sortIndicator('FG:' + c.fgCode, _matrixSort) + '</th>';
+        var fKey = 'FG:' + c.fgCode;
+        return '<th class="mfg-mx-fg-col" data-mxsort="' + esc(fKey) + '" title="' + esc(c.fgName) + '"><span class="mfg-th-inner"><span class="mfg-th-label">' + esc(c.fgCode) + sortIndicator(fKey, _matrixSort) + '</span>' + thFilterBtnHtml(fKey, 'FG ' + c.fgCode, 'matrix') + '</span></th>';
       }).join('');
       var r2Cols = _matrixCols.map(function (c) {
         return '<th title="' + esc(c.fgName) + '">' + esc(c.fgName || c.fgCode) + '</th>';
@@ -1591,11 +1937,11 @@
       var mxThead = '<thead>' +
         '<tr class="mfg-mx-r1">' +
           '<th rowspan="4" style="width:64px;">SL. No.</th>' +
-          '<th rowspan="4" data-mxsort="minorCategory" style="min-width:145px;max-width:195px;">Minor Category' + sortIndicator('minorCategory', _matrixSort) + '</th>' +
-          '<th rowspan="4" data-mxsort="itemCode" style="width:112px;">Item Code' + sortIndicator('itemCode', _matrixSort) + '</th>' +
-          '<th rowspan="4" data-mxsort="itemName" style="min-width:260px;">Item Name / Description' + sortIndicator('itemName', _matrixSort) + '</th>' +
-          '<th rowspan="4" data-mxsort="uom" style="width:72px;">UOM' + sortIndicator('uom', _matrixSort) + '</th>' +
-          '<th rowspan="4" data-mxsort="category" style="width:108px;">Import/Local' + sortIndicator('category', _matrixSort) + '</th>' +
+          '<th rowspan="4" data-mxsort="minorCategory" style="min-width:155px;max-width:210px;"><span class="mfg-th-inner"><span class="mfg-th-label">Minor Category' + sortIndicator('minorCategory', _matrixSort) + '</span>' + thFilterBtnHtml('minorCategory', 'Minor Category', 'matrix') + '</span></th>' +
+          '<th rowspan="4" data-mxsort="itemCode" style="width:124px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Code' + sortIndicator('itemCode', _matrixSort) + '</span>' + thFilterBtnHtml('itemCode', 'Item Code', 'matrix') + '</span></th>' +
+          '<th rowspan="4" data-mxsort="itemName" style="min-width:265px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Name / Description' + sortIndicator('itemName', _matrixSort) + '</span>' + thFilterBtnHtml('itemName', 'Item Name', 'matrix') + '</span></th>' +
+          '<th rowspan="4" data-mxsort="uom" style="width:86px;"><span class="mfg-th-inner"><span class="mfg-th-label">UOM' + sortIndicator('uom', _matrixSort) + '</span>' + thFilterBtnHtml('uom', 'UOM', 'matrix') + '</span></th>' +
+          '<th rowspan="4" data-mxsort="category" style="width:124px;"><span class="mfg-th-inner"><span class="mfg-th-label">Import/Local' + sortIndicator('category', _matrixSort) + '</span>' + thFilterBtnHtml('category', 'Import/Local', 'matrix') + '</span></th>' +
           r1Cols +
         '</tr>' +
         '<tr class="mfg-mx-r2">' + r2Cols + '</tr>' +
@@ -1633,11 +1979,18 @@
 
       wrap.innerHTML = '<table class="mfg-matrix-table">' + mxThead + '<tbody>' + mxBody + '</tbody></table>';
       wrap.querySelectorAll('th[data-mxsort]').forEach(function (th) {
-        th.onclick = function () {
+        th.onclick = function (e) {
+          if (e.target && e.target.closest && e.target.closest('.mfg-th-filter-btn')) return;
           var col = th.dataset.mxsort;
           if (_matrixSort.col === col) _matrixSort.dir = _matrixSort.dir === 'asc' ? 'desc' : 'asc';
           else { _matrixSort.col = col; _matrixSort.dir = col.indexOf('FG:') === 0 ? 'desc' : 'asc'; }
           applyFiltersAndRender();
+        };
+      });
+      wrap.querySelectorAll('.mfg-th-filter-btn').forEach(function (btn) {
+        btn.onclick = function (e) {
+          e.stopPropagation();
+          openColFilterPopover(btn, btn.dataset.colfilter, btn.dataset.collabel || btn.dataset.colfilter, 'matrix');
         };
       });
       wrap.querySelectorAll('tr[data-mxidx]').forEach(function (tr) {
@@ -1648,14 +2001,14 @@
     } else if (_viewMode === 'unique') {
       var uThead = '<thead><tr>' +
         '<th style="width:60px;">SL</th>' +
-        '<th data-usort="minorCategory" style="min-width:140px;">Minor Category' + sortIndicator('minorCategory', _uniqueSort) + '</th>' +
-        '<th data-usort="itemCode" style="width:110px;">Item Code' + sortIndicator('itemCode', _uniqueSort) + '</th>' +
-        '<th data-usort="itemDesc" style="min-width:250px;">Item Description' + sortIndicator('itemDesc', _uniqueSort) + '</th>' +
-        '<th data-usort="category" style="width:110px;">Category' + sortIndicator('category', _uniqueSort) + '</th>' +
-        '<th data-usort="uom" style="width:74px;">UOM' + sortIndicator('uom', _uniqueSort) + '</th>' +
-        '<th data-usort="fgCount" class="mfg-num" style="width:130px;">Total FG Usage' + sortIndicator('fgCount', _uniqueSort) + '</th>' +
+        '<th data-usort="minorCategory" style="min-width:150px;"><span class="mfg-th-inner"><span class="mfg-th-label">Minor Category' + sortIndicator('minorCategory', _uniqueSort) + '</span>' + thFilterBtnHtml('minorCategory', 'Minor Category', 'unique') + '</span></th>' +
+        '<th data-usort="itemCode" style="width:120px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Code' + sortIndicator('itemCode', _uniqueSort) + '</span>' + thFilterBtnHtml('itemCode', 'Item Code', 'unique') + '</span></th>' +
+        '<th data-usort="itemDesc" style="min-width:255px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Description' + sortIndicator('itemDesc', _uniqueSort) + '</span>' + thFilterBtnHtml('itemDesc', 'Item Description', 'unique') + '</span></th>' +
+        '<th data-usort="category" style="width:124px;"><span class="mfg-th-inner"><span class="mfg-th-label">Category' + sortIndicator('category', _uniqueSort) + '</span>' + thFilterBtnHtml('category', 'Category', 'unique') + '</span></th>' +
+        '<th data-usort="uom" style="width:86px;"><span class="mfg-th-inner"><span class="mfg-th-label">UOM' + sortIndicator('uom', _uniqueSort) + '</span>' + thFilterBtnHtml('uom', 'UOM', 'unique') + '</span></th>' +
+        '<th data-usort="fgCount" class="mfg-num" style="width:138px;"><span class="mfg-th-inner"><span class="mfg-th-label">Total FG Usage' + sortIndicator('fgCount', _uniqueSort) + '</span>' + thFilterBtnHtml('fgCount', 'Total FG Usage', 'unique') + '</span></th>' +
         '<th style="min-width:280px;">FG-wise Qty Breakdown</th>' +
-        '<th data-usort="totalCurrQty" class="mfg-num" style="width:140px;">Consolidated Qty' + sortIndicator('totalCurrQty', _uniqueSort) + '</th>' +
+        '<th data-usort="totalCurrQty" class="mfg-num" style="width:148px;"><span class="mfg-th-inner"><span class="mfg-th-label">Consolidated Qty' + sortIndicator('totalCurrQty', _uniqueSort) + '</span>' + thFilterBtnHtml('totalCurrQty', 'Consolidated Qty', 'unique') + '</span></th>' +
       '</tr></thead>';
       var uBody = pageSlice.map(function (u, i) {
         return '<tr class="mfg-data-row" data-uidx="' + (start + i) + '">' +
@@ -1672,11 +2025,18 @@
       }).join('');
       wrap.innerHTML = '<table class="mfg-table">' + uThead + '<tbody>' + uBody + '</tbody></table>';
       wrap.querySelectorAll('th[data-usort]').forEach(function (th) {
-        th.onclick = function () {
+        th.onclick = function (e) {
+          if (e.target && e.target.closest && e.target.closest('.mfg-th-filter-btn')) return;
           var col = th.dataset.usort;
           if (_uniqueSort.col === col) _uniqueSort.dir = _uniqueSort.dir === 'asc' ? 'desc' : 'asc';
           else { _uniqueSort.col = col; _uniqueSort.dir = col === 'fgCount' || col === 'totalCurrQty' ? 'desc' : 'asc'; }
           applyFiltersAndRender();
+        };
+      });
+      wrap.querySelectorAll('.mfg-th-filter-btn').forEach(function (btn) {
+        btn.onclick = function (e) {
+          e.stopPropagation();
+          openColFilterPopover(btn, btn.dataset.colfilter, btn.dataset.collabel || btn.dataset.colfilter, 'unique');
         };
       });
       wrap.querySelectorAll('tr[data-uidx]').forEach(function (tr) {
@@ -1687,17 +2047,17 @@
     } else {
       var thead = '<thead><tr>' +
         '<th>SL</th>' +
-        '<th data-sort="minorCategory" style="min-width:140px;">Minor Category' + sortIndicator('minorCategory', _sort) + '</th>' +
-        '<th data-sort="fgCode" style="min-width:190px;">FG Item Code &amp; Model' + sortIndicator('fgCode', _sort) + '</th>' +
-        '<th data-sort="fgVersion">FG Version' + sortIndicator('fgVersion', _sort) + '</th>' +
-        '<th data-sort="itemCode">Item Code' + sortIndicator('itemCode', _sort) + '</th>' +
-        '<th data-sort="itemDesc" style="min-width:240px;">Item Description' + sortIndicator('itemDesc', _sort) + '</th>' +
-        '<th data-sort="category">Item Category' + sortIndicator('category', _sort) + '</th>' +
-        '<th data-sort="uom">UOM' + sortIndicator('uom', _sort) + '</th>' +
-        '<th data-sort="prevQty" class="mfg-num">Previous Qty' + sortIndicator('prevQty', _sort) + '</th>' +
-        '<th data-sort="currQty" class="mfg-num">Current Qty' + sortIndicator('currQty', _sort) + '</th>' +
-        '<th data-sort="qtyDiff" class="mfg-num">Qty Difference' + sortIndicator('qtyDiff', _sort) + '</th>' +
-        '<th data-sort="status">Change Status' + sortIndicator('status', _sort) + '</th>' +
+        '<th data-sort="minorCategory" style="min-width:150px;"><span class="mfg-th-inner"><span class="mfg-th-label">Minor Category' + sortIndicator('minorCategory', _sort) + '</span>' + thFilterBtnHtml('minorCategory', 'Minor Category', 'comparison') + '</span></th>' +
+        '<th data-sort="fgCode" style="min-width:195px;"><span class="mfg-th-inner"><span class="mfg-th-label">FG Item Code &amp; Model' + sortIndicator('fgCode', _sort) + '</span>' + thFilterBtnHtml('fgCode', 'FG Code', 'comparison') + '</span></th>' +
+        '<th data-sort="fgVersion"><span class="mfg-th-inner"><span class="mfg-th-label">FG Version' + sortIndicator('fgVersion', _sort) + '</span>' + thFilterBtnHtml('fgVersion', 'FG Version', 'comparison') + '</span></th>' +
+        '<th data-sort="itemCode"><span class="mfg-th-inner"><span class="mfg-th-label">Item Code' + sortIndicator('itemCode', _sort) + '</span>' + thFilterBtnHtml('itemCode', 'Item Code', 'comparison') + '</span></th>' +
+        '<th data-sort="itemDesc" style="min-width:245px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Description' + sortIndicator('itemDesc', _sort) + '</span>' + thFilterBtnHtml('itemDesc', 'Item Description', 'comparison') + '</span></th>' +
+        '<th data-sort="category"><span class="mfg-th-inner"><span class="mfg-th-label">Item Category' + sortIndicator('category', _sort) + '</span>' + thFilterBtnHtml('category', 'Item Category', 'comparison') + '</span></th>' +
+        '<th data-sort="uom"><span class="mfg-th-inner"><span class="mfg-th-label">UOM' + sortIndicator('uom', _sort) + '</span>' + thFilterBtnHtml('uom', 'UOM', 'comparison') + '</span></th>' +
+        '<th data-sort="prevQty" class="mfg-num"><span class="mfg-th-inner"><span class="mfg-th-label">Previous Qty' + sortIndicator('prevQty', _sort) + '</span>' + thFilterBtnHtml('prevQty', 'Previous Qty', 'comparison') + '</span></th>' +
+        '<th data-sort="currQty" class="mfg-num"><span class="mfg-th-inner"><span class="mfg-th-label">Current Qty' + sortIndicator('currQty', _sort) + '</span>' + thFilterBtnHtml('currQty', 'Current Qty', 'comparison') + '</span></th>' +
+        '<th data-sort="qtyDiff" class="mfg-num"><span class="mfg-th-inner"><span class="mfg-th-label">Qty Difference' + sortIndicator('qtyDiff', _sort) + '</span>' + thFilterBtnHtml('qtyDiff', 'Qty Difference', 'comparison') + '</span></th>' +
+        '<th data-sort="status"><span class="mfg-th-inner"><span class="mfg-th-label">Change Status' + sortIndicator('status', _sort) + '</span>' + thFilterBtnHtml('status', 'Change Status', 'comparison') + '</span></th>' +
       '</tr></thead>';
 
       var fgStats = new Map();
@@ -1757,11 +2117,18 @@
 
       wrap.innerHTML = '<table class="mfg-table">' + thead + '<tbody>' + bodyParts.join('') + '</tbody></table>';
       wrap.querySelectorAll('th[data-sort]').forEach(function (th) {
-        th.onclick = function () {
+        th.onclick = function (e) {
+          if (e.target && e.target.closest && e.target.closest('.mfg-th-filter-btn')) return;
           var col = th.dataset.sort;
           if (_sort.col === col) _sort.dir = _sort.dir === 'asc' ? 'desc' : 'asc';
           else { _sort.col = col; _sort.dir = (col === 'prevQty' || col === 'currQty' || col === 'qtyDiff') ? 'desc' : 'asc'; }
           applyFiltersAndRender();
+        };
+      });
+      wrap.querySelectorAll('.mfg-th-filter-btn').forEach(function (btn) {
+        btn.onclick = function (e) {
+          e.stopPropagation();
+          openColFilterPopover(btn, btn.dataset.colfilter, btn.dataset.collabel || btn.dataset.colfilter, 'comparison');
         };
       });
       wrap.querySelectorAll('tr[data-ridx]').forEach(function (tr) {
