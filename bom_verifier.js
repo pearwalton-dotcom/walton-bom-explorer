@@ -2465,15 +2465,17 @@ Outdoor version : 2326
       } else {
         // Not in this specific model's active BOM! Cross-analyze with All Active BOM repository files
         const meta = (wuData && wuData.meta && wuData.meta[code]) ? wuData.meta[code] : null;
+        const fbMap = (window.EBS_ITEM_MASTER_FALLBACK && window.EBS_ITEM_MASTER_FALLBACK.items) || null;
+        const fbEntry = fbMap ? fbMap[code] : null;
         const msgBomQty = (obs.msgBomQty !== null && obs.msgBomQty !== undefined && !isNaN(obs.msgBomQty)) ? Number(obs.msgBomQty) : 0;
         const msgUomVal = obs.msgUom || '';
 
-        if (meta) {
-          // The RM code IS present in All Active BOM files, but not in this model
+        if (meta || fbEntry) {
+          // The RM/SFG code IS present in Active BOM or live EBS Item Master, but not in this model
           unlistedCount++;
-          const realName = meta[0] || (obs.desc || `RM #${code}`);
-          const realUom = meta[1] || msgUomVal || 'PCS';
-          const realPrice = parseFloat(meta[2]) || 0;
+          const realName = (meta && meta[0]) || (fbEntry && fbEntry[0]) || (obs.desc || `RM #${code}`);
+          const realUom = (meta && meta[1]) || (fbEntry && fbEntry[1]) || msgUomVal || 'PCS';
+          const realPrice = (meta && parseFloat(meta[2])) || 0;
           const bomQtyVal = msgBomQty > 0 ? msgBomQty : 0;
           const deltaVal = obs.qty - bomQtyVal;
           const bomCostVal = bomQtyVal * realPrice;
