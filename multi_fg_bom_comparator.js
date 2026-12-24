@@ -84,9 +84,12 @@
   }
 
   function normCategory(comp) {
-    var raw = String((comp && (comp.MinorCategory || comp.Store || comp.Category)) || '').trim().toLowerCase();
-    if (raw.indexOf('import') !== -1 || raw === 'imp') return 'Import';
-    if (raw.indexOf('local') !== -1 || raw === 'loc') return 'Local';
+    var raw = String((comp && (comp.MinorCategory || comp.Store || comp.Category || comp.Source)) || '').trim();
+    var low = raw.toLowerCase();
+    if (low.indexOf('import') !== -1 || low === 'imp') return 'Import';
+    if (low.indexOf('local') !== -1 || low === 'loc') return 'Local';
+    if (low.indexOf('in-house') !== -1 || low.indexOf('sfg') !== -1 || low.indexOf('semi') !== -1 || low === 'sa') return 'In-House (SFG)';
+    if (low.indexOf('fg') !== -1 || low.indexOf('finished') !== -1) return 'In-House (FG)';
     return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Unspecified';
   }
 
