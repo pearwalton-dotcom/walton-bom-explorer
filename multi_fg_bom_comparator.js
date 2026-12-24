@@ -261,6 +261,77 @@
     return {};
   }
 
+  var _rmSourceCache = null;
+  function getRmSourceFromWhereUsed(rmCode) {
+    if (!_rmSourceCache) {
+      _rmSourceCache = new Map();
+      try {
+        var wu = (typeof RM_WHERE_USED_DATA !== 'undefined' && RM_WHERE_USED_DATA) || window.RM_WHERE_USED_DATA;
+        var usages = (wu && wu.usages) || {};
+        for (var k in usages) {
+          if (!Object.prototype.hasOwnProperty.call(usages, k)) continue;
+          var list = usages[k];
+          if (!Array.isArray(list)) continue;
+          for (var i = 0; i < list.length; i++) {
+            var s = list[i] && list[i][7] ? String(list[i][7]).trim() : '';
+            if (s) {
+              var sl = s.toLowerCase();
+              if (sl.indexOf('import') !== -1) { _rmSourceCache.set(k, 'Import'); break; }
+              if (sl.indexOf('local') !== -1) { _rmSourceCache.set(k, 'Local'); break; }
+            }
+          }
+        }
+      } catch (e) {}
+    }
+    return _rmSourceCache.get(rmCode) || '';
+  }
+
+  function isBlankOrPlaceholderName(n) {
+    if (!n) return true;
+    var s = String(n).trim();
+    return !s || s.indexOf('RM #') === 0 || s.indexOf('Unknown RM #') === 0;
+  }
+
+  function getItemMasterEntry(rmCode) {
+    var code = String(rmCode || '').trim();
+    var name = '';
+    var uom = '';
+    var price = 0;
+    var source = '';
+    if (!code) return { name: '', uom: '', price: 0, source: '' };
+
+    // 1. Active leaf RM metadata (RM_WHERE_USED_DATA)
+    var meta = getRmMetaMap();
+    var rmM = meta[code];
+    if (rmM) {
+      if (rmM[0] && String(rmM[0]).trim()) name = String(rmM[0]).trim();
+      if (rmM[1] && String(rmM[1]).trim()) uom = String(rmM[1]).trim();
+      if (rmM[2] != null) price = parseFloat(rmM[2]) || 0;
+    }
+    source = getRmSourceFromWhereUsed(code);
+
+    // 2. Live EBS Item Master Fallback (covers all SFG/SA + obsolete/removed RMs + blank names)
+    var fbRoot = window.EBS_ITEM_MASTER_FALLBACK;
+    var fbItems = fbRoot && fbRoot.items ? fbRoot.items : null;
+    var fb = fbItems ? fbItems[code] : null;
+    if (fb) {
+      if (isBlankOrPlaceholderName(name) && fb[0] && String(fb[0]).trim()) name = String(fb[0]).trim();
+      if (!uom && fb[1] && String(fb[1]).trim()) uom = String(fb[1]).trim();
+      if (!source && fb[2] && String(fb[2]).trim()) source = String(fb[2]).trim();
+    }
+
+    // 3. ACTIVE_BOM_CATALOG fallback (SFG/FG items)
+    var catItem = _catalogByCode.get(code);
+    if (catItem) {
+      if (isBlankOrPlaceholderName(name) && catItem.ItemName) name = String(catItem.ItemName).trim();
+      if (!uom && catItem.UOM) uom = String(catItem.UOM).trim();
+      if (!source) source = catItem.Version ? 'In-House (FG)' : 'In-House (SFG)';
+      if (!price && catItem.RMCost) price = parseFloat(catItem.RMCost) || 0;
+    }
+
+    return { name: name, uom: uom, price: price, source: source };
+  }
+
   function getVersionOptionsForFg(fgCode) {
     var item = _catalogByCode.get(fgCode);
     var activeVer = (item && item.Version) ? String(item.Version).trim() : 'Standard';
@@ -324,19 +395,20 @@
       var meta = wu.meta || {};
       var comps = matched.map(function (m, idx) {
         var r = m.row;
-        var rmM = meta[m.rmCode];
+        var master = getItemMasterEntry(m.rmCode);
         var qty = parseFloat(r[9]) || 0;
-        var price = parseFloat(r[10]) || (rmM ? parseFloat(rmM[2]) : 0) || 0;
+        var price = parseFloat(r[10]) || master.price || 0;
+        var srcVal = r[7] || master.source || '';
         return {
           SL: idx + 1,
           RmCode: String(m.rmCode).trim(),
-          RmName: (rmM && rmM[0]) ? rmM[0] : ('RM #' + m.rmCode),
-          UOM: normUom(r[5] || (rmM && rmM[1]) || 'PCS'),
+          RmName: master.name || ('RM #' + m.rmCode),
+          UOM: normUom(r[5] || master.uom || 'PCS'),
           Qty: qty,
           Price: price,
           Value: r[11] != null ? (parseFloat(r[11]) || 0) : (qty * price),
-          MinorCategory: r[7] || '',
-          Store: r[7] || '',
+          MinorCategory: srcVal,
+          Store: srcVal,
           Locator: r[8] || ''
         };
       });
@@ -386,19 +458,21 @@
           seenKey.add(parts[0]);
           var rmCode = parts[0];
           var refCurr = currByRm.get(rmCode);
-          var rmM = meta[rmCode];
+          var master = getItemMasterEntry(rmCode);
           var qVal = parseFloat(qtys[k]) || 0;
-          var unitP = refCurr ? (parseFloat(refCurr.Price) || 0) : (rmM ? parseFloat(rmM[2]) : 0);
+          var unitP = refCurr ? (parseFloat(refCurr.Price) || 0) : (master.price || 0);
+          var resolvedName = (refCurr && !isBlankOrPlaceholderName(refCurr.RmName)) ? refCurr.RmName : (master.name || ('RM #' + rmCode));
+          var resolvedCat = (refCurr && (refCurr.MinorCategory || refCurr.Store)) || master.source || '';
           comps.push({
             SL: comps.length + 1,
             RmCode: rmCode,
-            RmName: (refCurr && refCurr.RmName) || (rmM && rmM[0]) || ('RM #' + rmCode),
-            UOM: normUom((refCurr && refCurr.UOM) || (rmM && rmM[1]) || 'PCS'),
+            RmName: resolvedName,
+            UOM: normUom((refCurr && refCurr.UOM) || master.uom || 'PCS'),
             Qty: qVal,
             Price: unitP,
             Value: qVal * unitP,
-            MinorCategory: (refCurr && (refCurr.MinorCategory || refCurr.Store)) || '',
-            Store: (refCurr && refCurr.Store) || '',
+            MinorCategory: resolvedCat,
+            Store: (refCurr && refCurr.Store) || resolvedCat,
             Locator: ''
           });
         }
@@ -445,11 +519,17 @@
       if (!isFinite(price)) price = 0;
       var val = c.Value != null ? (parseFloat(c.Value) || 0) : (qty * price);
       var cat = normCategory(c);
+      var rmNameRaw = String(c.RmName || '').trim();
+      if (isBlankOrPlaceholderName(rmNameRaw) || cat === 'Unspecified') {
+        var mInfo = getItemMasterEntry(rmCode);
+        if (isBlankOrPlaceholderName(rmNameRaw) && mInfo.name) rmNameRaw = mInfo.name;
+        if (cat === 'Unspecified' && mInfo.source) cat = normCategory({ Source: mInfo.source });
+      }
 
       if (!map.has(rmCode)) {
         map.set(rmCode, {
           rmCode: rmCode,
-          rmName: String(c.RmName || '').trim() || ('RM #' + rmCode),
+          rmName: rmNameRaw || ('RM #' + rmCode),
           uom: uom,
           uomsSet: new Set([uom]),
           category: cat,
@@ -467,6 +547,7 @@
         }
         agg.value += val;
         if (!agg.price && price) agg.price = price;
+        if (isBlankOrPlaceholderName(agg.rmName) && !isBlankOrPlaceholderName(rmNameRaw)) agg.rmName = rmNameRaw;
         if (agg.category === 'Unspecified' && cat !== 'Unspecified') agg.category = cat;
         agg.lineCount += 1;
         agg.lines.push(c);
@@ -565,8 +646,16 @@
             else status = 'NO CHANGE';
           }
 
-          var desc = (cAgg && cAgg.rmName) || (pAgg && pAgg.rmName) || ('RM #' + rmCode);
-          var cat = (cAgg && cAgg.category !== 'Unspecified') ? cAgg.category : ((pAgg && pAgg.category) || 'Unspecified');
+          var desc = (cAgg && !isBlankOrPlaceholderName(cAgg.rmName)) ? cAgg.rmName
+            : ((pAgg && !isBlankOrPlaceholderName(pAgg.rmName)) ? pAgg.rmName : '');
+          var cat = (cAgg && cAgg.category !== 'Unspecified') ? cAgg.category
+            : ((pAgg && pAgg.category !== 'Unspecified') ? pAgg.category : 'Unspecified');
+          if (!desc || cat === 'Unspecified') {
+            var masterFallback = getItemMasterEntry(rmCode);
+            if (!desc && masterFallback.name) desc = masterFallback.name;
+            if (cat === 'Unspecified' && masterFallback.source) cat = normCategory({ Source: masterFallback.source });
+          }
+          if (!desc) desc = 'RM #' + rmCode;
           var minorCat = resolveMinorCategory(rmCode, desc);
 
           _allRows.push({
@@ -1028,7 +1117,7 @@
           '<div class="mfg-filter-grid" style="margin-bottom:12px;">' +
             '<div class="mfg-field"><label>Search Item / Desc</label><input type="text" class="mfg-input" id="mfgFltSearch" placeholder="Code or description..."></div>' +
             '<div class="mfg-field"><label>UOM (Dynamic)</label><select class="mfg-select" id="mfgFltUom"><option value="ALL">All UOM</option></select></div>' +
-            '<div class="mfg-field"><label>Item Category</label><select class="mfg-select" id="mfgFltCat"><option value="ALL">All Categories</option><option value="Local">Local Item</option><option value="Import">Import Item</option><option value="Unspecified">Unspecified</option></select></div>' +
+            '<div class="mfg-field"><label>Item Category</label><select class="mfg-select" id="mfgFltCat"><option value="ALL">All Categories</option><option value="Local">Local Item</option><option value="Import">Import Item</option><option value="In-House (SFG)">In-House (SFG)</option><option value="In-House (FG)">In-House (FG)</option><option value="Unspecified">Unspecified</option></select></div>' +
             '<div class="mfg-field"><label>Change Status</label><select class="mfg-select" id="mfgFltStatus"><option value="ALL">All Status</option><option value="NEW ADDED">NEW ADDED</option><option value="REMOVED">REMOVED</option><option value="INCREASED">INCREASED</option><option value="DECREASED">DECREASED</option><option value="NO CHANGE">NO CHANGE</option><option value="UOM CHANGE">UOM CHANGE</option></select></div>' +
             '<div class="mfg-field"><label>Unique / Common</label><select class="mfg-select" id="mfgFltUnique"><option value="ALL">All Items</option><option value="UNIQUE">Unique Item Codes Only</option><option value="COMMON">Common / Multi-FG Only</option></select></div>' +
             '<div class="mfg-field"><label>FG Filter</label><select class="mfg-select" id="mfgFltFg"><option value="ALL">All Selected FG</option></select></div>' +
@@ -1413,6 +1502,7 @@
   function catBadgeHtml(cat) {
     if (cat === 'Local') return '<span class="mfg-badge mfg-cat-local">LOCAL</span>';
     if (cat === 'Import') return '<span class="mfg-badge mfg-cat-import">IMPORT</span>';
+    if (cat === 'In-House (SFG)' || cat === 'In-House (FG)') return '<span class="mfg-badge mfg-cat-sfg">' + esc(cat.toUpperCase()) + '</span>';
     return '<span class="mfg-badge mfg-st-unchanged">' + esc(cat) + '</span>';
   }
 

@@ -651,12 +651,14 @@
       const r = entry.row;
       const rmCode = entry.rmCode;
       const meta = metaMap[rmCode];
-      const rmName = (meta && meta[0]) ? meta[0] : `RM #${rmCode}`;
-      const uom = r[5] || (meta && meta[1]) || 'PCS';
+      const fbItems = (window.EBS_ITEM_MASTER_FALLBACK && window.EBS_ITEM_MASTER_FALLBACK.items) || null;
+      const fb = fbItems ? fbItems[rmCode] : null;
+      const rmName = (meta && meta[0]) ? meta[0] : ((fb && fb[0]) ? fb[0] : `RM #${rmCode}`);
+      const uom = r[5] || (meta && meta[1]) || (fb && fb[1]) || 'PCS';
       const qty = parseFloat(r[9]) || 0;
       const price = (parseFloat(r[10]) || (meta ? parseFloat(meta[2]) : 0)) || 0;
       const value = r[11] != null ? (parseFloat(r[11]) || 0) : (qty * price);
-      const store = r[7] || '';
+      const store = r[7] || (fb && fb[2]) || '';
       const locator = r[8] || '';
       totalValue += value;
       return {
