@@ -546,6 +546,19 @@
         </div>
         <div class="auto-row" style="margin-top:10px;"><button type="button" class="auto-btn auto-btn-success" id="btnSaveSchedSet">Save Scheduler &amp; Retention</button><span id="msgSaveSchedSet" style="font-size:12px;"></span></div>
       </div>
+
+      <div class="auto-panel">
+        <div class="auto-panel-title"><span>Google Drive OAuth 2.0 Write Setup (Windows DPAPI Vault)</span></div>
+        <div style="font-size:12px;color:#475569;margin-bottom:8px;">Paste your authorized Google OAuth 2.0 JSON (<code>client_id</code>, <code>client_secret</code>, <code>refresh_token</code>) to enable automated monthly Drive uploads. Stored encrypted via Windows DPAPI — never in plaintext or localStorage.</div>
+        <label class="auto-field">OAuth Authorized User JSON (write-only)
+          <textarea id="inpGDriveOauthJson" rows="3" placeholder='{"type":"authorized_user","client_id":"...","client_secret":"...","refresh_token":"..."}' style="width:100%;font-family:monospace;font-size:11.5px;padding:6px;border:1px solid #cbd5e1;border-radius:6px;"></textarea>
+        </label>
+        <div class="auto-row" style="margin-top:10px;">
+          <button type="button" class="auto-btn auto-btn-success" id="btnSaveGDriveOauth">🔒 Save &amp; Test Drive Upload Auth</button>
+          <button type="button" class="auto-btn auto-btn-primary" id="btnTestGDriveOauth">🔌 Test Existing Drive Auth</button>
+          <span id="msgGDriveOauth" style="font-size:12px;"></span>
+        </div>
+      </div>
     `;
 
     document.getElementById('btnSaveEbsSet').onclick = async () => {
@@ -593,6 +606,53 @@
       _lastSettings = null;
       await refreshStatus();
     };
+
+    const gdSaveBtn = document.getElementById('btnSaveGDriveOauth');
+    const gdTestBtn = document.getElementById('btnTestGDriveOauth');
+    if (gdSaveBtn) {
+      gdSaveBtn.onclick = async () => {
+        const m = document.getElementById('msgGDriveOauth');
+        const credentialsJson = document.getElementById('inpGDriveOauthJson').value.trim();
+        if (!credentialsJson) { m.innerHTML = '<span style="color:#f87171;">Paste OAuth JSON first.</span>'; return; }
+        gdSaveBtn.disabled = true;
+        m.innerHTML = '<span style="color:#38bdf8;">Encrypting &amp; testing Google Drive API v3...</span>';
+        try {
+          const r = await autoApi('/api/automation/gdrive-auth', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ credentialsJson, testConnection: true }),
+            timeoutMs: 30000,
+          });
+          document.getElementById('inpGDriveOauthJson').value = '';
+          m.innerHTML = r.ok
+            ? `<span style="color:#4ade80;">✓ Connected (${esc(r.folderName || 'Drive OK')})</span>`
+            : `<span style="color:#f87171;">✗ ${esc(r.errorSafe || r.error || 'Failed')}</span>`;
+          _lastSettings = null;
+          await refreshStatus();
+        } catch (e) {
+          m.innerHTML = `<span style="color:#f87171;">${esc(e.message)}</span>`;
+        } finally {
+          gdSaveBtn.disabled = false;
+        }
+      };
+    }
+    if (gdTestBtn) {
+      gdTestBtn.onclick = async () => {
+        const m = document.getElementById('msgGDriveOauth');
+        gdTestBtn.disabled = true;
+        m.innerHTML = '<span style="color:#38bdf8;">Testing existing Drive OAuth token...</span>';
+        try {
+          const r = await autoApi('/api/automation/gdrive-test', { method: 'POST', body: '{}', timeoutMs: 25000 });
+          m.innerHTML = r.ok
+            ? `<span style="color:#4ade80;">✓ Connected (${esc(r.folderName || 'Drive OK')})</span>`
+            : `<span style="color:#f87171;">✗ ${esc(r.errorSafe || r.status || 'Not configured')}</span>`;
+        } catch (e) {
+          m.innerHTML = `<span style="color:#f87171;">${esc(e.message)}</span>`;
+        } finally {
+          gdTestBtn.disabled = false;
+        }
+      };
+    }
   }
 
   async function renderAudit(body) {

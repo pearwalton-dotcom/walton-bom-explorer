@@ -1,0 +1,22 @@
+{
+    "connectionId":  "",
+    "ownerAdminId":  "",
+    "ownerAdminEmail":  "",
+    "ownerAdminName":  "",
+    "ownerRole":  "",
+    "deviceId":  "",
+    "sessionVersion":  4,
+    "status":  "DISCONNECTED",
+    "lockActive":  false,
+    "terminationVerified":  true,
+    "whatsappDisplayName":  "",
+    "maskedWhatsappNumber":  "",
+    "requestedAt":  "",
+    "qrExpiresAt":  "",
+    "connectedAt":  "",
+    "lastHeartbeatAt":  "2026-12-24T03:27:47.5805781Z",
+    "lastActivityAt":  "",
+    "disconnectedAt":  "2026-12-23T03:02:13.8464981Z",
+    "disconnectReason":  "Logged out from WhatsApp phone app. Termination verified and session unlocked.",
+    "updatedAt":  "2026-12-24T03:27:48.4914769Z"
+}
