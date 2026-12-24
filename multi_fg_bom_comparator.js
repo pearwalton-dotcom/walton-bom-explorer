@@ -2442,6 +2442,243 @@
     return parts.length ? parts.join(' | ') : 'None (All Items Shown)';
   }
 
+  var PRINT_PRESETS = {
+    A4:     { label: 'A4 (210 × 297 mm)',     w: 210, h: 297 },
+    A3:     { label: 'A3 (297 × 420 mm)',     w: 297, h: 420 },
+    A5:     { label: 'A5 (148 × 210 mm)',     w: 148, h: 210 },
+    Letter: { label: 'Letter (216 × 279 mm)', w: 215.9, h: 279.4 },
+    Legal:  { label: 'Legal (216 × 356 mm)',  w: 215.9, h: 355.6 },
+    Custom: { label: 'Custom Size (mm)',      w: 210, h: 297 }
+  };
+
+  function getDefaultPrintLayout() {
+    return {
+      preset: 'A4',
+      orientation: 'landscape', // 'landscape' | 'portrait'
+      widthMm: 297,
+      heightMm: 210,
+      marginTop: 8,
+      marginRight: 8,
+      marginBottom: 8,
+      marginLeft: 8,
+      scalePct: 100,
+      fontPt: 8.5,
+      compact: true,
+      showHeader: true,
+      repeatThead: true,
+      showGuides: true,
+      zoomMode: 'fit' // 'fit' | '50' | '75' | '100' | '125'
+    };
+  }
+
+  function loadSavedPrintLayout() {
+    var def = getDefaultPrintLayout();
+    try {
+      var raw = localStorage.getItem('walton_mfg_print_layout_v1');
+      if (!raw) return def;
+      var parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object') {
+        Object.keys(def).forEach(function (k) {
+          if (parsed[k] !== undefined && parsed[k] !== null) def[k] = parsed[k];
+        });
+      }
+    } catch (e) {}
+    return def;
+  }
+
+  function savePrintLayout(st) {
+    try { localStorage.setItem('walton_mfg_print_layout_v1', JSON.stringify(st)); } catch (e) {}
+  }
+
+  function buildPrintTableHtml(dataset) {
+    if (_viewMode === 'matrix') {
+      var r1 = _matrixCols.map(function (c) { return '<th class="fg-col">' + esc(c.fgCode) + '</th>'; }).join('');
+      var r2 = _matrixCols.map(function (c) { return '<th class="fg-name">' + esc(c.fgName || c.fgCode) + '</th>'; }).join('');
+      var r3 = _matrixCols.map(function (c) { return '<th class="fg-ver">' + esc(c.version || 'Standard') + '</th>'; }).join('');
+      var r4 = _matrixCols.map(function () { return '<th class="fg-qty">Qty</th>'; }).join('');
+      var rowsHtml = dataset.map(function (mx, i) {
+        var qTds = _matrixCols.map(function (c) {
+          var cell = mx.cells[c.fgCode];
+          if (!cell || (cell.currQty <= 1e-12 && !cell.uomConflict)) return '<td class="qty-zero">0</td>';
+          if (cell.uomConflict || mx.hasUomMismatch) return '<td class="qty-uom">' + esc(fmtQty(cell.currQty) + ' ' + cell.uom) + '</td>';
+          return '<td class="' + (mx.hasDiffAcrossFgs ? 'qty-diff' : 'qty-val') + '">' + esc(fmtQty(cell.currQty)) + '</td>';
+        }).join('');
+        var uomTxt = mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom;
+        return '<tr>' +
+          '<td class="c-sl">' + (i + 1) + '</td>' +
+          '<td class="c-minor">' + esc(mx.minorCategory || 'GENERAL / OTHERS') + '</td>' +
+          '<td class="c-code">' + esc(mx.itemCode) + '</td>' +
+          '<td class="c-desc">' + esc(mx.itemName) + '</td>' +
+          '<td class="c-uom">' + esc(uomTxt) + '</td>' +
+          '<td class="c-src">' + esc(mx.category) + '</td>' +
+          qTds +
+        '</tr>';
+      }).join('');
+      return '<table id="rptTable"><thead>' +
+        '<tr class="r1"><th rowspan="4" style="width:32px;">SL</th><th rowspan="4" style="width:105px;">Minor Category</th><th rowspan="4" style="width:64px;">Item Code</th><th rowspan="4" class="c-desc-h">Item Name / Description</th><th rowspan="4" style="width:44px;">UOM</th><th rowspan="4" style="width:78px;">Import/Local</th>' + r1 + '</tr>' +
+        '<tr class="r2">' + r2 + '</tr>' +
+        '<tr class="r3">' + r3 + '</tr>' +
+        '<tr class="r4">' + r4 + '</tr>' +
+      '</thead><tbody>' + rowsHtml + '</tbody></table>';
+    }
+    if (_viewMode === 'unique') {
+      var uRows = dataset.map(function (u, i) {
+        return '<tr>' +
+          '<td class="c-sl">' + (i + 1) + '</td>' +
+          '<td class="c-minor">' + esc(u.minorCategory || 'GENERAL / OTHERS') + '</td>' +
+          '<td class="c-code">' + esc(u.itemCode) + '</td>' +
+          '<td class="c-desc">' + esc(u.itemDesc) + '</td>' +
+          '<td class="c-src">' + esc(u.category) + '</td>' +
+          '<td class="c-uom">' + esc(u.uom) + '</td>' +
+          '<td class="c-uom">' + u.fgCount + ' FG (' + (u.isCommon ? 'COMMON' : 'UNIQUE') + ')</td>' +
+          '<td class="c-desc">' + esc(u.breakdownText) + '</td>' +
+          '<td class="qty-val">' + esc(fmtQty(u.totalCurrQty) + ' ' + u.uom) + '</td>' +
+        '</tr>';
+      }).join('');
+      return '<table id="rptTable"><thead><tr class="r1">' +
+        '<th style="width:32px;">SL</th><th style="width:100px;">Minor Category</th><th style="width:64px;">Item Code</th><th class="c-desc-h">Item Description</th><th style="width:78px;">Source</th><th style="width:42px;">UOM</th><th style="width:72px;">FG Usage</th><th>FG-wise Breakdown</th><th style="width:80px;">Consolidated Qty</th>' +
+      '</tr></thead><tbody>' + uRows + '</tbody></table>';
+    }
+    var dRows = dataset.map(function (r, i) {
+      var diffTxt = r.uomConflict ? (r.prevUom + ' -> ' + r.currUom) : (r.qtyDiff == null ? '0' : ((r.qtyDiff > 0 ? '+' : '') + fmtQty(r.qtyDiff) + ' ' + r.uom));
+      return '<tr>' +
+        '<td class="c-sl">' + (i + 1) + '</td>' +
+        '<td class="c-minor">' + esc(r.minorCategory || 'GENERAL / OTHERS') + '</td>' +
+        '<td class="c-desc"><strong>' + esc(r.fgCode) + '</strong><br><span style="font-size:0.85em;color:#475569;">' + esc(r.fgName || '') + '</span></td>' +
+        '<td class="c-uom">' + esc(r.fgVersion) + '</td>' +
+        '<td class="c-code">' + esc(r.itemCode) + '</td>' +
+        '<td class="c-desc">' + esc(r.itemDesc) + '</td>' +
+        '<td class="c-src">' + esc(r.category) + '</td>' +
+        '<td class="c-uom">' + esc(r.uomConflict ? (r.prevUom + '/' + r.currUom) : r.uom) + '</td>' +
+        '<td class="qty-val">' + esc(fmtQty(r.prevQty)) + '</td>' +
+        '<td class="qty-val">' + esc(fmtQty(r.currQty)) + '</td>' +
+        '<td class="' + (r.qtyDiff > 1e-9 ? 'qty-diff' : 'qty-val') + '">' + esc(diffTxt) + '</td>' +
+        '<td class="c-src">' + esc(r.status) + '</td>' +
+      '</tr>';
+    }).join('');
+    return '<table id="rptTable"><thead><tr class="r1">' +
+      '<th style="width:30px;">SL</th><th style="width:90px;">Minor Category</th><th>FG Code &amp; Model</th><th style="width:64px;">Version</th><th style="width:60px;">Item Code</th><th class="c-desc-h">Item Description</th><th style="width:72px;">Source</th><th style="width:40px;">UOM</th><th style="width:50px;">Prev Qty</th><th style="width:50px;">Curr Qty</th><th style="width:60px;">Diff</th><th style="width:64px;">Status</th>' +
+    '</tr></thead><tbody>' + dRows + '</tbody></table>';
+  }
+
+  function buildPrintDynamicCss(st) {
+    var padCell = st.compact ? '2.5px 4px' : '5px 6px';
+    var printW = Math.max(20, st.widthMm - st.marginLeft - st.marginRight);
+    var printH = Math.max(20, st.heightMm - st.marginTop - st.marginBottom);
+    var scaleVal = Math.max(0.3, Math.min(2.0, (Number(st.scalePct) || 100) / 100));
+    var theadDisp = st.repeatThead ? 'table-header-group' : 'row-group';
+    return '' +
+      '@page { size: ' + st.widthMm + 'mm ' + st.heightMm + 'mm; margin: ' + st.marginTop + 'mm ' + st.marginRight + 'mm ' + st.marginBottom + 'mm ' + st.marginLeft + 'mm; }\n' +
+      'html { background: #475569; }\n' +
+      'body { margin: 0; padding: 18px 0 36px; display: flex; flex-direction: column; align-items: center; background: transparent; }\n' +
+      '.paper-scaler { transform-origin: top center; transition: transform 0.12s ease; }\n' +
+      '.paper-sheet {\n' +
+      '  position: relative;\n' +
+      '  width: ' + st.widthMm + 'mm;\n' +
+      '  min-height: ' + st.heightMm + 'mm;\n' +
+      '  padding: ' + st.marginTop + 'mm ' + st.marginRight + 'mm ' + st.marginBottom + 'mm ' + st.marginLeft + 'mm;\n' +
+      '  background: #ffffff;\n' +
+      '  color: #0f172a;\n' +
+      '  box-shadow: 0 14px 40px rgba(2, 6, 23, 0.45);\n' +
+      '  box-sizing: border-box;\n' +
+      '  overflow: hidden;\n' +
+      '}\n' +
+      (st.showGuides ? (
+        '.paper-sheet::before {\n' +
+        '  content: ""; position: absolute;\n' +
+        '  top: ' + st.marginTop + 'mm; right: ' + st.marginRight + 'mm; bottom: ' + st.marginBottom + 'mm; left: ' + st.marginLeft + 'mm;\n' +
+        '  border: 1px dashed rgba(37, 99, 235, 0.5);\n' +
+        '  pointer-events: none; z-index: 5;\n' +
+        '}\n' +
+        '.page-guides { position: absolute; left: 0; right: 0; top: 0; bottom: 0; pointer-events: none; z-index: 6; }\n' +
+        '.page-break-line { position: absolute; left: 0; right: 0; border-top: 2px dashed #ef4444; }\n' +
+        '.page-break-tag { position: absolute; right: 4mm; top: -16px; background: #ef4444; color: #fff; font-size: 9px; font-weight: 800; padding: 1px 6px; border-radius: 3px; font-family: Arial, sans-serif; }\n'
+      ) : (
+        '.page-guides { display: none; }\n'
+      )) +
+      '.content-wrap { width: ' + printW + 'mm; box-sizing: border-box; overflow: visible; }\n' +
+      '.content-scale { width: ' + (100 / scaleVal).toFixed(2) + '%; transform: scale(' + scaleVal + '); transform-origin: top left; }\n' +
+      '.rpt-head { display: ' + (st.showHeader ? 'flex' : 'none') + '; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #002b6b; padding-bottom: 5px; margin-bottom: 6px; gap: 10px; }\n' +
+      'table { width: 100%; border-collapse: collapse; font-size: ' + st.fontPt + 'pt; table-layout: auto; }\n' +
+      'thead { display: ' + theadDisp + '; }\n' +
+      'th, td { padding: ' + padCell + '; border: 1px solid #94a3b8; }\n' +
+      'tr.r1 th { font-size: ' + st.fontPt + 'pt; }\n' +
+      'tr.r2 th, tr.r3 th, tr.r4 th { font-size: ' + Math.max(5.5, st.fontPt - 0.8).toFixed(1) + 'pt; }\n' +
+      '/* Preview helper height marker: printableH=' + printH + 'mm */\n' +
+      '@media print {\n' +
+      '  html, body { background: #ffffff !important; padding: 0 !important; margin: 0 !important; display: block !important; }\n' +
+      '  .paper-scaler { transform: none !important; }\n' +
+      '  .paper-sheet { width: auto !important; min-height: auto !important; padding: 0 !important; box-shadow: none !important; overflow: visible !important; }\n' +
+      '  .paper-sheet::before, .page-guides { display: none !important; }\n' +
+      '  .content-wrap { width: 100% !important; }\n' +
+      '  .content-scale { width: ' + (100 / scaleVal).toFixed(2) + '% !important; transform: scale(' + scaleVal + ') !important; transform-origin: top left !important; }\n' +
+      '  tr { break-inside: avoid !important; page-break-inside: avoid !important; }\n' +
+      '}\n';
+  }
+
+  function buildPrintPreviewDocument(st, viewLabel, tableHtml, fgSummary, filterTxt, srcText, printedAt, rowCount, masterTotal) {
+    return '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">' +
+      '<title>' + esc(viewLabel) + ' — Walton BOM Print Preview</title>' +
+      '<style>' +
+        '* { box-sizing: border-box; }' +
+        'body { font-family: "Segoe UI", Arial, sans-serif; color: #0f172a; -webkit-print-color-adjust: exact; print-color-adjust: exact; }' +
+        '.rpt-title { font-size: 13.5pt; font-weight: 800; color: #002b6b; margin: 0 0 2px; }' +
+        '.rpt-meta { font-size: 8pt; color: #334155; line-height: 1.4; }' +
+        '.rpt-right { text-align: right; font-size: 7.5pt; color: #475569; white-space: nowrap; line-height: 1.4; }' +
+        'th, td { text-align: center; vertical-align: middle; word-break: break-word; overflow-wrap: break-word; }' +
+        'tr.r1 th { background: #002b6b; color: #ffffff; font-weight: 800; }' +
+        'tr.r2 th { background: #0d3f88; color: #f8fafc; font-weight: 600; line-height: 1.2; }' +
+        'tr.r3 th { background: #bddbfa; color: #002154; font-weight: 800; }' +
+        'tr.r4 th { background: #dbeafe; color: #002154; font-weight: 800; border-bottom: 2px solid #002b6b; }' +
+        'tbody tr:nth-child(even) td { background: #f8fafc; }' +
+        'td.c-sl, td.c-uom { font-weight: 700; white-space: nowrap; }' +
+        'td.c-code { font-weight: 800; color: #002b6b; white-space: nowrap; }' +
+        'td.c-minor { font-weight: 700; font-size: 0.9em; color: #1e3a8a; }' +
+        'td.c-desc { text-align: left; }' +
+        'td.qty-val { font-family: Consolas, monospace; font-weight: 700; }' +
+        'td.qty-zero { font-family: Consolas, monospace; color: #64748b; }' +
+        'td.qty-diff { font-family: Consolas, monospace; font-weight: 800; background: #fef9c3 !important; color: #854d0e; }' +
+        'td.qty-uom { font-family: Consolas, monospace; font-weight: 800; background: #f3e8ff !important; color: #6b21a8; }' +
+        '.rpt-foot { margin-top: 6px; font-size: 7.5pt; color: #64748b; display: flex; justify-content: space-between; }' +
+      '</style>' +
+      '<style id="mfgDynamicPageStyle">' + buildPrintDynamicCss(st) + '</style>' +
+      '</head><body>' +
+      '<div class="paper-scaler" id="paperScaler">' +
+        '<div class="paper-sheet" id="paperSheet">' +
+          '<div class="page-guides" id="pageGuides"></div>' +
+          '<div class="content-wrap" id="contentWrap">' +
+            '<div class="content-scale" id="contentScale">' +
+              '<div class="rpt-head">' +
+                '<div>' +
+                  '<h1 class="rpt-title">' + esc(viewLabel) + '</h1>' +
+                  '<div class="rpt-meta"><strong>Selected FG(s):</strong> ' + esc(fgSummary) + '<br><strong>Active Filters:</strong> ' + esc(filterTxt) + '</div>' +
+                '</div>' +
+                '<div class="rpt-right">' +
+                  '<strong>Walton BOM Intelligence</strong><br>' +
+                  'Rows: <strong>' + rowCount.toLocaleString('en-US') + '</strong> / ' + masterTotal.toLocaleString('en-US') + '<br>' +
+                  esc(srcText) + '<br>' +
+                  'Printed: ' + esc(printedAt) +
+                '</div>' +
+              '</div>' +
+              tableHtml +
+              '<div class="rpt-foot"><span>Walton Hi-Tech Industries PLC. — RAC / CAC / Chiller BOM System</span><span>Total Rows: ' + rowCount.toLocaleString('en-US') + '</span></div>' +
+            '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+      '</body></html>';
+  }
+
+  function closePrintStudio() {
+    var existing = document.getElementById('mfgPrintStudioModal');
+    if (existing) existing.remove();
+    document.removeEventListener('keydown', _onPrintStudioEsc, true);
+  }
+
+  function _onPrintStudioEsc(e) {
+    if (e.key === 'Escape') closePrintStudio();
+  }
+
   function printCurrentTable() {
     if (!_allRows.length) {
       alert('Run Compare BOM first before printing.');
@@ -2460,180 +2697,360 @@
       return;
     }
 
-    var tableHtml = '';
-    if (_viewMode === 'matrix') {
-      var r1 = _matrixCols.map(function (c) { return '<th class="fg-col">' + esc(c.fgCode) + '</th>'; }).join('');
-      var r2 = _matrixCols.map(function (c) { return '<th class="fg-name">' + esc(c.fgName || c.fgCode) + '</th>'; }).join('');
-      var r3 = _matrixCols.map(function (c) { return '<th class="fg-ver">' + esc(c.version || 'Standard') + '</th>'; }).join('');
-      var r4 = _matrixCols.map(function () { return '<th class="fg-qty">Qty</th>'; }).join('');
-      var rowsHtml = dataset.map(function (mx, i) {
-        var qTds = _matrixCols.map(function (c) {
-          var cell = mx.cells[c.fgCode];
-          if (!cell || (cell.currQty <= 1e-12 && !cell.uomConflict)) {
-            return '<td class="qty-zero">0</td>';
-          }
-          if (cell.uomConflict || mx.hasUomMismatch) {
-            return '<td class="qty-uom">' + esc(fmtQty(cell.currQty) + ' ' + cell.uom) + '</td>';
-          }
-          return '<td class="' + (mx.hasDiffAcrossFgs ? 'qty-diff' : 'qty-val') + '">' + esc(fmtQty(cell.currQty)) + '</td>';
-        }).join('');
-        var uomTxt = mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom;
-        return '<tr>' +
-          '<td class="c-sl">' + (i + 1) + '</td>' +
-          '<td class="c-minor">' + esc(mx.minorCategory || 'GENERAL / OTHERS') + '</td>' +
-          '<td class="c-code">' + esc(mx.itemCode) + '</td>' +
-          '<td class="c-desc">' + esc(mx.itemName) + '</td>' +
-          '<td class="c-uom">' + esc(uomTxt) + '</td>' +
-          '<td class="c-src">' + esc(mx.category) + '</td>' +
-          qTds +
-        '</tr>';
-      }).join('');
-      tableHtml = '<table><thead>' +
-        '<tr class="r1"><th rowspan="4" style="width:36px;">SL</th><th rowspan="4" style="width:110px;">Minor Category</th><th rowspan="4" style="width:68px;">Item Code</th><th rowspan="4" class="c-desc-h">Item Name / Description</th><th rowspan="4" style="width:46px;">UOM</th><th rowspan="4" style="width:82px;">Import/Local</th>' + r1 + '</tr>' +
-        '<tr class="r2">' + r2 + '</tr>' +
-        '<tr class="r3">' + r3 + '</tr>' +
-        '<tr class="r4">' + r4 + '</tr>' +
-      '</thead><tbody>' + rowsHtml + '</tbody></table>';
-    } else if (_viewMode === 'unique') {
-      var uRows = dataset.map(function (u, i) {
-        return '<tr>' +
-          '<td class="c-sl">' + (i + 1) + '</td>' +
-          '<td class="c-minor">' + esc(u.minorCategory || 'GENERAL / OTHERS') + '</td>' +
-          '<td class="c-code">' + esc(u.itemCode) + '</td>' +
-          '<td class="c-desc">' + esc(u.itemDesc) + '</td>' +
-          '<td class="c-src">' + esc(u.category) + '</td>' +
-          '<td class="c-uom">' + esc(u.uom) + '</td>' +
-          '<td class="c-uom">' + u.fgCount + ' FG (' + (u.isCommon ? 'COMMON' : 'UNIQUE') + ')</td>' +
-          '<td class="c-desc">' + esc(u.breakdownText) + '</td>' +
-          '<td class="qty-val">' + esc(fmtQty(u.totalCurrQty) + ' ' + u.uom) + '</td>' +
-        '</tr>';
-      }).join('');
-      tableHtml = '<table><thead><tr class="r1">' +
-        '<th style="width:34px;">SL</th><th style="width:105px;">Minor Category</th><th style="width:66px;">Item Code</th><th class="c-desc-h">Item Description</th><th style="width:80px;">Source</th><th style="width:44px;">UOM</th><th style="width:74px;">FG Usage</th><th>FG-wise Breakdown</th><th style="width:84px;">Consolidated Qty</th>' +
-      '</tr></thead><tbody>' + uRows + '</tbody></table>';
-    } else {
-      var dRows = dataset.map(function (r, i) {
-        var diffTxt = r.uomConflict ? (r.prevUom + ' -> ' + r.currUom) : (r.qtyDiff == null ? '0' : ((r.qtyDiff > 0 ? '+' : '') + fmtQty(r.qtyDiff) + ' ' + r.uom));
-        return '<tr>' +
-          '<td class="c-sl">' + (i + 1) + '</td>' +
-          '<td class="c-minor">' + esc(r.minorCategory || 'GENERAL / OTHERS') + '</td>' +
-          '<td class="c-desc"><strong>' + esc(r.fgCode) + '</strong><br><span style="font-size:8.5px;color:#475569;">' + esc(r.fgName || '') + '</span></td>' +
-          '<td class="c-uom">' + esc(r.fgVersion) + '</td>' +
-          '<td class="c-code">' + esc(r.itemCode) + '</td>' +
-          '<td class="c-desc">' + esc(r.itemDesc) + '</td>' +
-          '<td class="c-src">' + esc(r.category) + '</td>' +
-          '<td class="c-uom">' + esc(r.uomConflict ? (r.prevUom + '/' + r.currUom) : r.uom) + '</td>' +
-          '<td class="qty-val">' + esc(fmtQty(r.prevQty)) + '</td>' +
-          '<td class="qty-val">' + esc(fmtQty(r.currQty)) + '</td>' +
-          '<td class="' + (r.qtyDiff > 1e-9 ? 'qty-diff' : 'qty-val') + '">' + esc(diffTxt) + '</td>' +
-          '<td class="c-src">' + esc(r.status) + '</td>' +
-        '</tr>';
-      }).join('');
-      tableHtml = '<table><thead><tr class="r1">' +
-        '<th style="width:32px;">SL</th><th style="width:95px;">Minor Category</th><th>FG Code &amp; Model</th><th style="width:68px;">Version</th><th style="width:62px;">Item Code</th><th class="c-desc-h">Item Description</th><th style="width:74px;">Source</th><th style="width:42px;">UOM</th><th style="width:52px;">Prev Qty</th><th style="width:52px;">Curr Qty</th><th style="width:64px;">Diff</th><th style="width:68px;">Status</th>' +
-      '</tr></thead><tbody>' + dRows + '</tbody></table>';
-    }
+    closePrintStudio();
 
+    var st = loadSavedPrintLayout();
+    var tableHtml = buildPrintTableHtml(dataset);
     var fgSummary = _matrixCols.map(function (c) { return c.fgCode + ' (' + (c.version || 'Standard') + ')'; }).join(', ');
     var srcTitleEl = document.getElementById('mfgSourceStatusTitle');
     var srcText = srcTitleEl ? srcTitleEl.textContent : 'Active BOM Repository';
     var printedAt = new Date().toLocaleString('en-GB', { hour12: true });
     var filterTxt = buildActiveFilterSummaryText(_viewMode);
 
-    var docHtml = '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">' +
-      '<title>' + esc(viewLabel) + ' — Walton BOM</title>' +
-      '<style id="pageOrientStyle">@page { size: A4 landscape; margin: 8mm; }</style>' +
-      '<style>' +
-        '* { box-sizing: border-box; }' +
-        'body { font-family: "Segoe UI", Arial, sans-serif; margin: 0; padding: 12px; color: #0f172a; background: #ffffff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }' +
-        '.print-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #0f172a; color: #fff; padding: 8px 12px; border-radius: 8px; margin-bottom: 10px; }' +
-        '.print-bar button { border: none; border-radius: 6px; padding: 6px 12px; font-weight: 700; font-size: 12px; cursor: pointer; }' +
-        '.pb-print { background: #2563eb; color: #fff; }' +
-        '.pb-orient { background: #334155; color: #fff; }' +
-        '.pb-close { background: #ef4444; color: #fff; margin-left: auto; }' +
-        '.rpt-head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #002b6b; padding-bottom: 6px; margin-bottom: 8px; gap: 12px; }' +
-        '.rpt-title { font-size: 16px; font-weight: 800; color: #002b6b; margin: 0 0 2px; }' +
-        '.rpt-meta { font-size: 10px; color: #334155; line-height: 1.45; }' +
-        '.rpt-right { text-align: right; font-size: 9.5px; color: #475569; white-space: nowrap; }' +
-        'table { width: 100%; border-collapse: collapse; font-size: 9.5px; table-layout: auto; }' +
-        'thead { display: table-header-group; }' +
-        'tr { break-inside: avoid; page-break-inside: avoid; }' +
-        'th, td { border: 1px solid #94a3b8; padding: 4px 5px; text-align: center; vertical-align: middle; word-break: break-word; overflow-wrap: break-word; }' +
-        'tr.r1 th { background: #002b6b; color: #ffffff; font-weight: 800; font-size: 9.5px; }' +
-        'tr.r2 th { background: #0d3f88; color: #f8fafc; font-weight: 600; font-size: 8.5px; line-height: 1.25; }' +
-        'tr.r3 th { background: #bddbfa; color: #002154; font-weight: 800; font-size: 8.5px; }' +
-        'tr.r4 th { background: #dbeafe; color: #002154; font-weight: 800; font-size: 8.5px; border-bottom: 2px solid #002b6b; }' +
-        'tbody tr:nth-child(even) td { background: #f8fafc; }' +
-        'td.c-sl, td.c-uom { font-weight: 700; white-space: nowrap; }' +
-        'td.c-code { font-weight: 800; color: #002b6b; white-space: nowrap; }' +
-        'td.c-minor { font-weight: 700; font-size: 8.5px; color: #1e3a8a; }' +
-        'td.c-desc { text-align: left; }' +
-        'td.qty-val { font-family: Consolas, monospace; font-weight: 700; }' +
-        'td.qty-zero { font-family: Consolas, monospace; color: #64748b; }' +
-        'td.qty-diff { font-family: Consolas, monospace; font-weight: 800; background: #fef9c3 !important; color: #854d0e; }' +
-        'td.qty-uom { font-family: Consolas, monospace; font-weight: 800; background: #f3e8ff !important; color: #6b21a8; }' +
-        '.rpt-foot { margin-top: 8px; font-size: 9px; color: #64748b; display: flex; justify-content: space-between; }' +
-        '@media print { body { padding: 0; } .no-print { display: none !important; } }' +
-      '</style></head><body>' +
-      '<div class="print-bar no-print">' +
-        '<button type="button" class="pb-print" onclick="window.print()">🖨 Print / Save as PDF</button>' +
-        '<button type="button" class="pb-orient" id="orientBtn" onclick="toggleOrient()">Switch to Portrait</button>' +
-        '<span style="font-size:11px;color:#cbd5e1;">Showing ' + dataset.length.toLocaleString('en-US') + ' of ' + masterTotal.toLocaleString('en-US') + ' items</span>' +
-        '<button type="button" class="pb-close" onclick="window.close()">✕ Close</button>' +
-      '</div>' +
-      '<div class="rpt-head">' +
-        '<div>' +
-          '<h1 class="rpt-title">' + esc(viewLabel) + '</h1>' +
-          '<div class="rpt-meta"><strong>Selected FG(s):</strong> ' + esc(fgSummary) + '<br><strong>Active Filters:</strong> ' + esc(filterTxt) + '</div>' +
-        '</div>' +
-        '<div class="rpt-right">' +
-          '<strong>Walton BOM Intelligence</strong><br>' +
-          'Rows: <strong>' + dataset.length.toLocaleString('en-US') + '</strong> / ' + masterTotal.toLocaleString('en-US') + '<br>' +
-          esc(srcText) + '<br>' +
-          'Printed: ' + esc(printedAt) +
+    var presetOpts = Object.keys(PRINT_PRESETS).map(function (k) {
+      return '<option value="' + esc(k) + '"' + (st.preset === k ? ' selected' : '') + '>' + esc(PRINT_PRESETS[k].label) + '</option>';
+    }).join('');
+
+    var modal = document.createElement('div');
+    modal.id = 'mfgPrintStudioModal';
+    modal.className = 'mfg-ps-backdrop';
+    modal.innerHTML =
+      '<div class="mfg-ps-topbar">' +
+        '<div class="mfg-ps-title">🖨 Print Layout &amp; Live Preview Studio <span class="sub">' + dataset.length.toLocaleString('en-US') + ' of ' + masterTotal.toLocaleString('en-US') + ' rows</span></div>' +
+        '<div class="mfg-ps-top-actions">' +
+          '<button type="button" class="mfg-ps-btn" id="mfgPsReset">↺ Reset</button>' +
+          '<button type="button" class="mfg-ps-btn" id="mfgPsNewTab">↗ Open Tab</button>' +
+          '<button type="button" class="mfg-ps-btn primary" id="mfgPsPrintNow">🖨 Print / Save PDF</button>' +
+          '<button type="button" class="mfg-ps-btn danger" id="mfgPsClose">✕ Close</button>' +
         '</div>' +
       '</div>' +
-      tableHtml +
-      '<div class="rpt-foot"><span>Walton Hi-Tech Industries PLC. — RAC / CAC / Chiller BOM System</span><span>Total Printed Rows: ' + dataset.length.toLocaleString('en-US') + '</span></div>' +
-      '<script>' +
-        'var _isLand = true;' +
-        'function toggleOrient() {' +
-          '_isLand = !_isLand;' +
-          'document.getElementById("pageOrientStyle").textContent = "@page { size: A4 " + (_isLand ? "landscape" : "portrait") + "; margin: 8mm; }";' +
-          'document.getElementById("orientBtn").textContent = _isLand ? "Switch to Portrait" : "Switch to Landscape";' +
-        '}' +
-        'window.onload = function() { setTimeout(function() { window.print(); }, 250); };' +
-      '<\/script>' +
-      '</body></html>';
+      '<div class="mfg-ps-workspace">' +
+        '<aside class="mfg-ps-sidebar">' +
+          '<div class="mfg-ps-section">' +
+            '<div class="mfg-ps-sec-title">Paper Size &amp; Orientation</div>' +
+            '<div class="mfg-ps-field"><label>Paper Size</label><select id="psPreset">' + presetOpts + '</select></div>' +
+            '<div class="mfg-ps-seg">' +
+              '<button type="button" class="mfg-ps-seg-btn' + (st.orientation === 'landscape' ? ' is-active' : '') + '" data-ps-orient="landscape">▭ Landscape</button>' +
+              '<button type="button" class="mfg-ps-seg-btn' + (st.orientation === 'portrait' ? ' is-active' : '') + '" data-ps-orient="portrait">▯ Portrait</button>' +
+            '</div>' +
+            '<div class="mfg-ps-grid2">' +
+              '<div class="mfg-ps-field"><label>Width (mm)</label><input type="number" id="psWidth" min="60" max="1000" step="0.5" value="' + st.widthMm + '"></div>' +
+              '<div class="mfg-ps-field"><label>Height (mm)</label><input type="number" id="psHeight" min="60" max="1000" step="0.5" value="' + st.heightMm + '"></div>' +
+            '</div>' +
+          '</div>' +
 
-    var win = null;
-    try {
-      win = window.open('', '_blank', 'width=1200,height=800');
-    } catch (e) { win = null; }
+          '<div class="mfg-ps-section">' +
+            '<div class="mfg-ps-sec-title">Margins (mm)</div>' +
+            '<div class="mfg-ps-chips">' +
+              '<button type="button" class="mfg-ps-chip" data-ps-margin="0">0mm</button>' +
+              '<button type="button" class="mfg-ps-chip" data-ps-margin="5">Narrow (5)</button>' +
+              '<button type="button" class="mfg-ps-chip" data-ps-margin="10">Normal (10)</button>' +
+              '<button type="button" class="mfg-ps-chip" data-ps-margin="18">Wide (18)</button>' +
+            '</div>' +
+            '<div class="mfg-ps-grid2">' +
+              '<div class="mfg-ps-field"><label>Top</label><input type="number" id="psMTop" min="0" max="80" step="1" value="' + st.marginTop + '"></div>' +
+              '<div class="mfg-ps-field"><label>Bottom</label><input type="number" id="psMBot" min="0" max="80" step="1" value="' + st.marginBottom + '"></div>' +
+              '<div class="mfg-ps-field"><label>Left</label><input type="number" id="psMLeft" min="0" max="80" step="1" value="' + st.marginLeft + '"></div>' +
+              '<div class="mfg-ps-field"><label>Right</label><input type="number" id="psMRight" min="0" max="80" step="1" value="' + st.marginRight + '"></div>' +
+            '</div>' +
+          '</div>' +
 
-    if (win && win.document) {
-      win.document.open();
-      win.document.write(docHtml);
-      win.document.close();
-      return;
-    }
+          '<div class="mfg-ps-section">' +
+            '<div class="mfg-ps-sec-title">Scale, Font &amp; Display</div>' +
+            '<div class="mfg-ps-field">' +
+              '<label><span>Table Scale</span><strong id="psScaleVal">' + st.scalePct + '%</strong></label>' +
+              '<input type="range" class="mfg-ps-range" id="psScale" min="35" max="150" step="1" value="' + st.scalePct + '">' +
+              '<div class="mfg-ps-chips" style="margin-top:3px;">' +
+                '<button type="button" class="mfg-ps-chip" id="psFitWidth">Fit Table Width</button>' +
+                '<button type="button" class="mfg-ps-chip" data-ps-scale="75">75%</button>' +
+                '<button type="button" class="mfg-ps-chip" data-ps-scale="100">100%</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="mfg-ps-field">' +
+              '<label><span>Font Size</span><strong id="psFontVal">' + st.fontPt + ' pt</strong></label>' +
+              '<input type="range" class="mfg-ps-range" id="psFont" min="5.5" max="12" step="0.5" value="' + st.fontPt + '">' +
+            '</div>' +
+            '<label class="mfg-ps-chk"><input type="checkbox" id="psChkHeader"' + (st.showHeader ? ' checked' : '') + '> Show Report Header</label>' +
+            '<label class="mfg-ps-chk"><input type="checkbox" id="psChkRepeat"' + (st.repeatThead ? ' checked' : '') + '> Repeat Table Header Every Page</label>' +
+            '<label class="mfg-ps-chk"><input type="checkbox" id="psChkCompact"' + (st.compact ? ' checked' : '') + '> Compact Row Padding</label>' +
+            '<label class="mfg-ps-chk"><input type="checkbox" id="psChkGuides"' + (st.showGuides ? ' checked' : '') + '> Show Margin &amp; Page-Break Guides</label>' +
+          '</div>' +
 
-    // Popup blocked fallback: print via hidden iframe
-    var oldFrame = document.getElementById('mfgPrintIframe');
-    if (oldFrame) oldFrame.remove();
-    var iframe = document.createElement('iframe');
-    iframe.id = 'mfgPrintIframe';
-    iframe.style.position = 'fixed';
-    iframe.style.right = '0';
-    iframe.style.bottom = '0';
-    iframe.style.width = '0';
-    iframe.style.height = '0';
-    iframe.style.border = '0';
-    document.body.appendChild(iframe);
+          '<div class="mfg-ps-stats" id="mfgPsStats">Calculating page layout...</div>' +
+        '</aside>' +
+
+        '<main class="mfg-ps-stage">' +
+          '<div class="mfg-ps-stage-bar">' +
+            '<span id="mfgPsStageLabel">Live Paper Preview</span>' +
+            '<div class="mfg-ps-chips">' +
+              '<button type="button" class="mfg-ps-chip' + (st.zoomMode === 'fit' ? ' is-active' : '') + '" data-ps-zoom="fit">Fit Screen</button>' +
+              '<button type="button" class="mfg-ps-chip' + (st.zoomMode === '50' ? ' is-active' : '') + '" data-ps-zoom="50">50%</button>' +
+              '<button type="button" class="mfg-ps-chip' + (st.zoomMode === '75' ? ' is-active' : '') + '" data-ps-zoom="75">75%</button>' +
+              '<button type="button" class="mfg-ps-chip' + (st.zoomMode === '100' ? ' is-active' : '') + '" data-ps-zoom="100">100%</button>' +
+              '<button type="button" class="mfg-ps-chip' + (st.zoomMode === '125' ? ' is-active' : '') + '" data-ps-zoom="125">125%</button>' +
+            '</div>' +
+          '</div>' +
+          '<iframe id="mfgPrintPreviewFrame" class="mfg-ps-iframe" title="Live Print Preview"></iframe>' +
+        '</main>' +
+      '</div>';
+
+    document.body.appendChild(modal);
+    document.addEventListener('keydown', _onPrintStudioEsc, true);
+
+    var iframe = document.getElementById('mfgPrintPreviewFrame');
+    var docHtml = buildPrintPreviewDocument(st, viewLabel, tableHtml, fgSummary, filterTxt, srcText, printedAt, dataset.length, masterTotal);
     var idoc = iframe.contentWindow.document;
     idoc.open();
     idoc.write(docHtml);
     idoc.close();
+
+    function applyZoomAndGuides() {
+      try {
+        var iWin = iframe.contentWindow;
+        var d = iWin.document;
+        var sheet = d.getElementById('paperSheet');
+        var scaler = d.getElementById('paperScaler');
+        var guides = d.getElementById('pageGuides');
+        var contentWrap = d.getElementById('contentWrap');
+        if (!sheet || !scaler) return;
+
+        // Calculate mm -> px ratio from rendered sheet
+        var sheetWpx = sheet.offsetWidth || 1;
+        var pxPerMm = sheetWpx / Math.max(1, st.widthMm);
+        var pageHpx = st.heightMm * pxPerMm;
+        var contentHpx = (sheet.scrollHeight || pageHpx);
+        var estPages = Math.max(1, Math.ceil((contentHpx - 4) / Math.max(1, pageHpx)));
+
+        // Draw dashed red page break lines so user previews exact page splits
+        if (guides) {
+          if (st.showGuides && estPages > 1) {
+            var lines = [];
+            for (var p = 1; p < estPages && p <= 40; p++) {
+              var y = Math.round(p * pageHpx);
+              lines.push('<div class="page-break-line" style="top:' + y + 'px;"><span class="page-break-tag">Page ' + p + ' End / Page ' + (p + 1) + '</span></div>');
+            }
+            guides.innerHTML = lines.join('');
+          } else {
+            guides.innerHTML = '';
+          }
+        }
+
+        // Compute preview zoom
+        var zoom = 1;
+        if (st.zoomMode === 'fit') {
+          var availW = Math.max(240, (iframe.clientWidth || 800) - 48);
+          zoom = Math.min(1.25, availW / Math.max(1, sheetWpx));
+        } else {
+          zoom = Math.max(0.25, Math.min(2.0, (Number(st.zoomMode) || 100) / 100));
+        }
+        scaler.style.transform = 'scale(' + zoom.toFixed(3) + ')';
+        // Adjust bottom margin so scrollbar matches scaled height cleanly
+        var scaledExtra = (contentHpx * (zoom - 1));
+        scaler.style.marginBottom = Math.round(scaledExtra) + 'px';
+
+        // Overflow check warning
+        var tbl = d.getElementById('rptTable');
+        var scaledTblW = tbl ? (tbl.scrollWidth * ((Number(st.scalePct) || 100) / 100)) : 0;
+        var printableWpx = contentWrap ? contentWrap.clientWidth : sheetWpx;
+        var overflowPx = Math.max(0, Math.round(scaledTblW - printableWpx));
+
+        var pW = Math.max(0, st.widthMm - st.marginLeft - st.marginRight).toFixed(1).replace(/\.0$/, '');
+        var pH = Math.max(0, st.heightMm - st.marginTop - st.marginBottom).toFixed(1).replace(/\.0$/, '');
+        var statsEl = document.getElementById('mfgPsStats');
+        if (statsEl) {
+          statsEl.innerHTML =
+            '<div><strong>Paper:</strong> ' + st.widthMm + ' × ' + st.heightMm + ' mm (' + (st.orientation === 'landscape' ? 'Landscape' : 'Portrait') + ')</div>' +
+            '<div><strong>Printable Area:</strong> ' + pW + ' × ' + pH + ' mm</div>' +
+            '<div><strong>Estimated Pages:</strong> ' + estPages + ' page(s) • Zoom ' + Math.round(zoom * 100) + '%</div>' +
+            (overflowPx > 4
+              ? '<div style="color:#fbbf24;font-weight:700;margin-top:3px;">⚠️ Table is wider than page — click <em>Fit Table Width</em> or widen page!</div>'
+              : '<div style="color:#34d399;font-weight:700;margin-top:3px;">✅ Fits cleanly inside margins</div>');
+        }
+        var stageLbl = document.getElementById('mfgPsStageLabel');
+        if (stageLbl) {
+          stageLbl.textContent = 'Live Preview • ' + st.preset + ' (' + st.widthMm + ' × ' + st.heightMm + ' mm) • ' + (st.orientation === 'landscape' ? 'Landscape' : 'Portrait') + ' • ~' + estPages + ' page(s)';
+        }
+      } catch (e) {}
+    }
+
+    function updateLivePreview() {
+      st.widthMm = Math.max(60, Math.min(1000, parseFloat(st.widthMm) || 297));
+      st.heightMm = Math.max(60, Math.min(1000, parseFloat(st.heightMm) || 210));
+      st.marginTop = Math.max(0, Math.min(80, parseFloat(st.marginTop) || 0));
+      st.marginRight = Math.max(0, Math.min(80, parseFloat(st.marginRight) || 0));
+      st.marginBottom = Math.max(0, Math.min(80, parseFloat(st.marginBottom) || 0));
+      st.marginLeft = Math.max(0, Math.min(80, parseFloat(st.marginLeft) || 0));
+      st.scalePct = Math.max(35, Math.min(150, parseFloat(st.scalePct) || 100));
+      st.fontPt = Math.max(5.5, Math.min(12, parseFloat(st.fontPt) || 8.5));
+      st.orientation = st.widthMm >= st.heightMm ? 'landscape' : 'portrait';
+      savePrintLayout(st);
+
+      try {
+        var styleTag = iframe.contentWindow.document.getElementById('mfgDynamicPageStyle');
+        if (styleTag) styleTag.textContent = buildPrintDynamicCss(st);
+      } catch (e) {}
+
+      modal.querySelectorAll('[data-ps-orient]').forEach(function (b) {
+        b.classList.toggle('is-active', b.dataset.psOrient === st.orientation);
+      });
+      var sv = document.getElementById('psScaleVal'); if (sv) sv.textContent = st.scalePct + '%';
+      var fv = document.getElementById('psFontVal'); if (fv) fv.textContent = st.fontPt + ' pt';
+      setTimeout(applyZoomAndGuides, 20);
+    }
+
+    function syncInputs() {
+      document.getElementById('psPreset').value = st.preset;
+      document.getElementById('psWidth').value = st.widthMm;
+      document.getElementById('psHeight').value = st.heightMm;
+      document.getElementById('psMTop').value = st.marginTop;
+      document.getElementById('psMBot').value = st.marginBottom;
+      document.getElementById('psMLeft').value = st.marginLeft;
+      document.getElementById('psMRight').value = st.marginRight;
+      document.getElementById('psScale').value = st.scalePct;
+      document.getElementById('psFont').value = st.fontPt;
+      document.getElementById('psChkHeader').checked = st.showHeader;
+      document.getElementById('psChkRepeat').checked = st.repeatThead;
+      document.getElementById('psChkCompact').checked = st.compact;
+      document.getElementById('psChkGuides').checked = st.showGuides;
+    }
+
+    // Bind controls
+    document.getElementById('psPreset').onchange = function (e) {
+      var k = e.target.value;
+      st.preset = k;
+      if (k !== 'Custom' && PRINT_PRESETS[k]) {
+        var p = PRINT_PRESETS[k];
+        if (st.orientation === 'landscape') {
+          st.widthMm = Math.max(p.w, p.h);
+          st.heightMm = Math.min(p.w, p.h);
+        } else {
+          st.widthMm = Math.min(p.w, p.h);
+          st.heightMm = Math.max(p.w, p.h);
+        }
+        document.getElementById('psWidth').value = st.widthMm;
+        document.getElementById('psHeight').value = st.heightMm;
+      }
+      updateLivePreview();
+    };
+
+    modal.querySelectorAll('[data-ps-orient]').forEach(function (btn) {
+      btn.onclick = function () {
+        var want = btn.dataset.psOrient;
+        var a = Math.max(st.widthMm, st.heightMm);
+        var b = Math.min(st.widthMm, st.heightMm);
+        st.orientation = want;
+        st.widthMm = want === 'landscape' ? a : b;
+        st.heightMm = want === 'landscape' ? b : a;
+        document.getElementById('psWidth').value = st.widthMm;
+        document.getElementById('psHeight').value = st.heightMm;
+        updateLivePreview();
+      };
+    });
+
+    ['psWidth', 'psHeight'].forEach(function (id) {
+      document.getElementById(id).oninput = function () {
+        st.widthMm = parseFloat(document.getElementById('psWidth').value) || st.widthMm;
+        st.heightMm = parseFloat(document.getElementById('psHeight').value) || st.heightMm;
+        st.preset = 'Custom';
+        document.getElementById('psPreset').value = 'Custom';
+        updateLivePreview();
+      };
+    });
+
+    [['psMTop', 'marginTop'], ['psMBot', 'marginBottom'], ['psMLeft', 'marginLeft'], ['psMRight', 'marginRight']].forEach(function (pair) {
+      document.getElementById(pair[0]).oninput = function (e) {
+        st[pair[1]] = e.target.value === '' ? 0 : (parseFloat(e.target.value) || 0);
+        updateLivePreview();
+      };
+    });
+
+    modal.querySelectorAll('[data-ps-margin]').forEach(function (btn) {
+      btn.onclick = function () {
+        var m = parseFloat(btn.dataset.psMargin) || 0;
+        st.marginTop = m; st.marginBottom = m; st.marginLeft = m; st.marginRight = m;
+        document.getElementById('psMTop').value = m;
+        document.getElementById('psMBot').value = m;
+        document.getElementById('psMLeft').value = m;
+        document.getElementById('psMRight').value = m;
+        updateLivePreview();
+      };
+    });
+
+    document.getElementById('psScale').oninput = function (e) {
+      st.scalePct = parseFloat(e.target.value) || 100;
+      updateLivePreview();
+    };
+    modal.querySelectorAll('[data-ps-scale]').forEach(function (btn) {
+      btn.onclick = function () {
+        st.scalePct = parseFloat(btn.dataset.psScale) || 100;
+        document.getElementById('psScale').value = st.scalePct;
+        updateLivePreview();
+      };
+    });
+    document.getElementById('psFitWidth').onclick = function () {
+      try {
+        var d = iframe.contentWindow.document;
+        var tbl = d.getElementById('rptTable');
+        var cw = d.getElementById('contentWrap');
+        if (tbl && cw && tbl.scrollWidth > 0) {
+          var fit = Math.floor((cw.clientWidth / tbl.scrollWidth) * 100);
+          st.scalePct = Math.max(35, Math.min(150, fit));
+          document.getElementById('psScale').value = st.scalePct;
+          updateLivePreview();
+        }
+      } catch (e) {}
+    };
+
+    document.getElementById('psFont').oninput = function (e) {
+      st.fontPt = parseFloat(e.target.value) || 8.5;
+      updateLivePreview();
+    };
+    document.getElementById('psChkHeader').onchange = function (e) { st.showHeader = e.target.checked; updateLivePreview(); };
+    document.getElementById('psChkRepeat').onchange = function (e) { st.repeatThead = e.target.checked; updateLivePreview(); };
+    document.getElementById('psChkCompact').onchange = function (e) { st.compact = e.target.checked; updateLivePreview(); };
+    document.getElementById('psChkGuides').onchange = function (e) { st.showGuides = e.target.checked; updateLivePreview(); };
+
+    modal.querySelectorAll('[data-ps-zoom]').forEach(function (btn) {
+      btn.onclick = function () {
+        st.zoomMode = btn.dataset.psZoom;
+        modal.querySelectorAll('[data-ps-zoom]').forEach(function (b) { b.classList.toggle('is-active', b === btn); });
+        savePrintLayout(st);
+        applyZoomAndGuides();
+      };
+    });
+
+    document.getElementById('mfgPsReset').onclick = function () {
+      st = getDefaultPrintLayout();
+      syncInputs();
+      modal.querySelectorAll('[data-ps-zoom]').forEach(function (b) { b.classList.toggle('is-active', b.dataset.psZoom === st.zoomMode); });
+      updateLivePreview();
+    };
+
+    document.getElementById('mfgPsPrintNow').onclick = function () {
+      try {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+      } catch (e) {
+        alert('Print failed: ' + e.message);
+      }
+    };
+
+    document.getElementById('mfgPsNewTab').onclick = function () {
+      var fullHtml = buildPrintPreviewDocument(st, viewLabel, tableHtml, fgSummary, filterTxt, srcText, printedAt, dataset.length, masterTotal);
+      var w = window.open('', '_blank', 'width=1200,height=820');
+      if (w && w.document) {
+        w.document.open();
+        w.document.write(fullHtml + '<script>setTimeout(function(){window.print();},300);<\/script>');
+        w.document.close();
+      } else {
+        alert('Popup blocked by browser. Use the "Print / Save PDF" button right here.');
+      }
+    };
+
+    document.getElementById('mfgPsClose').onclick = closePrintStudio;
+
+    setTimeout(applyZoomAndGuides, 60);
+    setTimeout(applyZoomAndGuides, 260);
   }
 
   function renderDataSourceStatus(prevSnap) {
