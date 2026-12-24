@@ -3074,7 +3074,7 @@
         <button type="button" class="erp-icon-btn erp-embedded-keep" id="erpHeaderRefreshBtn" onclick="if(document.getElementById('btnRefreshWaEmailBin')){document.getElementById('btnRefreshWaEmailBin').click();}" title="Refresh WhatsApp Bin &amp; Active BOM view">
           ↻
         </button>
-        <button type="button" class="erp-icon-btn erp-embedded-keep" id="erpNotifBellBtn" onclick="var el=document.getElementById('waEmailBinSection');if(el){el.scrollIntoView({behavior:'smooth',block:'start'});}" title="Pending WhatsApp Floor Observations">
+        <button type="button" class="erp-icon-btn erp-embedded-keep" id="erpNotifBellBtn" onclick="var el=document.getElementById('waEmailBinSection');if(el){el.scrollIntoView({behavior:'smooth',block:'start'});}if(typeof window.toggleWaBinMessages==='function'){window.toggleWaBinMessages(true);}" title="Pending WhatsApp Floor Observations — click to unhide">
           🔔
           <span class="erp-notif-dot" id="erpNotifDot">0</span>
         </button>
@@ -3695,6 +3695,9 @@
                 <button type="button" id="btnRefreshWaEmailBin" class="btn" style="padding: 4px 9px; font-size: 11.5px; background: #ffffff; color: #0284c7; border: 1px solid #bae6fd; border-radius: 6px; cursor: pointer; font-weight: 700; white-space: nowrap;">
                   🔄 Refresh
                 </button>
+                <button type="button" id="btnToggleWaBinMessages" class="btn" style="padding: 4px 10px; font-size: 11.5px; background: #f59e0b; color: #0f172a; border: 1px solid #d97706; border-radius: 6px; cursor: pointer; font-weight: 800; white-space: nowrap;" title="Keep messages hidden in notification count; click to Unhide/Hide">
+                  👁️ Unhide Messages (0) ▾
+                </button>
               </div>
             </div>
 
@@ -3739,6 +3742,7 @@
 
             <div id="waBinProgressBar" style="display: none; margin-top: 6px; padding: 6px 10px; border-radius: 6px; background: #e0f2fe; border: 1px solid #7dd3fc; color: #0369a1; font-size: 11.5px; font-weight: 700;"></div>
             <div id="waBinRestrictedNotice" style="display: none; margin-top: 8px; padding: 10px 14px; border-radius: 8px; background: #fef2f2; border: 1.5px solid #fca5a5; color: #991b1b; font-size: 12px; font-weight: 700;"></div>
+            <div id="waBinCollapsedNotice" style="display: none; margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: #fffbeb; border: 1px dashed #f59e0b; color: #92400e; font-size: 12px; font-weight: 700; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;"></div>
             <div id="waEmailBinList" style="display: none; margin-top: 9px; flex-direction: column; gap: 7px; max-height: 410px; overflow-y: auto;"></div>
           </div>
           <div class="empty-state" id="emptyState">
@@ -4874,11 +4878,11 @@
   <script src="boms_manifest.js?v=20261224_091532"></script>
   <script src="bom_cache.js?v=20261117_02"></script>
   <script src="rm_group_mapping.js?v=20261028_09"></script>
-  <script src="bom_verifier.js?v=20261224_01"></script>
+  <script src="bom_verifier.js?v=20261224_05"></script>
   <script src="product_bom_analyzer.js?v=20261117_02"></script>
   <script src="gdrive_sync_snapshot.js?v=20261220_02"></script>
 <script src="monthly_bom_notifier.js?v=20261220_02"></script>
-  <script src="system_version.js?v=WBOM-20261224.1412"></script>
+  <script src="system_version.js?v=WBOM-20261224.1502"></script>
   <script src="wa_gsheet_bridge.js?v=20261223_01"></script>
   <script>
     document.addEventListener('DOMContentLoaded', function() {
