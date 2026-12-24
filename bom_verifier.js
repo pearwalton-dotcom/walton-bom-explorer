@@ -7403,8 +7403,9 @@ Outdoor version : 2326
       await fetchAndRenderWaEmailBin(true);
 
       const errPart = Array.isArray(res.errors) && res.errors.length > 0 ? ` • Errors: ${res.errors.length}` : '';
+      const hiddenHint = (!_waBinMessagesExpanded && (res.fgMessagesFound || 0) > 0) ? ' • Held in Notification (click Unhide to show)' : '';
       showWaBinProgress(
-        `✅ Scan Done! Messages: ${res.totalInRange || 0} • FG Detected: ${res.fgMessagesFound || 0} • Added: ${res.addedToBin || 0} • Duplicates Skipped: ${res.duplicatesSkipped || 0}${errPart}`,
+        `✅ Scan Done! Messages: ${res.totalInRange || 0} • FG Detected: ${res.fgMessagesFound || 0} • Added: ${res.addedToBin || 0} • Duplicates Skipped: ${res.duplicatesSkipped || 0}${hiddenHint}${errPart}`,
         (res.fgMessagesFound || 0) > 0 ? 'success' : 'warn'
       );
     } catch (e) {
