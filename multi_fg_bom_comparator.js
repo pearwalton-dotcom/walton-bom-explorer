@@ -1133,6 +1133,7 @@
                 '<option value="qtychange">Export Increased / Decreased Items</option>' +
               '</select>' +
               '<button type="button" class="mfg-btn mfg-btn-success mfg-btn-sm" id="mfgBtnExportNow">⬇ Download</button>' +
+              '<button type="button" class="mfg-btn mfg-btn-print mfg-btn-sm" id="mfgBtnPrintTable" title="Print currently displayed/filtered table (A4 Landscape / Save PDF)">🖨 Print</button>' +
             '</div>' +
           '</div>' +
 
@@ -1246,6 +1247,9 @@
     document.getElementById('mfgBtnExportNow').onclick = function () {
       var mode = document.getElementById('mfgExportMenuSel').value || 'filtered';
       exportReport(mode);
+    };
+    document.getElementById('mfgBtnPrintTable').onclick = function () {
+      printCurrentTable();
     };
 
     var fltTimer = null;
@@ -1937,11 +1941,11 @@
       var mxThead = '<thead>' +
         '<tr class="mfg-mx-r1">' +
           '<th rowspan="4" style="width:64px;">SL. No.</th>' +
-          '<th rowspan="4" data-mxsort="minorCategory" style="min-width:155px;max-width:210px;"><span class="mfg-th-inner"><span class="mfg-th-label">Minor Category' + sortIndicator('minorCategory', _matrixSort) + '</span>' + thFilterBtnHtml('minorCategory', 'Minor Category', 'matrix') + '</span></th>' +
-          '<th rowspan="4" data-mxsort="itemCode" style="width:124px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Code' + sortIndicator('itemCode', _matrixSort) + '</span>' + thFilterBtnHtml('itemCode', 'Item Code', 'matrix') + '</span></th>' +
+          '<th rowspan="4" data-mxsort="minorCategory" style="min-width:160px;max-width:215px;"><span class="mfg-th-inner"><span class="mfg-th-label">Minor Category' + sortIndicator('minorCategory', _matrixSort) + '</span>' + thFilterBtnHtml('minorCategory', 'Minor Category', 'matrix') + '</span></th>' +
+          '<th rowspan="4" data-mxsort="itemCode" style="min-width:130px;width:132px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Code' + sortIndicator('itemCode', _matrixSort) + '</span>' + thFilterBtnHtml('itemCode', 'Item Code', 'matrix') + '</span></th>' +
           '<th rowspan="4" data-mxsort="itemName" style="min-width:265px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Name / Description' + sortIndicator('itemName', _matrixSort) + '</span>' + thFilterBtnHtml('itemName', 'Item Name', 'matrix') + '</span></th>' +
-          '<th rowspan="4" data-mxsort="uom" style="width:86px;"><span class="mfg-th-inner"><span class="mfg-th-label">UOM' + sortIndicator('uom', _matrixSort) + '</span>' + thFilterBtnHtml('uom', 'UOM', 'matrix') + '</span></th>' +
-          '<th rowspan="4" data-mxsort="category" style="width:124px;"><span class="mfg-th-inner"><span class="mfg-th-label">Import/Local' + sortIndicator('category', _matrixSort) + '</span>' + thFilterBtnHtml('category', 'Import/Local', 'matrix') + '</span></th>' +
+          '<th rowspan="4" data-mxsort="uom" style="min-width:96px;width:98px;"><span class="mfg-th-inner"><span class="mfg-th-label">UOM' + sortIndicator('uom', _matrixSort) + '</span>' + thFilterBtnHtml('uom', 'UOM', 'matrix') + '</span></th>' +
+          '<th rowspan="4" data-mxsort="category" style="min-width:142px;width:144px;"><span class="mfg-th-inner"><span class="mfg-th-label">Import/Local' + sortIndicator('category', _matrixSort) + '</span>' + thFilterBtnHtml('category', 'Import/Local', 'matrix') + '</span></th>' +
           r1Cols +
         '</tr>' +
         '<tr class="mfg-mx-r2">' + r2Cols + '</tr>' +
@@ -2418,6 +2422,220 @@
     }
   }
 
+  // ── Executive Print / Save-as-PDF (Current Filtered View) ──────────────────
+  function buildActiveFilterSummaryText(viewMode) {
+    var parts = [];
+    if (_filters.search && _filters.search.trim()) parts.push('Search: "' + _filters.search.trim() + '"');
+    if (_filters.uom !== 'ALL') parts.push('UOM: ' + _filters.uom);
+    if (_filters.category !== 'ALL') parts.push('Source: ' + _filters.category);
+    if (_filters.status !== 'ALL') parts.push('Status: ' + _filters.status);
+    if (_filters.uniqueMode !== 'ALL') parts.push('Mode: ' + _filters.uniqueMode);
+    if (_filters.fg !== 'ALL') parts.push('FG: ' + _filters.fg);
+    if (_filters.version !== 'ALL') parts.push('Version: ' + _filters.version);
+    var cfKeys = getActiveColFilterKeys(viewMode);
+    var cfMap = _colFilters[viewMode] || {};
+    cfKeys.forEach(function (ck) {
+      var f = cfMap[ck];
+      var d = f.mode === 'nonzero' ? '> 0' : (f.mode === 'zero' ? '= 0' : (f.values.size === 1 ? Array.from(f.values)[0] : (f.values.size + ' selected')));
+      parts.push((f.label || ck) + ': ' + d);
+    });
+    return parts.length ? parts.join(' | ') : 'None (All Items Shown)';
+  }
+
+  function printCurrentTable() {
+    if (!_allRows.length) {
+      alert('Run Compare BOM first before printing.');
+      return;
+    }
+    var viewLabel = _viewMode === 'matrix'
+      ? 'Multi-FG BOM Matrix Comparison'
+      : (_viewMode === 'unique' ? 'Unique Item Consolidated Analysis' : 'Detailed BOM Diff (Prev vs Curr)');
+    var dataset = _viewMode === 'matrix' ? _filteredMatrixRows
+      : (_viewMode === 'unique' ? _filteredUniqueRows : _filteredRows);
+    var masterTotal = _viewMode === 'matrix' ? _matrixRows.length
+      : (_viewMode === 'unique' ? _uniqueRows.length : _allRows.length);
+
+    if (!dataset.length) {
+      alert('No visible rows match your current filters to print.');
+      return;
+    }
+
+    var tableHtml = '';
+    if (_viewMode === 'matrix') {
+      var r1 = _matrixCols.map(function (c) { return '<th class="fg-col">' + esc(c.fgCode) + '</th>'; }).join('');
+      var r2 = _matrixCols.map(function (c) { return '<th class="fg-name">' + esc(c.fgName || c.fgCode) + '</th>'; }).join('');
+      var r3 = _matrixCols.map(function (c) { return '<th class="fg-ver">' + esc(c.version || 'Standard') + '</th>'; }).join('');
+      var r4 = _matrixCols.map(function () { return '<th class="fg-qty">Qty</th>'; }).join('');
+      var rowsHtml = dataset.map(function (mx, i) {
+        var qTds = _matrixCols.map(function (c) {
+          var cell = mx.cells[c.fgCode];
+          if (!cell || (cell.currQty <= 1e-12 && !cell.uomConflict)) {
+            return '<td class="qty-zero">0</td>';
+          }
+          if (cell.uomConflict || mx.hasUomMismatch) {
+            return '<td class="qty-uom">' + esc(fmtQty(cell.currQty) + ' ' + cell.uom) + '</td>';
+          }
+          return '<td class="' + (mx.hasDiffAcrossFgs ? 'qty-diff' : 'qty-val') + '">' + esc(fmtQty(cell.currQty)) + '</td>';
+        }).join('');
+        var uomTxt = mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom;
+        return '<tr>' +
+          '<td class="c-sl">' + (i + 1) + '</td>' +
+          '<td class="c-minor">' + esc(mx.minorCategory || 'GENERAL / OTHERS') + '</td>' +
+          '<td class="c-code">' + esc(mx.itemCode) + '</td>' +
+          '<td class="c-desc">' + esc(mx.itemName) + '</td>' +
+          '<td class="c-uom">' + esc(uomTxt) + '</td>' +
+          '<td class="c-src">' + esc(mx.category) + '</td>' +
+          qTds +
+        '</tr>';
+      }).join('');
+      tableHtml = '<table><thead>' +
+        '<tr class="r1"><th rowspan="4" style="width:36px;">SL</th><th rowspan="4" style="width:110px;">Minor Category</th><th rowspan="4" style="width:68px;">Item Code</th><th rowspan="4" class="c-desc-h">Item Name / Description</th><th rowspan="4" style="width:46px;">UOM</th><th rowspan="4" style="width:82px;">Import/Local</th>' + r1 + '</tr>' +
+        '<tr class="r2">' + r2 + '</tr>' +
+        '<tr class="r3">' + r3 + '</tr>' +
+        '<tr class="r4">' + r4 + '</tr>' +
+      '</thead><tbody>' + rowsHtml + '</tbody></table>';
+    } else if (_viewMode === 'unique') {
+      var uRows = dataset.map(function (u, i) {
+        return '<tr>' +
+          '<td class="c-sl">' + (i + 1) + '</td>' +
+          '<td class="c-minor">' + esc(u.minorCategory || 'GENERAL / OTHERS') + '</td>' +
+          '<td class="c-code">' + esc(u.itemCode) + '</td>' +
+          '<td class="c-desc">' + esc(u.itemDesc) + '</td>' +
+          '<td class="c-src">' + esc(u.category) + '</td>' +
+          '<td class="c-uom">' + esc(u.uom) + '</td>' +
+          '<td class="c-uom">' + u.fgCount + ' FG (' + (u.isCommon ? 'COMMON' : 'UNIQUE') + ')</td>' +
+          '<td class="c-desc">' + esc(u.breakdownText) + '</td>' +
+          '<td class="qty-val">' + esc(fmtQty(u.totalCurrQty) + ' ' + u.uom) + '</td>' +
+        '</tr>';
+      }).join('');
+      tableHtml = '<table><thead><tr class="r1">' +
+        '<th style="width:34px;">SL</th><th style="width:105px;">Minor Category</th><th style="width:66px;">Item Code</th><th class="c-desc-h">Item Description</th><th style="width:80px;">Source</th><th style="width:44px;">UOM</th><th style="width:74px;">FG Usage</th><th>FG-wise Breakdown</th><th style="width:84px;">Consolidated Qty</th>' +
+      '</tr></thead><tbody>' + uRows + '</tbody></table>';
+    } else {
+      var dRows = dataset.map(function (r, i) {
+        var diffTxt = r.uomConflict ? (r.prevUom + ' -> ' + r.currUom) : (r.qtyDiff == null ? '0' : ((r.qtyDiff > 0 ? '+' : '') + fmtQty(r.qtyDiff) + ' ' + r.uom));
+        return '<tr>' +
+          '<td class="c-sl">' + (i + 1) + '</td>' +
+          '<td class="c-minor">' + esc(r.minorCategory || 'GENERAL / OTHERS') + '</td>' +
+          '<td class="c-desc"><strong>' + esc(r.fgCode) + '</strong><br><span style="font-size:8.5px;color:#475569;">' + esc(r.fgName || '') + '</span></td>' +
+          '<td class="c-uom">' + esc(r.fgVersion) + '</td>' +
+          '<td class="c-code">' + esc(r.itemCode) + '</td>' +
+          '<td class="c-desc">' + esc(r.itemDesc) + '</td>' +
+          '<td class="c-src">' + esc(r.category) + '</td>' +
+          '<td class="c-uom">' + esc(r.uomConflict ? (r.prevUom + '/' + r.currUom) : r.uom) + '</td>' +
+          '<td class="qty-val">' + esc(fmtQty(r.prevQty)) + '</td>' +
+          '<td class="qty-val">' + esc(fmtQty(r.currQty)) + '</td>' +
+          '<td class="' + (r.qtyDiff > 1e-9 ? 'qty-diff' : 'qty-val') + '">' + esc(diffTxt) + '</td>' +
+          '<td class="c-src">' + esc(r.status) + '</td>' +
+        '</tr>';
+      }).join('');
+      tableHtml = '<table><thead><tr class="r1">' +
+        '<th style="width:32px;">SL</th><th style="width:95px;">Minor Category</th><th>FG Code &amp; Model</th><th style="width:68px;">Version</th><th style="width:62px;">Item Code</th><th class="c-desc-h">Item Description</th><th style="width:74px;">Source</th><th style="width:42px;">UOM</th><th style="width:52px;">Prev Qty</th><th style="width:52px;">Curr Qty</th><th style="width:64px;">Diff</th><th style="width:68px;">Status</th>' +
+      '</tr></thead><tbody>' + dRows + '</tbody></table>';
+    }
+
+    var fgSummary = _matrixCols.map(function (c) { return c.fgCode + ' (' + (c.version || 'Standard') + ')'; }).join(', ');
+    var srcTitleEl = document.getElementById('mfgSourceStatusTitle');
+    var srcText = srcTitleEl ? srcTitleEl.textContent : 'Active BOM Repository';
+    var printedAt = new Date().toLocaleString('en-GB', { hour12: true });
+    var filterTxt = buildActiveFilterSummaryText(_viewMode);
+
+    var docHtml = '<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8">' +
+      '<title>' + esc(viewLabel) + ' — Walton BOM</title>' +
+      '<style id="pageOrientStyle">@page { size: A4 landscape; margin: 8mm; }</style>' +
+      '<style>' +
+        '* { box-sizing: border-box; }' +
+        'body { font-family: "Segoe UI", Arial, sans-serif; margin: 0; padding: 12px; color: #0f172a; background: #ffffff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }' +
+        '.print-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; background: #0f172a; color: #fff; padding: 8px 12px; border-radius: 8px; margin-bottom: 10px; }' +
+        '.print-bar button { border: none; border-radius: 6px; padding: 6px 12px; font-weight: 700; font-size: 12px; cursor: pointer; }' +
+        '.pb-print { background: #2563eb; color: #fff; }' +
+        '.pb-orient { background: #334155; color: #fff; }' +
+        '.pb-close { background: #ef4444; color: #fff; margin-left: auto; }' +
+        '.rpt-head { display: flex; justify-content: space-between; align-items: flex-start; border-bottom: 2px solid #002b6b; padding-bottom: 6px; margin-bottom: 8px; gap: 12px; }' +
+        '.rpt-title { font-size: 16px; font-weight: 800; color: #002b6b; margin: 0 0 2px; }' +
+        '.rpt-meta { font-size: 10px; color: #334155; line-height: 1.45; }' +
+        '.rpt-right { text-align: right; font-size: 9.5px; color: #475569; white-space: nowrap; }' +
+        'table { width: 100%; border-collapse: collapse; font-size: 9.5px; table-layout: auto; }' +
+        'thead { display: table-header-group; }' +
+        'tr { break-inside: avoid; page-break-inside: avoid; }' +
+        'th, td { border: 1px solid #94a3b8; padding: 4px 5px; text-align: center; vertical-align: middle; word-break: break-word; overflow-wrap: break-word; }' +
+        'tr.r1 th { background: #002b6b; color: #ffffff; font-weight: 800; font-size: 9.5px; }' +
+        'tr.r2 th { background: #0d3f88; color: #f8fafc; font-weight: 600; font-size: 8.5px; line-height: 1.25; }' +
+        'tr.r3 th { background: #bddbfa; color: #002154; font-weight: 800; font-size: 8.5px; }' +
+        'tr.r4 th { background: #dbeafe; color: #002154; font-weight: 800; font-size: 8.5px; border-bottom: 2px solid #002b6b; }' +
+        'tbody tr:nth-child(even) td { background: #f8fafc; }' +
+        'td.c-sl, td.c-uom { font-weight: 700; white-space: nowrap; }' +
+        'td.c-code { font-weight: 800; color: #002b6b; white-space: nowrap; }' +
+        'td.c-minor { font-weight: 700; font-size: 8.5px; color: #1e3a8a; }' +
+        'td.c-desc { text-align: left; }' +
+        'td.qty-val { font-family: Consolas, monospace; font-weight: 700; }' +
+        'td.qty-zero { font-family: Consolas, monospace; color: #64748b; }' +
+        'td.qty-diff { font-family: Consolas, monospace; font-weight: 800; background: #fef9c3 !important; color: #854d0e; }' +
+        'td.qty-uom { font-family: Consolas, monospace; font-weight: 800; background: #f3e8ff !important; color: #6b21a8; }' +
+        '.rpt-foot { margin-top: 8px; font-size: 9px; color: #64748b; display: flex; justify-content: space-between; }' +
+        '@media print { body { padding: 0; } .no-print { display: none !important; } }' +
+      '</style></head><body>' +
+      '<div class="print-bar no-print">' +
+        '<button type="button" class="pb-print" onclick="window.print()">🖨 Print / Save as PDF</button>' +
+        '<button type="button" class="pb-orient" id="orientBtn" onclick="toggleOrient()">Switch to Portrait</button>' +
+        '<span style="font-size:11px;color:#cbd5e1;">Showing ' + dataset.length.toLocaleString('en-US') + ' of ' + masterTotal.toLocaleString('en-US') + ' items</span>' +
+        '<button type="button" class="pb-close" onclick="window.close()">✕ Close</button>' +
+      '</div>' +
+      '<div class="rpt-head">' +
+        '<div>' +
+          '<h1 class="rpt-title">' + esc(viewLabel) + '</h1>' +
+          '<div class="rpt-meta"><strong>Selected FG(s):</strong> ' + esc(fgSummary) + '<br><strong>Active Filters:</strong> ' + esc(filterTxt) + '</div>' +
+        '</div>' +
+        '<div class="rpt-right">' +
+          '<strong>Walton BOM Intelligence</strong><br>' +
+          'Rows: <strong>' + dataset.length.toLocaleString('en-US') + '</strong> / ' + masterTotal.toLocaleString('en-US') + '<br>' +
+          esc(srcText) + '<br>' +
+          'Printed: ' + esc(printedAt) +
+        '</div>' +
+      '</div>' +
+      tableHtml +
+      '<div class="rpt-foot"><span>Walton Hi-Tech Industries PLC. — RAC / CAC / Chiller BOM System</span><span>Total Printed Rows: ' + dataset.length.toLocaleString('en-US') + '</span></div>' +
+      '<script>' +
+        'var _isLand = true;' +
+        'function toggleOrient() {' +
+          '_isLand = !_isLand;' +
+          'document.getElementById("pageOrientStyle").textContent = "@page { size: A4 " + (_isLand ? "landscape" : "portrait") + "; margin: 8mm; }";' +
+          'document.getElementById("orientBtn").textContent = _isLand ? "Switch to Portrait" : "Switch to Landscape";' +
+        '}' +
+        'window.onload = function() { setTimeout(function() { window.print(); }, 250); };' +
+      '<\/script>' +
+      '</body></html>';
+
+    var win = null;
+    try {
+      win = window.open('', '_blank', 'width=1200,height=800');
+    } catch (e) { win = null; }
+
+    if (win && win.document) {
+      win.document.open();
+      win.document.write(docHtml);
+      win.document.close();
+      return;
+    }
+
+    // Popup blocked fallback: print via hidden iframe
+    var oldFrame = document.getElementById('mfgPrintIframe');
+    if (oldFrame) oldFrame.remove();
+    var iframe = document.createElement('iframe');
+    iframe.id = 'mfgPrintIframe';
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    var idoc = iframe.contentWindow.document;
+    idoc.open();
+    idoc.write(docHtml);
+    idoc.close();
+  }
+
   function renderDataSourceStatus(prevSnap) {
     var card = document.getElementById('mfgSourceStatusCard');
     var titleEl = document.getElementById('mfgSourceStatusTitle');
@@ -2492,6 +2710,7 @@
   window.MultiFgBomComparator = {
     init: initModule,
     activate: window.mfgActivateTab,
-    runComparison: runComparison
+    runComparison: runComparison,
+    printTable: printCurrentTable
   };
 })(window);

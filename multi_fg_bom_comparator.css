@@ -1187,6 +1187,7 @@
 
 .mfg-th-label {
   line-height: 1.25;
+  white-space: nowrap;
 }
 
 .mfg-th-filter-btn {
@@ -1541,4 +1542,52 @@
 
 .mfg-cf-foot-btn.primary:hover {
   background: #1d4ed8;
+}
+
+/* Executive Print Button & Direct Ctrl+P Fallback */
+.mfg-btn-print {
+  background: #0f172a;
+  color: #ffffff;
+  border: 1px solid #334155;
+}
+
+.mfg-btn-print:hover {
+  background: #1e3a8a;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .mfg-btn-print {
+  background: #1d4ed8;
+  border-color: #3b82f6;
+  color: #ffffff;
+}
+
+[data-theme="dark"] .mfg-btn-print:hover {
+  background: #2563eb;
+}
+
+@media print {
+  .mfg-th-filter-btn,
+  .mfg-cf-bar,
+  .mfg-cf-popover,
+  .mfg-pagination,
+  .mfg-toolbar,
+  .mfg-filter-grid {
+    display: none !important;
+  }
+  .mfg-table-wrap {
+    max-height: none !important;
+    overflow: visible !important;
+    border: none !important;
+  }
+  .mfg-matrix-table thead,
+  .mfg-table thead {
+    display: table-header-group !important;
+  }
+  .mfg-matrix-table tr,
+  .mfg-table tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
 }
