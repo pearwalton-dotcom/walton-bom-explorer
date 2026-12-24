@@ -6193,6 +6193,20 @@ Outdoor version : 2326
   let _waBulkDraftRunning = false;
   let _waBinSortMode = 'date_desc';
   let _waSelectedCostMonth = '';
+  let _waBinMessagesExpanded = false; // Default HIDDEN: accumulate count in notification badge until user clicks Unhide
+  try {
+    _waBinMessagesExpanded = localStorage.getItem('walton_wa_bin_expanded_v1') === '1';
+  } catch (e) {}
+
+  function setWaBinMessagesExpanded(expand) {
+    _waBinMessagesExpanded = Boolean(expand);
+    try { localStorage.setItem('walton_wa_bin_expanded_v1', _waBinMessagesExpanded ? '1' : '0'); } catch (e) {}
+    renderWaEmailBin(_waEmailBinItems);
+  }
+  window.toggleWaBinMessages = function (forceState) {
+    const next = (typeof forceState === 'boolean') ? forceState : !_waBinMessagesExpanded;
+    setWaBinMessagesExpanded(next);
+  };
   let _waVerifierPerm = { isOwner: true, isGuest: false, allowedTopics: ['observation', 'monthly_cost_saving', 'wa_observations', 'modification', 'cross_verification', 'page2_tracking', 'exports_sync'] };
 
   function hasVerifierTopic(topicId) {
@@ -6956,6 +6970,29 @@ Outdoor version : 2326
       ? `Showing ${count} message(s) between ${range.startDate} ${range.startTime} and ${range.endDate} ${range.endTime} (out of ${allStored.length} total stored)`
       : `Showing all ${count} stored pending message(s)`;
 
+    // Immediately sync top notification bell count badge (accumulates silently even while messages are hidden)
+    const notifDot = document.getElementById('erpNotifDot');
+    if (notifDot) {
+      notifDot.textContent = count > 99 ? '99+' : String(count);
+      notifDot.classList.toggle('visible', count > 0);
+    }
+
+    // Update Unhide / Hide toggle button label & styling
+    const toggleBtn = document.getElementById('btnToggleWaBinMessages');
+    if (toggleBtn) {
+      if (_waBinMessagesExpanded) {
+        toggleBtn.textContent = `🙈 Hide Messages (${count}) ▴`;
+        toggleBtn.style.background = '#e2e8f0';
+        toggleBtn.style.color = '#0f172a';
+        toggleBtn.style.borderColor = '#94a3b8';
+      } else {
+        toggleBtn.textContent = count > 0 ? `👁️ Unhide Messages (${count}) ▾` : '👁️ Show Messages (0) ▾';
+        toggleBtn.style.background = count > 0 ? '#f59e0b' : '#f1f5f9';
+        toggleBtn.style.color = count > 0 ? '#0f172a' : '#475569';
+        toggleBtn.style.borderColor = count > 0 ? '#d97706' : '#cbd5e1';
+      }
+    }
+
     updatePresetButtonStyles();
     renderConnectedGroupChipsBar();
     renderWaBinSummaryStrip(rawArr);
@@ -6968,10 +7005,48 @@ Outdoor version : 2326
     renderMonthlyCostSavingSummary(groupScopedForCost);
     applyVerifierTopicPermissions();
 
+    const collapsedNotice = document.getElementById('waBinCollapsedNotice');
+
     if (!hasVerifierTopic('wa_observations')) {
+      if (collapsedNotice) { collapsedNotice.style.display = 'none'; collapsedNotice.innerHTML = ''; }
       listEl.style.display = 'none';
       listEl.innerHTML = '';
       return;
+    }
+
+    // If messages are hidden (default), keep #waEmailBinList empty — only show compact notification bar
+    if (!_waBinMessagesExpanded) {
+      listEl.style.display = 'none';
+      listEl.innerHTML = '';
+      if (collapsedNotice) {
+        if (count > 0) {
+          const isDark = (document.documentElement.getAttribute('data-theme') || 'dark') !== 'light';
+          collapsedNotice.style.background = isDark ? 'rgba(245, 158, 11, 0.14)' : '#fffbeb';
+          collapsedNotice.style.borderColor = isDark ? 'rgba(251, 191, 36, 0.5)' : '#f59e0b';
+          collapsedNotice.style.color = isDark ? '#fde68a' : '#92400e';
+          collapsedNotice.style.display = 'flex';
+          collapsedNotice.innerHTML = `
+            <span>🔔 <strong>${count}</strong> pending observation message${count === 1 ? '' : 's'} accumulated in notification (hidden by default).</span>
+            <button type="button" id="btnWaBinInlineUnhide" style="padding:4px 11px; font-size:11.5px; font-weight:800; background:#2563eb; color:#ffffff; border:none; border-radius:6px; cursor:pointer; white-space:nowrap;">
+              👁️ Unhide &amp; Add Messages (${count})
+            </button>
+          `;
+          const inlineBtn = document.getElementById('btnWaBinInlineUnhide');
+          if (inlineBtn) inlineBtn.onclick = () => setWaBinMessagesExpanded(true);
+        } else if (allStored.length > 0 && range.activeDateFilter) {
+          collapsedNotice.style.display = 'flex';
+          collapsedNotice.innerHTML = `<span>No saved FG messages in <strong>${escapeHtml(range.startDate)} → ${escapeHtml(range.endDate)}</strong> (${allStored.length} stored in other dates).</span>`;
+        } else {
+          collapsedNotice.style.display = 'none';
+          collapsedNotice.innerHTML = '';
+        }
+      }
+      return;
+    }
+
+    if (collapsedNotice) {
+      collapsedNotice.style.display = 'none';
+      collapsedNotice.innerHTML = '';
     }
 
     if (count === 0) {
