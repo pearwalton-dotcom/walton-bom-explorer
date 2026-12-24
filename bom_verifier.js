@@ -7618,6 +7618,11 @@ Outdoor version : 2326
       fetchAndRenderWaEmailBin(true);
     });
 
+    const btnToggleMsgs = document.getElementById('btnToggleWaBinMessages');
+    if (btnToggleMsgs) btnToggleMsgs.addEventListener('click', () => {
+      setWaBinMessagesExpanded(!_waBinMessagesExpanded);
+    });
+
     // Review & Edit Modal: Save directly to Microsoft Outlook Drafts folder
     const btnSaveDraftModal = document.getElementById('btnSaveOutlookDraft');
     if (btnSaveDraftModal) {
