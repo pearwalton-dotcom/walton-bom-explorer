@@ -15,6 +15,8 @@
   let _lastSettings = null;
   let _isLocalLive = false;
   let _serverNeedsRestart = false;
+  let _jobPollTimer = null;
+  let _lastActionBannerHtml = '';
 
   function esc(v) {
     return String(v == null ? '' : v)
@@ -98,7 +100,7 @@
     if (['success', 'approved for synchronization', 'passed', 'uploaded_verified', 'up_to_date', 'downloaded', 'configured', 'ready'].some(k => s.includes(k)) || s === 'active') {
       return `<span class="auto-pill auto-pill-green">● ${esc(val)}</span>`;
     }
-    if (['failed', 'rejected', 'error', 'critical', 'urgent', 'missing', 'no valid source'].some(k => s.includes(k))) {
+    if (['failed', 'rejected', 'error', 'critical', 'urgent', 'missing', 'no valid source', 'timeout'].some(k => s.includes(k))) {
       return `<span class="auto-pill auto-pill-red">● ${esc(val)}</span>`;
     }
     if (['disabled', 'not_configured', 'untested', 'unavailable'].some(k => s.includes(k))) {
@@ -146,26 +148,96 @@
   }
 
   function closeModal() {
+    stopJobPolling();
     const el = document.getElementById('bomAutomationModal');
     if (el) el.classList.remove('open');
   }
 
   async function refreshStatus() {
-    try {
-      const res = await autoApi('/api/automation/status');
-      if (res && res.ok) {
-        _lastStatus = res;
-        updateHeaderButton(res);
-        return res;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await autoApi('/api/automation/status', { timeoutMs: 10000 });
+        if (res && res.ok) {
+          _lastStatus = res;
+          updateHeaderButton(res);
+          return res;
+        }
+      } catch (e) {
+        if (attempt === 0) {
+          await new Promise(resolve => setTimeout(resolve, 600));
+          continue;
+        }
+        _isLocalLive = false;
       }
-    } catch (e) {
-      _isLocalLive = false;
     }
     if (window.BOM_AUTOMATION_SNAPSHOT) {
       _lastStatus = Object.assign({ ok: true, snapshotFallback: true }, window.BOM_AUTOMATION_SNAPSHOT);
       updateHeaderButton(_lastStatus);
     }
     return _lastStatus;
+  }
+
+  function formatJobResultHtml(label, r) {
+    const res = r || {};
+    const detail = res.message || (Array.isArray(res.errors) && res.errors.length ? res.errors.join(' | ') : '') || res.errorSafe || res.error || '';
+    const runTag = res.runId ? `(Run: ${esc(res.runId)})` : '';
+    const st = res.status || (res.ok ? 'success' : 'failed');
+    return `<strong>${esc(label)}</strong> → ${statusPill(st)} ${runTag} ${esc(detail)}`;
+  }
+
+  function stopJobPolling() {
+    if (_jobPollTimer) {
+      clearInterval(_jobPollTimer);
+      _jobPollTimer = null;
+    }
+  }
+
+  function actionLabelFromName(action) {
+    if (action === 'run-daily') return 'Daily Sync';
+    if (action === 'run-monthly') return 'Monthly Sync';
+    if (action === 'validate-repo') return 'Validate Active BOMs';
+    return action || 'Sync Job';
+  }
+
+  function startJobPolling(body, label, startedAtIso) {
+    stopJobPolling();
+    const startMs = startedAtIso ? (Date.parse(startedAtIso) || Date.now()) : Date.now();
+    const setRunningUi = (isRunning, elapsedSec) => {
+      ['btnAutoValidateRepo', 'btnAutoRunDaily', 'btnAutoRunMonthly'].forEach(bid => {
+        const b = document.getElementById(bid);
+        if (b) b.disabled = isRunning || !_isLocalLive;
+      });
+      const msg = document.getElementById('autoActionMsg');
+      if (msg && isRunning) {
+        msg.innerHTML = `<span style="color:#38bdf8;">⏳ Running <strong>${esc(label)}</strong> in background (${elapsedSec}s elapsed)... You can keep using the dashboard safely.</span>`;
+      }
+    };
+    setRunningUi(true, Math.max(0, Math.round((Date.now() - startMs) / 1000)));
+    _jobPollTimer = setInterval(async () => {
+      const elapsedSec = Math.max(1, Math.round((Date.now() - startMs) / 1000));
+      try {
+        const jr = await autoApi('/api/automation/job-state', { timeoutMs: 8000 });
+        const job = jr && jr.runningJob;
+        if (job && job.running) {
+          setRunningUi(true, elapsedSec);
+          return;
+        }
+        stopJobPolling();
+        const resultObj = (job && job.result && Object.keys(job.result).length)
+          ? job.result
+          : (job || { ok: false, status: 'failed', errorSafe: 'Background job ended without status payload.' });
+        _lastActionBannerHtml = formatJobResultHtml(label, resultObj);
+        await refreshStatus();
+        if (_activeTab === 'overview') {
+          const b = document.getElementById('autoModalBody');
+          if (b) renderOverview(b);
+        }
+      } catch (e) {
+        // Keep polling gracefully on transient network blips
+        const msg = document.getElementById('autoActionMsg');
+        if (msg) msg.innerHTML = `<span style="color:#f59e0b;">⏳ Waiting for <strong>${esc(label)}</strong> (${elapsedSec}s elapsed, retrying status)...</span>`;
+      }
+    }, 3000);
   }
 
   function updateHeaderButton(st) {
@@ -203,6 +275,9 @@
     const fbBanner = (src.priority && src.priority >= 2 && src.fallbackReason)
       ? `<div class="auto-alert-banner ${fbIsRepoInfo ? 'auto-alert-info' : 'auto-alert-warning'}"><span class="auto-alert-text">${fbIsRepoInfo ? 'ℹ️' : '⚠️'} Active Source (Priority ${esc(src.priority)} — <strong>${esc(src.label)}</strong>): ${esc(src.fallbackReason)}</span></div>`
       : '';
+
+    const runningJob = (st.runningJob && st.runningJob.running) ? st.runningJob : null;
+    const disableRunBtns = !_isLocalLive || !!runningJob;
 
     body.innerHTML = `
       ${modeBanner}
@@ -255,13 +330,13 @@
         <div class="auto-panel-title">
           <span>Category-wise Pipeline Status (RAC / CAC / Chiller)</span>
           <div class="auto-row">
-            <button type="button" class="auto-btn auto-btn-success" id="btnAutoValidateRepo" ${!_isLocalLive ? 'disabled' : ''}>✅ Validate Current Active BOMs</button>
-            <button type="button" class="auto-btn auto-btn-primary" id="btnAutoRunDaily" ${!_isLocalLive ? 'disabled' : ''}>▶ Run Daily Sync</button>
-            <button type="button" class="auto-btn auto-btn-warn" id="btnAutoRunMonthly" ${!_isLocalLive ? 'disabled' : ''}>📅 Run Monthly Sync</button>
+            <button type="button" class="auto-btn auto-btn-success" id="btnAutoValidateRepo" ${disableRunBtns ? 'disabled' : ''}>✅ Validate Current Active BOMs</button>
+            <button type="button" class="auto-btn auto-btn-primary" id="btnAutoRunDaily" ${disableRunBtns ? 'disabled' : ''}>▶ Run Daily Sync</button>
+            <button type="button" class="auto-btn auto-btn-warn" id="btnAutoRunMonthly" ${disableRunBtns ? 'disabled' : ''}>📅 Run Monthly Sync</button>
             <button type="button" class="auto-btn auto-btn-ghost" id="btnAutoRefresh">↻ Refresh</button>
           </div>
         </div>
-        <div id="autoActionMsg" style="font-size:12px; margin-bottom:8px;"></div>
+        <div id="autoActionMsg" style="font-size:12px; margin-bottom:8px;">${_lastActionBannerHtml}</div>
         <div class="auto-table-wrap">
           <table class="auto-table">
             <thead>
@@ -308,30 +383,42 @@
     const refBtn = document.getElementById('btnAutoRefresh');
     if (refBtn) refBtn.onclick = async () => { await refreshStatus(); renderOverview(body); };
 
+    if (runningJob) {
+      startJobPolling(body, actionLabelFromName(runningJob.action), runningJob.startedAt);
+    }
+
     const bindAction = (id, endpoint, payload, label) => {
       const el = document.getElementById(id);
       if (!el) return;
       el.onclick = async () => {
         const msg = document.getElementById('autoActionMsg');
-        el.disabled = true;
-        if (msg) msg.innerHTML = `<span style="color:#38bdf8;">⏳ Running ${esc(label)}...</span>`;
+        _lastActionBannerHtml = '';
+        ['btnAutoValidateRepo', 'btnAutoRunDaily', 'btnAutoRunMonthly'].forEach(bid => {
+          const b = document.getElementById(bid);
+          if (b) b.disabled = true;
+        });
+        if (msg) msg.innerHTML = `<span style="color:#38bdf8;">⏳ Starting ${esc(label)}...</span>`;
         try {
           const r = await autoApi(endpoint, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(payload || {}),
-            timeoutMs: 120000,
+            timeoutMs: 30000,
           });
+          if (r && (r.async || r.status === 'started')) {
+            startJobPolling(body, label, r.startedAt);
+            return;
+          }
+          _lastActionBannerHtml = formatJobResultHtml(label, r);
           await refreshStatus();
           renderOverview(body);
-          const msg2 = document.getElementById('autoActionMsg');
-          if (msg2) {
-            msg2.innerHTML = `<strong>${esc(label)}</strong> → ${statusPill(r.status || (r.ok ? 'success' : 'failed'))} ${esc(r.runId ? `(Run: ${r.runId})` : '')} ${esc(r.message || (r.errors && r.errors.join(' | ')) || r.error || '')}`;
-          }
         } catch (e) {
-          if (msg) msg.innerHTML = `<span style="color:#f87171;">Error: ${esc(e.message)}</span>`;
-        } finally {
-          el.disabled = false;
+          _lastActionBannerHtml = `<span style="color:#f87171;">Error: ${esc(e.message)}</span>`;
+          if (msg) msg.innerHTML = _lastActionBannerHtml;
+          ['btnAutoValidateRepo', 'btnAutoRunDaily', 'btnAutoRunMonthly'].forEach(bid => {
+            const b = document.getElementById(bid);
+            if (b) b.disabled = !_isLocalLive;
+          });
         }
       };
     };
