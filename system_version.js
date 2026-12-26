@@ -7,7 +7,7 @@
   'use strict';
 
   let currentSerial = 'WBOM-20261226.1428';
-  let currentVersion = '17.6';
+  let currentVersion = '17.7';
 
   async function fetchSystemVersion() {
     if (window.location && window.location.protocol === 'file:') {
