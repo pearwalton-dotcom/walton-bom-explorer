@@ -154,25 +154,33 @@
 
   /**
    * Populates the Material Group dropdowns (#prodSelectGroup and #prodFilterGroup)
-   * from the Google Sheet synchronized groups in window.RM_GROUPS_LIST
+   * using UNIQUE Oracle EBS Minor Category values from window.EBS_MINOR_CATEGORIES_LIST
+   * (falls back to window.RM_GROUPS_LIST only if EBS minor catalog is unavailable).
    */
   function populateGroupDropdown() {
     const selGroup = document.getElementById('prodSelectGroup');
     const filterGroup = document.getElementById('prodFilterGroup');
-    const groups = (typeof window !== 'undefined' && Array.isArray(window.RM_GROUPS_LIST)) ? window.RM_GROUPS_LIST : [];
+    const hasEbs = (typeof window !== 'undefined' && Array.isArray(window.EBS_MINOR_CATEGORIES_LIST) && window.EBS_MINOR_CATEGORIES_LIST.length > 0);
+    const groups = hasEbs
+      ? Array.from(new Set(window.EBS_MINOR_CATEGORIES_LIST.map(g => String(g || '').trim().toUpperCase()).filter(Boolean))).sort()
+      : ((typeof window !== 'undefined' && Array.isArray(window.RM_GROUPS_LIST)) ? window.RM_GROUPS_LIST : []);
+    const counts = (hasEbs && window.EBS_MINOR_META && window.EBS_MINOR_META.counts) ? window.EBS_MINOR_META.counts : {};
 
     if (selGroup) {
-      let html = '<option value="ALL">All Groups (Google Sheet Mapped)</option>';
+      let html = hasEbs
+        ? `<option value="ALL">All EBS Minor Categories (${groups.length} Unique)</option>`
+        : '<option value="ALL">All Groups (Google Sheet Mapped)</option>';
       groups.forEach(g => {
         const isSel = (state.selectedGroup && state.selectedGroup.toUpperCase() === g.toUpperCase()) ? 'selected' : '';
-        html += `<option value="${escapeHtml(g)}" ${isSel}>${escapeHtml(g)}</option>`;
+        const cntLabel = counts[g] ? ` (${counts[g]})` : '';
+        html += `<option value="${escapeHtml(g)}" ${isSel}>${escapeHtml(g)}${cntLabel}</option>`;
       });
       selGroup.innerHTML = html;
       selGroup.value = state.selectedGroup || 'ALL';
     }
 
     if (filterGroup) {
-      let fHtml = '<option value="ALL">All Groups</option>';
+      let fHtml = hasEbs ? `<option value="ALL">All Minor Categories (${groups.length})</option>` : '<option value="ALL">All Groups</option>';
       groups.forEach(g => {
         const isSel = (state.activeFilter && state.activeFilter.group && state.activeFilter.group.toUpperCase() === g.toUpperCase()) ? 'selected' : '';
         fHtml += `<option value="${escapeHtml(g)}" ${isSel}>${escapeHtml(g)}</option>`;
@@ -405,7 +413,7 @@
     // Display title
     let titleText = 'All Active BOM Records';
     if (activeGroup !== 'ALL') {
-      titleText = `Material Group: ${activeGroup}`;
+      titleText = `EBS Minor Category: ${activeGroup}`;
     } else if (term !== 'ALL') {
       titleText = term;
     }
@@ -414,7 +422,7 @@
     const titleEl = document.getElementById('prodAnalysisTitleProduct');
     if (titleEl) {
       if (activeGroup !== 'ALL') {
-        titleEl.textContent = `GROUP: ${activeGroup.toUpperCase()}`;
+        titleEl.textContent = `MINOR CAT: ${activeGroup.toUpperCase()}`;
       } else if (term !== 'ALL') {
         titleEl.textContent = term.toUpperCase();
       } else {
@@ -436,10 +444,10 @@
       const rmNameUpper = rmName.toUpperCase();
       const usages = (data.usages && data.usages[code]) ? data.usages[code] : [];
 
-      // Determine canonical group from Google Sheet mapping
-      const itemGroup = (typeof window.getRmGroup === 'function')
-        ? window.getRmGroup(code, rmName)
-        : 'GENERAL / OTHERS';
+      // Determine exact Oracle EBS Minor Category (fallback to RM Group map if code not found)
+      const itemGroup = (typeof window.getEbsMinorCategory === 'function')
+        ? window.getEbsMinorCategory(code, rmName)
+        : ((typeof window.getRmGroup === 'function') ? window.getRmGroup(code, rmName) : 'UNSPECIFIED');
 
       // 0. Primary Material Group filter check
       if (activeGroup !== 'ALL' && itemGroup.toUpperCase() !== activeGroup.toUpperCase()) {
