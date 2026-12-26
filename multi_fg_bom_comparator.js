@@ -138,15 +138,23 @@
     return org || 'RAC';
   }
 
-  // ── Tab Activation (Integrates cleanly with switchView & Full BOM Viewer) ──
+  // ── Tab Activation (uses canonical single-view switchView) ────────────────
+  window.mfgOnShow = function () {
+    initModule();
+  };
+
   window.mfgActivateTab = function () {
+    if (typeof window.switchView === 'function') {
+      window.switchView('multifgcompare');
+      return;
+    }
     var allViews = [
       'viewBOMDeviation', 'viewSingleExplorer', 'viewRmWhereUsed',
       'viewProductAnalysis', 'viewFullBomViewer', 'viewMultiFgCompare'
     ];
     for (var i = 0; i < allViews.length; i++) {
       var el = document.getElementById(allViews[i]);
-      if (el) el.style.display = 'none';
+      if (el) el.style.setProperty('display', 'none', 'important');
     }
     var allBtns = [
       'tabBtnDeviation', 'tabBtnExplorer', 'tabBtnWhereUsed',
@@ -157,25 +165,10 @@
       if (b) b.classList.remove('active');
     }
     var v = document.getElementById('viewMultiFgCompare');
-    if (v) v.style.display = 'block';
+    if (v) v.style.setProperty('display', 'block', 'important');
     var tb = document.getElementById('tabBtnMultiFgCompare');
     if (tb) tb.classList.add('active');
-    initModule();
-  };
-
-  var _prevSwitchView = window.switchView;
-  window.switchView = function (mode) {
-    if (mode === 'multifgcompare') {
-      window.mfgActivateTab();
-      return;
-    }
-    var mv = document.getElementById('viewMultiFgCompare');
-    var mb = document.getElementById('tabBtnMultiFgCompare');
-    if (mv) mv.style.display = 'none';
-    if (mb) mb.classList.remove('active');
-    if (typeof _prevSwitchView === 'function') {
-      _prevSwitchView(mode);
-    }
+    window.mfgOnShow();
   };
 
   // ── Data Indexing ──────────────────────────────────────────────────────────

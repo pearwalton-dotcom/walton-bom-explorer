@@ -12,18 +12,26 @@
   var _currentItem= null;
   var _searchTimer= null;
 
-  // ── Tab Activation (completely standalone, no switchView dependency) ──────
+  // ── Tab Activation (uses canonical single-view switchView) ────────────────
+  window.fbvOnShow = function() {
+    var si = document.getElementById('fbvSearchInput');
+    if (si) setTimeout(function() { si.focus(); }, 150);
+    updateCatalogInfo();
+  };
+
   window.fbvActivateTab = function() {
-    // Hide all known view panels
+    if (typeof window.switchView === 'function') {
+      window.switchView('fullbomviewer');
+      return;
+    }
     var allViews = [
       'viewBOMDeviation', 'viewSingleExplorer',
       'viewRmWhereUsed', 'viewProductAnalysis', 'viewFullBomViewer', 'viewMultiFgCompare'
     ];
     for (var i = 0; i < allViews.length; i++) {
       var el = document.getElementById(allViews[i]);
-      if (el) el.style.display = 'none';
+      if (el) el.style.setProperty('display', 'none', 'important');
     }
-    // Remove active from all mode tabs
     var allBtns = [
       'tabBtnDeviation', 'tabBtnExplorer',
       'tabBtnWhereUsed', 'tabBtnProductAnalysis', 'tabBtnFullBomViewer', 'tabBtnMultiFgCompare'
@@ -32,26 +40,11 @@
       var btn = document.getElementById(allBtns[j]);
       if (btn) btn.classList.remove('active');
     }
-    // Show Full BOM Viewer
     var v = document.getElementById('viewFullBomViewer');
-    if (v) v.style.display = 'block';
+    if (v) v.style.setProperty('display', 'block', 'important');
     var b = document.getElementById('tabBtnFullBomViewer');
     if (b) b.classList.add('active');
-    // Focus search
-    var si = document.getElementById('fbvSearchInput');
-    if (si) setTimeout(function() { si.focus(); }, 150);
-    // Update catalog info
-    updateCatalogInfo();
-  };
-
-  // Also integrate with switchView if it exists
-  var _origSwitchView = window.switchView;
-  window.switchView = function(mode) {
-    if (mode === 'fullbomviewer') {
-      window.fbvActivateTab();
-    } else if (typeof _origSwitchView === 'function') {
-      _origSwitchView(mode);
-    }
+    window.fbvOnShow();
   };
 
   // ── Catalog ───────────────────────────────────────────────────────────────

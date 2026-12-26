@@ -61,7 +61,7 @@
       <div class="main-bar-brand-pill" title="Walton BOM Intelligence & Verification System">
         <span class="main-bar-brand-dot"></span>
         <span class="main-bar-brand-name">WALTON BOM INTELLIGENCE</span>
-        <span id="systemBuildBadge" class="dynamic-version-serial">v17.1</span>
+        <span id="systemBuildBadge" class="dynamic-version-serial">v17.3</span>
       </div>
 
       <!-- Live Active Dashboard Viewers & Operators Bar -->
@@ -842,7 +842,7 @@
             </button>
           </div>
         </div>
-        <iframe id="crossVerificationFrame" src="about:blank" data-src="bom_cross_verifier.html?v=20261226_01"
+        <iframe id="crossVerificationFrame" src="about:blank" data-src="bom_cross_verifier.html?v=20261226_02"
           onload="if (window.syncFrameTheme) window.syncFrameTheme(this)"
           style="width: 100%; height: calc(100vh - 120px); min-height: 920px; border: 1px solid var(--panel-border); border-radius: 0 0 10px 10px; display: block; background: var(--card-bg);"></iframe>
       </div> <!-- End #tabCrossVerification -->
@@ -1487,7 +1487,7 @@
   <script src="page2_daily_tracking.js?v=20261121_01"></script>
   <script src="gdrive_sync_snapshot.js?v=20261220_02"></script>
 <script src="monthly_bom_notifier.js?v=20261220_02"></script>
-  <script src="system_version.js?v=WBOM-20261226.1020"></script>
+  <script src="system_version.js?v=WBOM-20261226.1058"></script>
   <script src="wa_gsheet_bridge.js?v=20261223_01"></script>
   <script src="automation_status_snapshot.js?v=20261223_01"></script>
   <script src="bom_automation_ui.js?v=20261225_01"></script>
@@ -1782,7 +1782,7 @@
         var preloadCrossFrame = function () {
           var cf = document.getElementById('crossVerificationFrame');
           if (!cf) return;
-          var targetSrc = cf.getAttribute('data-src') || 'bom_cross_verifier.html?v=20261226_01';
+          var targetSrc = cf.getAttribute('data-src') || 'bom_cross_verifier.html?v=20261226_02';
           if (!cf.getAttribute('src') || cf.getAttribute('src') === 'about:blank') {
             cf.setAttribute('src', targetSrc);
           }

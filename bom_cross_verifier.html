@@ -3128,65 +3128,66 @@
         <span>📦</span> Product-Wise BOM Analysis
         <span style="font-size: 10px; background: #10b981; color: #064e3b; padding: 1px 6px; border-radius: 999px; margin-left: 6px; font-weight: 800;">ACTIVE</span>
       </button>
-      <button type="button" class="mode-tab" id="tabBtnFullBomViewer" style="position: relative; cursor: pointer;" onclick="if(window.fbvActivateTab){fbvActivateTab();}else{switchView('fullbomviewer');}">
+      <button type="button" class="mode-tab" id="tabBtnFullBomViewer" style="position: relative; cursor: pointer;" onclick="switchView('fullbomviewer')">
         <span>📋</span> Full BOM Viewer
         <span style="font-size: 10px; background: #f59e0b; color: #451a03; padding: 1px 6px; border-radius: 999px; margin-left: 6px; font-weight: 800;">SEARCH</span>
       </button>
-      <button type="button" class="mode-tab" id="tabBtnMultiFgCompare" style="position: relative; cursor: pointer;" onclick="if(window.mfgActivateTab){mfgActivateTab();}else{switchView('multifgcompare');}">
+      <button type="button" class="mode-tab" id="tabBtnMultiFgCompare" style="position: relative; cursor: pointer;" onclick="switchView('multifgcompare')">
         <span>🧮</span> Multi-FG BOM Compare
         <span style="font-size: 10px; background: #a855f7; color: #ffffff; padding: 1px 6px; border-radius: 999px; margin-left: 6px; font-weight: 800;">MULTI</span>
       </button>
     </div>
 
     <script>
+      // Single canonical registry for ALL 6 verifier views — prevents multiple pages from ever merging
+      window.__BOM_VERIFIER_VIEWS = [
+        { mode: 'deviation',       btnId: 'tabBtnDeviation',       viewId: 'viewBOMDeviation' },
+        { mode: 'explorer',        btnId: 'tabBtnExplorer',        viewId: 'viewSingleExplorer' },
+        { mode: 'whereused',       btnId: 'tabBtnWhereUsed',       viewId: 'viewRmWhereUsed' },
+        { mode: 'productanalysis', btnId: 'tabBtnProductAnalysis', viewId: 'viewProductAnalysis' },
+        { mode: 'fullbomviewer',   btnId: 'tabBtnFullBomViewer',   viewId: 'viewFullBomViewer' },
+        { mode: 'multifgcompare',  btnId: 'tabBtnMultiFgCompare',  viewId: 'viewMultiFgCompare' }
+      ];
+
       function switchView(mode) {
-        var btnDev = document.getElementById('tabBtnDeviation');
-        var btnExp = document.getElementById('tabBtnExplorer');
-        var btnWu = document.getElementById('tabBtnWhereUsed');
-        var btnProd = document.getElementById('tabBtnProductAnalysis');
-        var btnFbv = document.getElementById('tabBtnFullBomViewer');
+        var registry = window.__BOM_VERIFIER_VIEWS || [];
+        var normalized = String(mode || 'deviation').toLowerCase();
+        var matched = null;
+        for (var i = 0; i < registry.length; i++) {
+          if (registry[i].mode === normalized) { matched = registry[i]; break; }
+        }
+        if (!matched) matched = registry[0];
 
-        var vDev = document.getElementById('viewBOMDeviation');
-        var vExp = document.getElementById('viewSingleExplorer');
-        var vWu = document.getElementById('viewRmWhereUsed');
-        var vProd = document.getElementById('viewProductAnalysis');
-        var vFbv = document.getElementById('viewFullBomViewer');
+        // Strictly hide ALL views and deactivate ALL tab buttons first
+        for (var j = 0; j < registry.length; j++) {
+          var item = registry[j];
+          var b = document.getElementById(item.btnId);
+          var v = document.getElementById(item.viewId);
+          if (b) b.classList.remove('active');
+          if (v) v.style.setProperty('display', 'none', 'important');
+        }
 
-        if (btnDev) btnDev.classList.remove('active');
-        if (btnExp) btnExp.classList.remove('active');
-        if (btnWu) btnWu.classList.remove('active');
-        if (btnProd) btnProd.classList.remove('active');
-        if (btnFbv) btnFbv.classList.remove('active');
+        // Also catch any unexpected sibling view container inside .main-content
+        var activeBtn = matched ? document.getElementById(matched.btnId) : null;
+        var activeView = matched ? document.getElementById(matched.viewId) : null;
+        if (activeBtn) activeBtn.classList.add('active');
+        if (activeView) activeView.style.setProperty('display', 'block', 'important');
+        window.__ACTIVE_VERIFIER_MODE = matched ? matched.mode : 'deviation';
 
-        if (vDev) vDev.style.display = 'none';
-        if (vExp) vExp.style.display = 'none';
-        if (vWu) vWu.style.display = 'none';
-        if (vProd) vProd.style.display = 'none';
-        if (vFbv) vFbv.style.display = 'none';
-
-        if (mode === 'fullbomviewer') {
-          if (btnFbv) btnFbv.classList.add('active');
-          if (vFbv) vFbv.style.display = 'block';
+        if (matched && matched.mode === 'multifgcompare') {
+          if (window.mfgOnShow) { try { window.mfgOnShow(); } catch (e) {} }
+        } else if (matched && matched.mode === 'fullbomviewer') {
+          if (window.fbvOnShow) { try { window.fbvOnShow(); } catch (e) {} }
           var si = document.getElementById('fbvSearchInput');
           if (si) setTimeout(function(){ si.focus(); }, 100);
-        } else if (mode === 'productanalysis') {
-          if (btnProd) btnProd.classList.add('active');
-          if (vProd) vProd.style.display = 'block';
+        } else if (matched && matched.mode === 'productanalysis') {
           if (window.ProductBomAnalyzer && window.ProductBomAnalyzer.init) {
-            window.ProductBomAnalyzer.init();
+            try { window.ProductBomAnalyzer.init(); } catch (e) {}
           }
-        } else if (mode === 'whereused') {
-          if (btnWu) btnWu.classList.add('active');
-          if (vWu) vWu.style.display = 'block';
+        } else if (matched && matched.mode === 'whereused') {
           if (window.ensureWhereUsedDataReady) {
-            try { window.ensureWhereUsedDataReady(); } catch(e) {}
+            try { window.ensureWhereUsedDataReady(); } catch (e) {}
           }
-        } else if (mode === 'explorer') {
-          if (btnExp) btnExp.classList.add('active');
-          if (vExp) vExp.style.display = 'block';
-        } else {
-          if (btnDev) btnDev.classList.add('active');
-          if (vDev) vDev.style.display = 'block';
         }
       }
       window.switchView = switchView;
@@ -3195,6 +3196,7 @@
       window.switchToWhereUsedView = function() { switchView('whereused'); };
       window.switchToProductAnalysisView = function() { switchView('productanalysis'); };
       window.switchToFullBomViewer = function() { switchView('fullbomviewer'); };
+      window.switchToMultiFgCompareView = function() { switchView('multifgcompare'); };
     </script>
 
     <!-- Hidden stat spans for compatibility -->
@@ -4878,11 +4880,11 @@
   <script src="boms_manifest.js?v=20261225_070103"></script>
   <script src="bom_cache.js?v=20261117_02"></script>
   <script src="rm_group_mapping.js?v=20261028_09"></script>
-  <script src="bom_verifier.js?v=20261224_05"></script>
+  <script src="bom_verifier.js?v=20261226_02"></script>
   <script src="product_bom_analyzer.js?v=20261117_02"></script>
   <script src="gdrive_sync_snapshot.js?v=20261220_02"></script>
 <script src="monthly_bom_notifier.js?v=20261220_02"></script>
-  <script src="system_version.js?v=WBOM-20261226.1020"></script>
+  <script src="system_version.js?v=WBOM-20261226.1058"></script>
   <script src="wa_gsheet_bridge.js?v=20261223_01"></script>
   <script>
     document.addEventListener('DOMContentLoaded', function() {
@@ -4952,8 +4954,8 @@
       })();
     });
   </script>
-  <script src="full_bom_viewer.js?v=20261221_01"></script>
+  <script src="full_bom_viewer.js?v=20261226_02"></script>
   <script src="ebs_item_master_fallback.js?v=20261224_01"></script>
-  <script src="multi_fg_bom_comparator.js?v=20261226_01"></script>
+  <script src="multi_fg_bom_comparator.js?v=20261226_02"></script>
 </body>
 </html>

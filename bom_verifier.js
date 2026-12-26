@@ -302,20 +302,16 @@
 
     if (btnDev) {
       btnDev.onclick = (e) => { e.preventDefault(); switchView('deviation'); };
-      btnDev.addEventListener('click', () => switchView('deviation'));
     }
     if (btnExp) {
       btnExp.onclick = (e) => { e.preventDefault(); switchView('explorer'); };
-      btnExp.addEventListener('click', () => switchView('explorer'));
     }
     if (btnWu) {
       btnWu.onclick = (e) => { e.preventDefault(); switchView('whereused'); };
-      btnWu.addEventListener('click', () => switchView('whereused'));
     }
     const btnProd = tabBtnProductAnalysis || document.getElementById('tabBtnProductAnalysis');
     if (btnProd) {
       btnProd.onclick = (e) => { e.preventDefault(); switchView('productanalysis'); };
-      btnProd.addEventListener('click', () => switchView('productanalysis'));
     }
 
     try { updateStats(); } catch (e) { console.warn('updateStats warning:', e); }
@@ -369,6 +365,10 @@
       if (prodQuery && window.ProductBomAnalyzer) {
         window.ProductBomAnalyzer.mapProductData(prodQuery);
       }
+    } else if (mode === 'fullbomviewer') {
+      switchView('fullbomviewer');
+    } else if (mode === 'multifgcompare') {
+      switchView('multifgcompare');
     } else if (mode === 'deviation') {
       // Deviation View
       switchView('deviation');
@@ -400,45 +400,53 @@
   }
 
   // -------------------------------------------------------------
-  // View Switching (Tabs)
+  // View Switching (Tabs) — Strictly manages ALL 6 views
   // -------------------------------------------------------------
   function switchView(mode) {
-    const btnDev = tabBtnDeviation || document.getElementById('tabBtnDeviation');
-    const btnExp = tabBtnExplorer || document.getElementById('tabBtnExplorer');
-    const btnWu = tabBtnWhereUsed || document.getElementById('tabBtnWhereUsed');
-    const btnProd = tabBtnProductAnalysis || document.getElementById('tabBtnProductAnalysis');
+    const registry = Array.isArray(window.__BOM_VERIFIER_VIEWS) && window.__BOM_VERIFIER_VIEWS.length
+      ? window.__BOM_VERIFIER_VIEWS
+      : [
+          { mode: 'deviation',       btnId: 'tabBtnDeviation',       viewId: 'viewBOMDeviation' },
+          { mode: 'explorer',        btnId: 'tabBtnExplorer',        viewId: 'viewSingleExplorer' },
+          { mode: 'whereused',       btnId: 'tabBtnWhereUsed',       viewId: 'viewRmWhereUsed' },
+          { mode: 'productanalysis', btnId: 'tabBtnProductAnalysis', viewId: 'viewProductAnalysis' },
+          { mode: 'fullbomviewer',   btnId: 'tabBtnFullBomViewer',   viewId: 'viewFullBomViewer' },
+          { mode: 'multifgcompare',  btnId: 'tabBtnMultiFgCompare',  viewId: 'viewMultiFgCompare' }
+        ];
 
-    const vDev = viewBOMDeviation || document.getElementById('viewBOMDeviation');
-    const vExp = viewSingleExplorer || document.getElementById('viewSingleExplorer');
-    const vWu = viewRmWhereUsed || document.getElementById('viewRmWhereUsed');
-    const vProd = viewProductAnalysis || document.getElementById('viewProductAnalysis');
+    const normalized = String(mode || 'deviation').toLowerCase();
+    const matched = registry.find(it => it.mode === normalized) || registry[0];
 
-    if (btnDev) btnDev.classList.remove('active');
-    if (btnExp) btnExp.classList.remove('active');
-    if (btnWu) btnWu.classList.remove('active');
-    if (btnProd) btnProd.classList.remove('active');
+    // Hide ALL 6 views & clear ALL active tab states first
+    registry.forEach(it => {
+      const b = document.getElementById(it.btnId);
+      const v = document.getElementById(it.viewId);
+      if (b) b.classList.remove('active');
+      if (v) v.style.setProperty('display', 'none', 'important');
+    });
 
-    if (vDev) vDev.style.display = 'none';
-    if (vExp) vExp.style.display = 'none';
-    if (vWu) vWu.style.display = 'none';
-    if (vProd) vProd.style.display = 'none';
+    const activeBtn = document.getElementById(matched.btnId);
+    const activeView = document.getElementById(matched.viewId);
+    if (activeBtn) activeBtn.classList.add('active');
+    if (activeView) activeView.style.setProperty('display', 'block', 'important');
+    window.__ACTIVE_VERIFIER_MODE = matched.mode;
 
-    if (mode === 'productanalysis') {
-      if (btnProd) btnProd.classList.add('active');
-      if (vProd) vProd.style.display = 'block';
+    if (matched.mode === 'productanalysis') {
       if (window.ProductBomAnalyzer && window.ProductBomAnalyzer.init) {
-        window.ProductBomAnalyzer.init();
+        try { window.ProductBomAnalyzer.init(); } catch (e) { console.warn(e); }
       }
-    } else if (mode === 'whereused') {
-      if (btnWu) btnWu.classList.add('active');
-      if (vWu) vWu.style.display = 'block';
+    } else if (matched.mode === 'whereused') {
       try { ensureWhereUsedDataReady(); } catch (e) { console.warn(e); }
-    } else if (mode === 'explorer') {
-      if (btnExp) btnExp.classList.add('active');
-      if (vExp) vExp.style.display = 'block';
-    } else {
-      if (btnDev) btnDev.classList.add('active');
-      if (vDev) vDev.style.display = 'block';
+    } else if (matched.mode === 'fullbomviewer') {
+      if (window.fbvOnShow) {
+        try { window.fbvOnShow(); } catch (e) { console.warn(e); }
+      }
+      const si = document.getElementById('fbvSearchInput');
+      if (si) setTimeout(() => si.focus(), 100);
+    } else if (matched.mode === 'multifgcompare') {
+      if (window.mfgOnShow) {
+        try { window.mfgOnShow(); } catch (e) { console.warn(e); }
+      }
     }
   }
 
@@ -447,6 +455,8 @@
   window.switchToDeviationView = () => switchView('deviation');
   window.switchToWhereUsedView = () => switchView('whereused');
   window.switchToProductAnalysisView = () => switchView('productanalysis');
+  window.switchToFullBomViewer = () => switchView('fullbomviewer');
+  window.switchToMultiFgCompareView = () => switchView('multifgcompare');
   window.generateFloorDeviationReport = () => generateFloorDeviationReport();
   window.openRiEmailModal = () => openRiEmailModal();
   window.closeRiEmailModal = () => closeRiEmailModal();
@@ -5401,7 +5411,7 @@ Outdoor version : 2326
 
   function bindWhereUsedEvents() {
     if (tabBtnWhereUsed) {
-      tabBtnWhereUsed.addEventListener('click', () => switchView('whereused'));
+      tabBtnWhereUsed.onclick = (e) => { e.preventDefault(); switchView('whereused'); };
     }
 
     if (btnSearchWhereUsed) {
@@ -5618,9 +5628,9 @@ Outdoor version : 2326
   // Event Bindings
   // -------------------------------------------------------------
   function bindDeviationEvents() {
-    // Mode Switchers
-    if (tabBtnDeviation) tabBtnDeviation.addEventListener('click', () => switchView('deviation'));
-    if (tabBtnExplorer) tabBtnExplorer.addEventListener('click', () => switchView('explorer'));
+    // Mode Switchers (single handler prevents double/triple switching)
+    if (tabBtnDeviation) tabBtnDeviation.onclick = (e) => { e.preventDefault(); switchView('deviation'); };
+    if (tabBtnExplorer) tabBtnExplorer.onclick = (e) => { e.preventDefault(); switchView('explorer'); };
     if (btnCompareCurrentModel) {
       btnCompareCurrentModel.addEventListener('click', () => {
         if (!selectedItem) return;
