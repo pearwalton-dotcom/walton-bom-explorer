@@ -61,7 +61,7 @@
       <div class="main-bar-brand-pill" title="Walton BOM Intelligence & Verification System">
         <span class="main-bar-brand-dot"></span>
         <span class="main-bar-brand-name">WALTON BOM INTELLIGENCE</span>
-        <span id="systemBuildBadge" class="dynamic-version-serial">v17.3</span>
+        <span id="systemBuildBadge" class="dynamic-version-serial">v17.4</span>
       </div>
 
       <!-- Live Active Dashboard Viewers & Operators Bar -->
@@ -601,6 +601,11 @@
             </div>
             <div class="concern-header-actions">
               <span class="exec-badge-count-pill" id="concernWiseSummaryPill">0 Concerns · 0 Observations</span>
+              <button type="button" id="btnExportConcernHd" class="btn-chart-mode-pill"
+                onclick="if (window.exportConcernPanelHdPng) window.exportConcernPanelHdPng();"
+                title="Download & Copy Ultra-HD Screenshot PNG of Concern-wise Chart">
+                📷 HD Shot
+              </button>
               <button type="button" id="btnRefreshConcernLive" class="btn-chart-mode-pill"
                 onclick="if (typeof performGoogleSheetSync === 'function') performGoogleSheetSync(false);"
                 title="Fetch latest Mail Concern data live from Google Sheet">
@@ -1487,7 +1492,7 @@
   <script src="page2_daily_tracking.js?v=20261121_01"></script>
   <script src="gdrive_sync_snapshot.js?v=20261220_02"></script>
 <script src="monthly_bom_notifier.js?v=20261220_02"></script>
-  <script src="system_version.js?v=WBOM-20261226.1058"></script>
+  <script src="system_version.js?v=WBOM-20261226.1424"></script>
   <script src="wa_gsheet_bridge.js?v=20261223_01"></script>
   <script src="automation_status_snapshot.js?v=20261223_01"></script>
   <script src="bom_automation_ui.js?v=20261225_01"></script>

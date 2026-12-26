@@ -2415,14 +2415,14 @@ const concernBarTotalPlugin = {
       const pct = grandTotal > 0 ? ((total / grandTotal) * 100).toFixed(1) : '0.0';
       const totalText = `${total.toLocaleString()}`;
       const pctText = ` (${pct}%)`;
-      const startX = maxRightX + 8;
+      const startX = maxRightX + 10;
 
-      ctx.font = '800 12.5px Inter, system-ui, sans-serif';
+      ctx.font = '800 13.5px Inter, system-ui, sans-serif';
       ctx.fillStyle = textColor;
       ctx.fillText(totalText, startX, rowY);
       const wTotal = ctx.measureText(totalText).width;
-      ctx.font = '700 11px Inter, system-ui, sans-serif';
-      ctx.fillStyle = subColor;
+      ctx.font = '700 12px Inter, system-ui, sans-serif';
+      ctx.fillStyle = isLight ? '#334155' : '#cbd5e1';
       ctx.fillText(pctText, startX + wTotal, rowY);
     });
     ctx.restore();
@@ -2445,22 +2445,24 @@ function buildConcernHorizontalBarChart({
 
   const chartItems = items;
   if (wrap) {
-    wrap.style.height = `${Math.max(225, chartItems.length * 26 + 42)}px`;
+    wrap.style.height = `${Math.max(290, chartItems.length * 36 + 56)}px`;
   }
 
   const isLight = document.documentElement.getAttribute('data-theme') === 'light';
-  const tickColor = isLight ? '#12345A' : '#f1f5f9';
-  const gridColor = isLight ? 'rgba(18, 52, 90, 0.08)' : 'rgba(255, 255, 255, 0.1)';
-  const dividerColor = isLight ? 'rgba(255, 255, 255, 0.85)' : 'rgba(15, 23, 42, 0.8)';
+  const tickColor = isLight ? '#0f294a' : '#f8fafc';
+  const gridColor = isLight ? 'rgba(15, 41, 74, 0.12)' : 'rgba(255, 255, 255, 0.14)';
+  const dividerColor = isLight ? '#ffffff' : '#0f172a';
 
   if (legendEl) {
-    legendEl.innerHTML = legendDefs.map(d =>
-      `<span class="concern-legend-chip"><span class="concern-legend-swatch" style="background:${d.color};"></span><span>${escapeHtml(d.label)}</span></span>`
-    ).join('');
+    legendEl.innerHTML = legendDefs.map(d => {
+      const segTotal = d.data.reduce((s, v) => s + (Number(v) || 0), 0);
+      const cntTag = segTotal > 0 ? ` <b style="opacity:0.85;">(${segTotal.toLocaleString()})</b>` : '';
+      return `<span class="concern-legend-chip"><span class="concern-legend-swatch" style="background:${d.color};"></span><span>${escapeHtml(d.label)}${cntTag}</span></span>`;
+    }).join('');
   }
 
   const maxTotal = Math.max(...chartItems.map(c => c.total), 5);
-  const xMax = maxTotal;
+  const xMax = Math.ceil(maxTotal * 1.02);
   const labels = chartItems.map((c, idx) => `${idx + 1}. ${c.name} [${getConcernPrimaryOrgTag(c)}]`);
 
   const datasets = legendDefs.map((d, dIdx) => ({
@@ -2468,10 +2470,10 @@ function buildConcernHorizontalBarChart({
     data: d.data,
     backgroundColor: d.color,
     borderColor: dividerColor,
-    borderWidth: d.data.map(v => (v > 0 ? 1 : 0)),
-    borderRadius: dIdx === legendDefs.length - 1 ? { topRight: 5, bottomRight: 5 } : 0,
+    borderWidth: d.data.map(v => (v > 0 ? 1.5 : 0)),
+    borderRadius: dIdx === legendDefs.length - 1 ? { topRight: 6, bottomRight: 6 } : 0,
     borderSkipped: false,
-    barThickness: chartItems.length <= 10 ? 18 : 15
+    barThickness: chartItems.length <= 10 ? 26 : 23
   }));
 
   if (AppState.charts[chartKey]) {
@@ -2489,8 +2491,9 @@ function buildConcernHorizontalBarChart({
       animation: false,
       responsive: true,
       maintainAspectRatio: false,
+      devicePixelRatio: Math.max(window.devicePixelRatio || 1, 2),
       resizeDelay: 40,
-      layout: { padding: { right: 78, left: 2, top: 2, bottom: 2 } },
+      layout: { padding: { right: 108, left: 4, top: 6, bottom: 4 } },
       onClick: (evt, elements) => {
         if (elements && elements.length > 0) {
           const item = chartItems[elements[0].index];
@@ -2500,6 +2503,9 @@ function buildConcernHorizontalBarChart({
       plugins: {
         legend: { display: false },
         tooltip: {
+          titleFont: { size: 13, weight: '800' },
+          bodyFont: { size: 12, weight: '600' },
+          padding: 10,
           callbacks: {
             title: contexts => {
               const idx = contexts && contexts[0] ? contexts[0].dataIndex : -1;
@@ -2530,13 +2536,15 @@ function buildConcernHorizontalBarChart({
           anchor: 'center',
           align: 'center',
           color: '#ffffff',
-          font: { weight: '800', size: 11, family: 'Inter, system-ui, sans-serif' },
+          textStrokeColor: 'rgba(15, 23, 42, 0.35)',
+          textStrokeWidth: 2,
+          font: { weight: '800', size: 12.5, family: 'Inter, system-ui, sans-serif' },
           display: context => {
             const val = context.dataset.data[context.dataIndex];
             if (!val || val <= 0) return false;
             const meta = context.chart.getDatasetMeta(context.datasetIndex);
             const bar = meta && meta.data && meta.data[context.dataIndex];
-            return Boolean(bar && Math.abs(bar.x - bar.base) >= 18);
+            return Boolean(bar && Math.abs(bar.x - bar.base) >= 20);
           },
           formatter: val => (val ? val.toLocaleString() : '')
         }
@@ -2546,17 +2554,18 @@ function buildConcernHorizontalBarChart({
           stacked: true,
           beginAtZero: true,
           max: xMax,
-          grid: { color: gridColor },
+          grid: { color: gridColor, borderDash: [3, 3] },
           ticks: {
-            color: isLight ? '#5A7392' : '#94a3b8',
-            font: { size: 10.5, weight: '700' },
-            maxTicksLimit: 6
+            color: isLight ? '#334155' : '#cbd5e1',
+            font: { size: 12, weight: '800' },
+            maxTicksLimit: 7
           }
         },
         y: {
           stacked: true,
           grid: { display: false },
           ticks: {
+            padding: 8,
             color: ctxTick => {
               const item = chartItems[ctxTick.index];
               if (item && AppState.selectedConcern && AppState.selectedConcern.toLowerCase() === item.name.toLowerCase()) {
@@ -2567,7 +2576,7 @@ function buildConcernHorizontalBarChart({
             font: ctxTick => {
               const item = chartItems[ctxTick.index];
               const isSelected = item && AppState.selectedConcern && AppState.selectedConcern.toLowerCase() === item.name.toLowerCase();
-              return { size: 12, weight: isSelected ? '900' : '800' };
+              return { size: 13.5, weight: isSelected ? '900' : '800', family: 'Inter, system-ui, sans-serif' };
             },
             autoSkip: false
           }
@@ -2689,6 +2698,43 @@ function renderConcernWisePanel() {
   renderConcernUnitBarChart(items, totalRows);
   renderConcernCategoryBarChart(items, totalRows);
 }
+
+window.exportConcernPanelHdPng = async function () {
+  const card = document.getElementById('concernWiseCard');
+  if (!card) return;
+  if (typeof html2canvas !== 'function') {
+    alert('HD screenshot library is not loaded yet.');
+    return;
+  }
+  const btn = document.getElementById('btnExportConcernHd');
+  const origHtml = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳ Rendering HD...'; }
+  try {
+    const isLight = document.documentElement.getAttribute('data-theme') === 'light';
+    const canvas = await html2canvas(card, {
+      scale: 3,
+      useCORS: true,
+      backgroundColor: isLight ? '#ffffff' : '#081730',
+      logging: false
+    });
+    const monthLbl = String(AppState.selectedMonth || 'Report').replace(/\s+/g, '_');
+    const url = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Concern_Wise_BOM_Observation_${monthLbl}_HD.png`;
+    a.click();
+    if (canvas.toBlob && navigator.clipboard && typeof ClipboardItem !== 'undefined') {
+      canvas.toBlob(blob => {
+        if (!blob) return;
+        navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]).catch(() => {});
+      }, 'image/png');
+    }
+  } catch (e) {
+    alert('Failed to export HD image: ' + (e.message || e));
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
+  }
+};
 
 const _reportTableSortState = {
   summary: { col: null, dir: 'desc' },
