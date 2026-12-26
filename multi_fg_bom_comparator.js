@@ -1189,6 +1189,9 @@
       _selectedFgs.clear();
       renderFgPickerList();
       renderSelectedFgTable();
+      if (_allRows.length > 0 || _matrixCols.length > 0 || _kpis !== null) {
+        clearComparisonResults();
+      }
     };
     document.getElementById('mfgBtnBulkPaste').onclick = function () {
       var raw = prompt('Paste FG Item Codes (comma, space, or newline separated):');
@@ -1300,8 +1303,60 @@
     });
   }
 
+  function clearComparisonResults() {
+    _allRows = [];
+    _filteredRows = [];
+    _uniqueRows = [];
+    _filteredUniqueRows = [];
+    _matrixCols = [];
+    _matrixRows = [];
+    _filteredMatrixRows = [];
+    _availableUoms = [];
+    _warnings = [];
+    _kpis = null;
+    _activeKpiKey = '';
+    _colFilters.matrix = {};
+    _colFilters.comparison = {};
+    _colFilters.unique = {};
+    closeColFilterPopover();
+    _page = 1;
+    _filters.fg = 'ALL';
+    _filters.version = 'ALL';
+    _filters.uom = 'ALL';
+    populateDynamicFilterDropdowns();
+    renderWarnings();
+    renderKpiCards();
+    renderResultsTable();
+  }
+
+  function removeSelectedFg(code) {
+    var target = String(code || '').trim();
+    if (!target) return;
+    var removed = _selectedFgs.delete(target);
+    if (!removed) {
+      _selectedFgs.forEach(function (_, k) {
+        if (String(k || '').trim() === target) {
+          _selectedFgs.delete(k);
+          removed = true;
+        }
+      });
+    }
+    if (!removed) return;
+    if (_filters.fg === target) _filters.fg = 'ALL';
+    renderFgPickerList();
+    renderSelectedFgTable();
+    if (_allRows.length > 0 || _matrixCols.length > 0 || _kpis !== null) {
+      if (_selectedFgs.size === 0) {
+        clearComparisonResults();
+      } else {
+        runComparison();
+      }
+    }
+  }
+
   function addSelectedFg(code) {
-    if (_selectedFgs.has(code)) return;
+    code = String(code || '').trim();
+    if (!code || _selectedFgs.has(code)) return;
     var item = _catalogByCode.get(code);
     if (!item) return;
     _selectedFgs.set(code, {
@@ -1403,10 +1458,10 @@
       };
     });
     box.querySelectorAll('button[data-rm-fg]').forEach(function (btn) {
-      btn.onclick = function () {
-        _selectedFgs.delete(btn.dataset.rmFg);
-        renderFgPickerList();
-        renderSelectedFgTable();
+      btn.onclick = function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        removeSelectedFg(btn.dataset.rmFg);
       };
     });
 
