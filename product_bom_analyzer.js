@@ -890,9 +890,9 @@
             </button>
           </td>
 
-          <!-- Material Group (Google Sheet Mapped) -->
+          <!-- Material Group (Oracle EBS Minor Category) -->
           <td style="text-align: center;">
-            <span class="prod-group-pill" title="Material Group: ${escapeHtml(row.group)}">${escapeHtml(row.group)}</span>
+            <span class="prod-group-pill" title="EBS Minor Category: ${escapeHtml(row.group)}">${escapeHtml(row.group)}</span>
           </td>
 
           <!-- RM Name / Description -->
