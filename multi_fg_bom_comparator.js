@@ -39,6 +39,8 @@
   var _filteredMatrixRows = [];
   var _availableUoms = [];
   var _warnings = [];
+  var _validationReport = [];
+  var _hasAnyDiscrepancy = false;
   var _kpis = null;
   var _activeKpiKey = '';
 
@@ -417,6 +419,9 @@
         ItemCode: targetCode,
         Version: versionHint || 'Standard',
         ActiveMonth: wu.activeMonth || 'Current',
+        TotalRMCount: comps.length,
+        source: 'RM_WHERE_USED_FALLBACK',
+        _isFallback: true,
         Components: comps
       };
     } catch (e) {
@@ -425,16 +430,23 @@
   }
 
   function loadBomForSource(fgCode, sourceKey, activeItem, currBomForPrev) {
+    var normFg = String(fgCode || '').trim();
     if (sourceKey === '__NONE__') {
-      return Promise.resolve({ ItemCode: fgCode, Version: 'Baseline(0)', Components: [], isEmptyBaseline: true });
+      return Promise.resolve({
+        ItemCode: normFg,
+        Version: 'Baseline(0)',
+        TotalRMCount: 0,
+        source: 'EMPTY_BASELINE',
+        Components: [],
+        isEmptyBaseline: true
+      });
     }
     if (sourceKey === '__PREV_MONTH__') {
       return getPrevMonthSnapshot().then(function (snap) {
         var qtys = (snap && snap.qtys) || {};
         var monthLabel = (snap && snap.month) || 'Prev Snapshot';
-        var ver = (currBomForPrev && currBomForPrev.Version) || (activeItem && activeItem.Version) || 'Standard';
-        var suffix1 = '|' + fgCode + '|' + ver;
-        var suffix2 = '|' + fgCode + '|Standard';
+        var ver = String((currBomForPrev && currBomForPrev.Version) || (activeItem && activeItem.Version) || 'Standard').trim();
+        var verUpper = ver.toUpperCase();
         var comps = [];
         var currByRm = new Map();
         if (currBomForPrev && Array.isArray(currBomForPrev.Components)) {
@@ -444,23 +456,33 @@
             if (rc && !currByRm.has(rc)) currByRm.set(rc, cc);
           }
         }
-        var meta = getRmMetaMap();
-        var seenKey = new Set();
+        // First pass: collect exact-version and Standard matches (case-insensitive & trimmed)
+        var exactMatches = new Map();
+        var stdMatches = new Map();
         for (var k in qtys) {
           if (!Object.prototype.hasOwnProperty.call(qtys, k)) continue;
-          if (!k.endsWith(suffix1) && !k.endsWith(suffix2)) continue;
           var parts = k.split('|');
-          if (parts.length < 3 || parts[1] !== fgCode) continue;
-          // Prefer exact version match over Standard if both exist
-          if (k.endsWith(suffix2) && !k.endsWith(suffix1) && Object.prototype.hasOwnProperty.call(qtys, parts[0] + suffix1)) {
-            continue;
+          if (parts.length < 3) continue;
+          var pRm = String(parts[0] || '').trim();
+          var pFg = String(parts[1] || '').trim();
+          var pVerUpper = String(parts[2] || '').trim().toUpperCase();
+          if (!pRm || pFg !== normFg) continue;
+          if (pVerUpper === verUpper) {
+            exactMatches.set(pRm, qtys[k]);
+          } else if (pVerUpper === 'STANDARD') {
+            stdMatches.set(pRm, qtys[k]);
           }
-          if (seenKey.has(parts[0])) continue;
-          seenKey.add(parts[0]);
-          var rmCode = parts[0];
+        }
+        var chosenMap = new Map();
+        exactMatches.forEach(function (v, rm) { chosenMap.set(rm, v); });
+        stdMatches.forEach(function (v, rm) {
+          if (!chosenMap.has(rm)) chosenMap.set(rm, v);
+        });
+        chosenMap.forEach(function (rawQty, rmCode) {
           var refCurr = currByRm.get(rmCode);
           var master = getItemMasterEntry(rmCode);
-          var qVal = parseFloat(qtys[k]) || 0;
+          var qVal = parseFloat(rawQty);
+          if (!isFinite(qVal)) qVal = 0;
           var unitP = refCurr ? (parseFloat(refCurr.Price) || 0) : (master.price || 0);
           var resolvedName = (refCurr && !isBlankOrPlaceholderName(refCurr.RmName)) ? refCurr.RmName : (master.name || ('RM #' + rmCode));
           var resolvedCat = (refCurr && (refCurr.MinorCategory || refCurr.Store)) || master.source || '';
@@ -476,11 +498,13 @@
             Store: (refCurr && refCurr.Store) || resolvedCat,
             Locator: ''
           });
-        }
+        });
         return {
-          ItemCode: fgCode,
+          ItemCode: normFg,
           Version: monthLabel + ' (' + ver + ')',
           ActiveMonth: monthLabel,
+          TotalRMCount: comps.length,
+          source: 'PREV_MONTH_SNAPSHOT',
           Components: comps,
           isPrevSnapshot: true,
           foundInSnapshot: comps.length > 0
@@ -489,36 +513,83 @@
     }
     if (sourceKey && sourceKey.indexOf('FILE:') === 0) {
       var stem = sourceKey.slice(5);
+      var hintVer = stem.split('_').slice(1).join('_');
       return fetchBomJson(stem).then(function (data) {
-        if (data && Array.isArray(data.Components)) return data;
-        return buildBomFromWhereUsedFallback(fgCode, stem.split('_').slice(1).join('_'));
+        if (data && Array.isArray(data.Components)) {
+          data._sourceType = 'EBS_EXTEND_BOM';
+          data._sourceFile = 'boms/' + stem + '.json';
+          return data;
+        }
+        return buildBomFromWhereUsedFallback(normFg, hintVer);
       });
     }
-    // Active BOM
-    return fetchBomJson(fgCode).then(function (data) {
-      if (data && Array.isArray(data.Components)) return data;
-      return buildBomFromWhereUsedFallback(fgCode, activeItem && activeItem.Version);
+    // Active BOM: load canonical boms/<fgCode>.json; verify version against activeItem.Version
+    var expectedVer = (activeItem && activeItem.Version) ? String(activeItem.Version).trim() : '';
+    return fetchBomJson(normFg).then(function (data) {
+      if (data && Array.isArray(data.Components)) {
+        var loadedVer = String(data.Version || '').trim();
+        if (expectedVer && loadedVer && loadedVer.toLowerCase() !== expectedVer.toLowerCase()) {
+          return fetchBomJson(normFg + '_' + expectedVer).then(function (verData) {
+            if (verData && Array.isArray(verData.Components)) {
+              verData._sourceType = 'EBS_EXTEND_BOM';
+              verData._sourceFile = 'boms/' + normFg + '_' + expectedVer + '.json';
+              return verData;
+            }
+            data._sourceType = 'EBS_EXTEND_BOM';
+            data._sourceFile = 'boms/' + normFg + '.json';
+            return data;
+          });
+        }
+        data._sourceType = 'EBS_EXTEND_BOM';
+        data._sourceFile = 'boms/' + normFg + '.json';
+        return data;
+      }
+      if (expectedVer) {
+        return fetchBomJson(normFg + '_' + expectedVer).then(function (verData) {
+          if (verData && Array.isArray(verData.Components)) {
+            verData._sourceType = 'EBS_EXTEND_BOM';
+            verData._sourceFile = 'boms/' + normFg + '_' + expectedVer + '.json';
+            return verData;
+          }
+          return buildBomFromWhereUsedFallback(normFg, expectedVer);
+        });
+      }
+      return buildBomFromWhereUsedFallback(normFg, expectedVer);
     });
   }
 
   /**
    * Safely aggregates duplicate RmCode lines inside a single (FG, Version) BOM.
-   * Preserves raw lines[] array for drill-down inspection and detects intra-BOM UOM conflicts.
+   * Preserves every raw EBS line in lines[] for drill-down inspection, tracks qtyByUom
+   * so zero quantities are ever dropped across UOM mismatches, and returns exact
+   * source-vs-loaded validation metrics.
    */
-  function aggregateBomByItemCode(bom) {
+  function aggregateBomWithStats(bom) {
     var map = new Map();
-    if (!bom || !Array.isArray(bom.Components)) return map;
-    for (var i = 0; i < bom.Components.length; i++) {
-      var c = bom.Components[i];
-      if (!c) continue;
+    var comps = (bom && Array.isArray(bom.Components)) ? bom.Components : [];
+    var sourceTotalRmCount = (bom && bom.TotalRMCount != null && bom.TotalRMCount !== '' && isFinite(Number(bom.TotalRMCount)))
+      ? Number(bom.TotalRMCount) : null;
+    var sourceRmCost = (bom && bom.RMCost != null && bom.RMCost !== '' && isFinite(Number(bom.RMCost)))
+      ? Number(bom.RMCost) : null;
+    var validCount = 0;
+    var invalidCount = 0;
+    var zeroQtyCount = 0;
+    var totalVal = 0;
+    var rawLines = [];
+
+    for (var i = 0; i < comps.length; i++) {
+      var c = comps[i];
+      if (!c) { invalidCount++; continue; }
       var rmCode = String(c.RmCode || '').trim();
-      if (!rmCode) continue;
+      if (!rmCode) { invalidCount++; continue; }
       var uom = normUom(c.UOM);
       var qty = parseFloat(c.Qty);
       if (!isFinite(qty)) qty = 0;
+      if (Math.abs(qty) < 1e-12) zeroQtyCount++;
       var price = parseFloat(c.Price);
       if (!isFinite(price)) price = 0;
       var val = c.Value != null ? (parseFloat(c.Value) || 0) : (qty * price);
+      totalVal += val;
       var cat = normCategory(c);
       var rmNameRaw = String(c.RmName || '').trim();
       if (isBlankOrPlaceholderName(rmNameRaw) || cat === 'Unspecified') {
@@ -526,13 +597,18 @@
         if (isBlankOrPlaceholderName(rmNameRaw) && mInfo.name) rmNameRaw = mInfo.name;
         if (cat === 'Unspecified' && mInfo.source) cat = normCategory({ Source: mInfo.source });
       }
+      validCount++;
+      rawLines.push(c);
 
       if (!map.has(rmCode)) {
+        var qtyByUom = {};
+        qtyByUom[uom] = qty;
         map.set(rmCode, {
           rmCode: rmCode,
           rmName: rmNameRaw || ('RM #' + rmCode),
           uom: uom,
           uomsSet: new Set([uom]),
+          qtyByUom: qtyByUom,
           category: cat,
           qty: qty,
           value: val,
@@ -543,6 +619,7 @@
       } else {
         var agg = map.get(rmCode);
         agg.uomsSet.add(uom);
+        agg.qtyByUom[uom] = (agg.qtyByUom[uom] || 0) + qty;
         if (agg.uom === uom) {
           agg.qty += qty;
         }
@@ -554,7 +631,53 @@
         agg.lines.push(c);
       }
     }
-    return map;
+
+    var multiLineRmCount = 0;
+    var intraUomConflictCount = 0;
+    map.forEach(function (agg) {
+      if (agg.lineCount > 1) multiLineRmCount++;
+      if (agg.uomsSet.size > 1) intraUomConflictCount++;
+    });
+
+    var isEmptyBaseline = Boolean(bom && bom.isEmptyBaseline);
+    var isPrevSnapshot = Boolean(bom && bom.isPrevSnapshot);
+    var sourceMismatch = (sourceTotalRmCount !== null && sourceTotalRmCount !== comps.length);
+    var missingBom = !bom;
+    var hasDiscrepancy = Boolean(
+      missingBom ||
+      sourceMismatch ||
+      invalidCount > 0 ||
+      (!isEmptyBaseline && !isPrevSnapshot && comps.length === 0)
+    );
+
+    return {
+      map: map,
+      stats: {
+        sourceTotalRmCount: sourceTotalRmCount,
+        rawLineCount: comps.length,
+        validLineCount: validCount,
+        invalidLineCount: invalidCount,
+        zeroQtyLineCount: zeroQtyCount,
+        uniqueRmCount: map.size,
+        multiLineRmCount: multiLineRmCount,
+        dupExtraLineCount: Math.max(0, validCount - map.size),
+        totalValue: totalVal,
+        sourceRmCost: sourceRmCost,
+        intraUomConflictCount: intraUomConflictCount,
+        sourceMismatch: sourceMismatch,
+        isFallback: Boolean(bom && bom._isFallback),
+        sourceFile: (bom && bom._sourceFile) || '',
+        sourceType: (bom && (bom._sourceType || bom.source)) || '',
+        activeMonth: (bom && bom.ActiveMonth) || '',
+        fetchedAt: (bom && bom.FetchedAt) || '',
+        hasDiscrepancy: hasDiscrepancy,
+        rawLines: rawLines
+      }
+    };
+  }
+
+  function aggregateBomByItemCode(bom) {
+    return aggregateBomWithStats(bom).map;
   }
 
   // ── Comparison Engine ──────────────────────────────────────────────────────
@@ -571,6 +694,8 @@
 
     _warnings = [];
     _allRows = [];
+    _validationReport = [];
+    _hasAnyDiscrepancy = false;
     _colFilters.matrix = {};
     _colFilters.comparison = {};
     _colFilters.unique = {};
@@ -588,7 +713,10 @@
 
         var currBom = await loadBomForSource(fgCode, sel.currSource, sel.item, null);
         if (!currBom) {
-          _warnings.push('Missing current BOM data for FG ' + fgCode + ' (' + (sel.item.ItemName || '') + ').');
+          _warnings.push('Missing current EBS Extend BOM data for FG ' + fgCode + ' (' + (sel.item.ItemName || '') + ').');
+          _hasAnyDiscrepancy = true;
+        } else if (currBom._isFallback) {
+          _warnings.push('FG ' + fgCode + ': loaded from RM_WHERE_USED_DATA fallback instead of dedicated EBS Extend BOM JSON.');
         }
         var prevBom = await loadBomForSource(fgCode, sel.prevSource, sel.item, currBom);
         if (!prevBom) {
@@ -604,11 +732,39 @@
           versionsCompared.add(fgCode + '::' + prevVerLabel);
         }
 
-        var prevMap = aggregateBomByItemCode(prevBom);
-        var currMap = aggregateBomByItemCode(currBom);
+        var prevRes = aggregateBomWithStats(prevBom);
+        var currRes = aggregateBomWithStats(currBom);
+        var prevMap = prevRes.map;
+        var currMap = currRes.map;
+        var pStats = prevRes.stats;
+        var cStats = currRes.stats;
+
+        if (cStats.sourceMismatch) {
+          _warnings.push('DISCREPANCY on FG ' + fgCode + ' (' + currVerLabel + '): EBS source TotalRMCount (' + cStats.sourceTotalRmCount + ') != loaded Components (' + cStats.rawLineCount + ').');
+          _hasAnyDiscrepancy = true;
+        }
+        if (cStats.invalidLineCount > 0) {
+          _warnings.push('DISCREPANCY on FG ' + fgCode + ' (' + currVerLabel + '): ' + cStats.invalidLineCount + ' BOM line(s) had empty/invalid RM Code.');
+          _hasAnyDiscrepancy = true;
+        }
+        if (pStats.sourceMismatch) {
+          _warnings.push('DISCREPANCY on FG ' + fgCode + ' Prev (' + prevVerLabel + '): source TotalRMCount (' + pStats.sourceTotalRmCount + ') != loaded Components (' + pStats.rawLineCount + ').');
+          _hasAnyDiscrepancy = true;
+        }
+        if (cStats.hasDiscrepancy) {
+          _hasAnyDiscrepancy = true;
+        }
+
         var allItemCodes = new Set();
         prevMap.forEach(function (_, k) { allItemCodes.add(k); });
         currMap.forEach(function (_, k) { allItemCodes.add(k); });
+
+        var fgRemovedCount = 0;
+        var fgNewCount = 0;
+        var fgIncCount = 0;
+        var fgDecCount = 0;
+        var fgUnchCount = 0;
+        var fgUomChCount = 0;
 
         allItemCodes.forEach(function (rmCode) {
           var pAgg = prevMap.get(rmCode) || null;
@@ -651,6 +807,13 @@
             else status = 'NO CHANGE';
           }
 
+          if (status === 'REMOVED') fgRemovedCount++;
+          else if (status === 'NEW ADDED') fgNewCount++;
+          else if (status === 'INCREASED') fgIncCount++;
+          else if (status === 'DECREASED') fgDecCount++;
+          else if (status === 'UOM CHANGE') fgUomChCount++;
+          else fgUnchCount++;
+
           var desc = (cAgg && !isBlankOrPlaceholderName(cAgg.rmName)) ? cAgg.rmName
             : ((pAgg && !isBlankOrPlaceholderName(pAgg.rmName)) ? pAgg.rmName : '');
           var cat = (cAgg && cAgg.category !== 'Unspecified') ? cAgg.category
@@ -687,9 +850,46 @@
             currLines: cAgg ? cAgg.lines : [],
             prevLineCount: pAgg ? pAgg.lineCount : 0,
             currLineCount: cAgg ? cAgg.lineCount : 0,
+            currQtyByUom: cAgg ? cAgg.qtyByUom : null,
+            prevQtyByUom: pAgg ? pAgg.qtyByUom : null,
             inCurrBom: Boolean(cAgg),
-            inPrevBom: Boolean(pAgg)
+            inPrevBom: Boolean(pAgg),
+            hasPrevBaseline: Boolean(prevBom && !prevBom.isEmptyBaseline)
           });
+        });
+
+        _validationReport.push({
+          fgCode: fgCode,
+          fgName: (currBom && currBom.ItemName) || sel.item.ItemName || fgCode,
+          currVersion: currVerLabel,
+          prevVersion: prevVerLabel,
+          hasPrevBaseline: Boolean(prevBom && !prevBom.isEmptyBaseline),
+          currSourceFile: cStats.sourceFile,
+          currSourceType: cStats.sourceType,
+          currActiveMonth: cStats.activeMonth,
+          currFetchedAt: cStats.fetchedAt,
+          sourceTotalRmCount: cStats.sourceTotalRmCount,
+          rawLoadedCount: cStats.rawLineCount,
+          validLineCount: cStats.validLineCount,
+          invalidLineCount: cStats.invalidLineCount,
+          uniqueActiveCount: cStats.uniqueRmCount,
+          multiLineRmCount: cStats.multiLineRmCount,
+          dupExtraLineCount: cStats.dupExtraLineCount,
+          currTotalValue: cStats.totalValue,
+          sourceRmCost: cStats.sourceRmCost,
+          prevRawLoadedCount: pStats.rawLineCount,
+          prevUniqueCount: pStats.uniqueRmCount,
+          unionMasterCount: allItemCodes.size,
+          removedCount: fgRemovedCount,
+          newAddedCount: fgNewCount,
+          increasedCount: fgIncCount,
+          decreasedCount: fgDecCount,
+          unchangedCount: fgUnchCount,
+          uomChangeCount: fgUomChCount,
+          hasDiscrepancy: cStats.hasDiscrepancy || pStats.sourceMismatch,
+          isFallback: cStats.isFallback,
+          rawCurrLines: cStats.rawLines,
+          rawPrevLines: pStats.rawLines
         });
       }
 
@@ -790,15 +990,29 @@
    */
   function buildMatrixData() {
     var colMap = new Map();
+    var valByFg = new Map();
+    for (var vr = 0; vr < _validationReport.length; vr++) {
+      valByFg.set(_validationReport[vr].fgCode, _validationReport[vr]);
+    }
     var fgList = Array.from(_selectedFgs.values());
     for (var f = 0; f < fgList.length; f++) {
       var fgCode = String(fgList[f].item.ItemCode).trim();
+      var vInfo = valByFg.get(fgCode) || null;
       colMap.set(fgCode, {
         fgCode: fgCode,
-        fgName: fgList[f].item.ItemName || fgCode,
-        version: (fgList[f].item.Version || 'Standard'),
+        fgName: (vInfo && vInfo.fgName) || fgList[f].item.ItemName || fgCode,
+        version: (vInfo && vInfo.currVersion) || (fgList[f].item.Version || 'Standard'),
+        prevVersion: (vInfo && vInfo.prevVersion) || '',
+        hasPrevBaseline: Boolean(vInfo && vInfo.hasPrevBaseline),
         activeItemCount: 0,
-        masterItemCount: 0
+        masterItemCount: 0,
+        rawSourceCount: vInfo ? vInfo.sourceTotalRmCount : null,
+        rawLoadedCount: vInfo ? vInfo.rawLoadedCount : 0,
+        multiLineRmCount: vInfo ? vInfo.multiLineRmCount : 0,
+        dupExtraLineCount: vInfo ? vInfo.dupExtraLineCount : 0,
+        removedCount: vInfo ? vInfo.removedCount : 0,
+        invalidLineCount: vInfo ? vInfo.invalidLineCount : 0,
+        hasDiscrepancy: Boolean(vInfo && vInfo.hasDiscrepancy)
       });
     }
 
@@ -824,6 +1038,8 @@
           versions: new Set(),
           uoms: new Set([r.uom]),
           fgCount: 0,
+          maxCurrLineCount: 0,
+          totalCurrLineCount: 0,
           hasDiffAcrossFgs: false,
           hasUomMismatch: false
         });
@@ -839,15 +1055,23 @@
       mx.statuses.add(r.status);
       mx.versions.add(r.fgVersion);
       if (r.prevVersion) mx.versions.add(r.prevVersion);
+      if (r.currLineCount > mx.maxCurrLineCount) mx.maxCurrLineCount = r.currLineCount;
+      mx.totalCurrLineCount += (r.currLineCount || 0);
       mx.cells[r.fgCode] = {
         currQty: r.currQty,
         prevQty: r.prevQty,
         qtyDiff: r.qtyDiff,
         uom: r.uom,
+        prevUom: r.prevUom,
+        currUom: r.currUom,
         status: r.status,
         uomConflict: r.uomConflict,
         inCurrBom: r.inCurrBom,
         inPrevBom: r.inPrevBom,
+        currLineCount: r.currLineCount || 0,
+        prevLineCount: r.prevLineCount || 0,
+        currLines: r.currLines || [],
+        prevLines: r.prevLines || [],
         rawRow: r
       };
     }
@@ -1124,6 +1348,7 @@
                 '<option value="new">Export New Added Items</option>' +
                 '<option value="removed">Export Removed Items</option>' +
                 '<option value="qtychange">Export Increased / Decreased Items</option>' +
+                '<option value="rawlines">Export Raw EBS Extend BOM Lines (All Lines)</option>' +
               '</select>' +
               '<button type="button" class="mfg-btn mfg-btn-success mfg-btn-sm" id="mfgBtnExportNow">⬇ Download</button>' +
               '<button type="button" class="mfg-btn mfg-btn-print mfg-btn-sm" id="mfgBtnPrintTable" title="Print currently displayed/filtered table (A4 Landscape / Save PDF)">🖨 Print</button>' +
@@ -1306,6 +1531,8 @@
     _filteredMatrixRows = [];
     _availableUoms = [];
     _warnings = [];
+    _validationReport = [];
+    _hasAnyDiscrepancy = false;
     _kpis = null;
     _activeKpiKey = '';
     _colFilters.matrix = {};
@@ -1928,13 +2155,41 @@
     var isFiltered = total !== masterTotal;
 
     if (covStrip) {
+      var totalRawLines = 0;
+      for (var cr = 0; cr < _matrixCols.length; cr++) {
+        totalRawLines += (_matrixCols[cr].rawLoadedCount || 0);
+      }
       var fgChips = _matrixCols.map(function (c) {
-        return '<span class="mfg-cov-chip" title="' + esc(c.fgName) + '">' + esc(c.fgCode) + ': ' + c.activeItemCount + ' active' + (c.masterItemCount > c.activeItemCount ? (' / ' + c.masterItemCount + ' total') : '') + '</span>';
+        var linePart = '';
+        if (c.rawLoadedCount > 0 && c.dupExtraLineCount > 0) {
+          linePart = c.rawLoadedCount + ' EBS lines → ' + c.activeItemCount + ' unique active (' + c.multiLineRmCount + ' multi-line, +' + c.dupExtraLineCount + ' summed)';
+        } else if (c.rawLoadedCount > 0) {
+          linePart = c.activeItemCount + ' active';
+        } else {
+          linePart = c.activeItemCount + ' active';
+        }
+        if (c.removedCount > 0) linePart += ' + ' + c.removedCount + ' removed';
+        if (c.masterItemCount > c.activeItemCount) linePart += ' = ' + c.masterItemCount + ' union';
+        var discIcon = c.hasDiscrepancy ? '⚠️ ' : '';
+        var rawBtn = c.rawLoadedCount > 0
+          ? (' <button type="button" class="mfg-raw-lines-btn" data-raw-fg="' + esc(c.fgCode) + '" title="Inspect all ' + c.rawLoadedCount + ' raw EBS Extend BOM lines for ' + esc(c.fgCode) + '">📄 Raw (' + c.rawLoadedCount + ')</button>')
+          : '';
+        return '<span class="mfg-cov-chip' + (c.hasDiscrepancy ? ' is-discrepancy' : '') + '" title="' + esc(c.fgName + ' | Version: ' + c.version + (c.prevVersion ? (' vs ' + c.prevVersion) : '')) + '">' +
+          discIcon + '<strong>' + esc(c.fgCode) + '</strong> (' + esc(c.version) + '): ' + linePart + rawBtn +
+        '</span>';
       }).join('');
-      var statusMsg = isFiltered
-        ? ('⚠️ Filtered: showing <strong>' + total.toLocaleString('en-US') + '</strong> of <strong>' + masterTotal.toLocaleString('en-US') + '</strong> master items (click <em>Reset Filters</em> for 100% coverage)')
-        : ('✅ <strong>100% BOM Coverage:</strong> <strong>' + masterTotal.toLocaleString('en-US') + '</strong> unique master items across <strong>' + _matrixCols.length + '</strong> selected FG(s) — zero items omitted');
-      covStrip.innerHTML = '<div class="mfg-coverage-strip ' + (isFiltered ? 'is-filtered' : '') + '"><div>' + statusMsg + '</div><div class="mfg-cov-chips">' + fgChips + '</div></div>' + renderActiveColFilterBarHtml(_viewMode);
+      var statusMsg = _hasAnyDiscrepancy
+        ? ('❌ <strong>Source Discrepancy Detected:</strong> Loaded data does not match EBS source record count — see Data Warnings above before treating comparison as complete.')
+        : (isFiltered
+          ? ('⚠️ Filtered: showing <strong>' + total.toLocaleString('en-US') + '</strong> of <strong>' + masterTotal.toLocaleString('en-US') + '</strong> master items (click <em>Reset Filters</em> for 100% coverage)')
+          : ('✅ <strong>100% BOM Coverage:</strong> <strong>' + masterTotal.toLocaleString('en-US') + '</strong> unique master RM codes across <strong>' + _matrixCols.length + '</strong> selected FG(s)' + (totalRawLines > 0 ? (' — <strong>' + totalRawLines.toLocaleString('en-US') + '</strong> raw EBS lines loaded, zero items omitted') : ' — zero items omitted')));
+      covStrip.innerHTML = '<div class="mfg-coverage-strip ' + (_hasAnyDiscrepancy ? 'is-error' : (isFiltered ? 'is-filtered' : '')) + '"><div>' + statusMsg + '</div><div class="mfg-cov-chips">' + fgChips + '</div></div>' + renderActiveColFilterBarHtml(_viewMode);
+      covStrip.querySelectorAll('button[data-raw-fg]').forEach(function (b) {
+        b.onclick = function (e) {
+          e.stopPropagation();
+          openRawBomLinesModal(b.dataset.rawFg);
+        };
+      });
       covStrip.querySelectorAll('button[data-rm-cf]').forEach(function (b) {
         b.onclick = function () {
           delete _colFilters[_viewMode][b.dataset.rmCf];
@@ -2005,23 +2260,43 @@
         var qtyTds = _matrixCols.map(function (c) {
           var cell = mx.cells[c.fgCode];
           if (!cell) {
-            return '<td class="mfg-mx-qty mfg-mx-qty-missing" title="' + esc(c.fgCode + ' (' + c.fgName + '): Not in BOM (0)') + '">0</td>';
+            var missTag = _matrixCols.length > 1 ? '<div class="mfg-mx-st-tag mfg-mx-st-missing">NOT IN BOM</div>' : '';
+            return '<td class="mfg-mx-qty mfg-mx-qty-missing" title="' + esc(c.fgCode + ' (' + c.fgName + '): Not in BOM (0)') + '">0' + missTag + '</td>';
           }
           if (cell.currQty <= 1e-12 && !cell.uomConflict) {
-            var reason = cell.status === 'REMOVED' ? ('Removed from ' + c.version + ' (Prev: ' + fmtQty(cell.prevQty) + ')') : 'Qty: 0';
-            return '<td class="mfg-mx-qty mfg-mx-qty-missing" title="' + esc(c.fgCode + ' (' + c.version + '): ' + reason) + '">0</td>';
+            var reason = cell.status === 'REMOVED'
+              ? ('Removed from ' + c.version + ' (Prev: ' + fmtQty(cell.prevQty) + ' ' + (cell.prevUom || cell.uom) + ' in ' + (c.prevVersion || 'Prev') + ')')
+              : 'Qty: 0';
+            var zTag = cell.status === 'REMOVED'
+              ? '<div class="mfg-mx-st-tag mfg-mx-st-removed">REMOVED</div>'
+              : (_matrixCols.length > 1 ? '<div class="mfg-mx-st-tag mfg-mx-st-missing">MISSING</div>' : '');
+            return '<td class="mfg-mx-qty mfg-mx-qty-missing' + (cell.status === 'REMOVED' ? ' mfg-mx-cell-removed' : '') + '" title="' + esc(c.fgCode + ' (' + c.version + '): ' + reason) + '">0' + zTag + '</td>';
           }
           if (cell.uomConflict || mx.hasUomMismatch) {
-            return '<td class="mfg-mx-qty mfg-mx-qty-uom" title="UOM: ' + esc(cell.uom) + '">' + fmtQty(cell.currQty) + ' ' + esc(cell.uom) + '</td>';
+            var uTag = cell.uomConflict ? '<div class="mfg-mx-st-tag mfg-mx-st-uom">UOM!</div>' : '';
+            return '<td class="mfg-mx-qty mfg-mx-qty-uom" title="' + esc('UOM: ' + cell.uom + (cell.uomConflict ? (' (Prev: ' + cell.prevUom + ' → Curr: ' + cell.currUom + ')') : '')) + '">' + fmtQty(cell.currQty) + ' ' + esc(cell.uom) + uTag + '</td>';
           }
           var cls = mx.hasDiffAcrossFgs ? 'mfg-mx-qty mfg-mx-qty-diff' : 'mfg-mx-qty';
-          return '<td class="' + cls + '" title="' + esc(c.fgCode + ' (' + c.version + '): ' + fmtQty(cell.currQty) + ' ' + cell.uom + ' | Status: ' + cell.status) + '">' + fmtQty(cell.currQty) + '</td>';
+          var stTag = '';
+          if (c.hasPrevBaseline) {
+            if (cell.status === 'NEW ADDED') stTag = '<div class="mfg-mx-st-tag mfg-mx-st-new">NEW</div>';
+            else if (cell.status === 'INCREASED') stTag = '<div class="mfg-mx-st-tag mfg-mx-st-inc">▲ +' + esc(fmtQty(cell.qtyDiff)) + '</div>';
+            else if (cell.status === 'DECREASED') stTag = '<div class="mfg-mx-st-tag mfg-mx-st-dec">▼ ' + esc(fmtQty(cell.qtyDiff)) + '</div>';
+          }
+          var tipParts = [c.fgCode + ' (' + c.version + '): ' + fmtQty(cell.currQty) + ' ' + cell.uom];
+          if (cell.currLineCount > 1) tipParts.push('Sum of ' + cell.currLineCount + ' raw EBS lines');
+          if (c.hasPrevBaseline) tipParts.push('Prev: ' + fmtQty(cell.prevQty) + ' ' + (cell.prevUom || cell.uom));
+          tipParts.push('Status: ' + cell.status);
+          return '<td class="' + cls + '" title="' + esc(tipParts.join(' | ')) + '">' + fmtQty(cell.currQty) + stTag + '</td>';
         }).join('');
         var uomShow = mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom;
+        var mlineBadge = mx.maxCurrLineCount > 1
+          ? ' <span class="mfg-mline-badge" title="Summed from ' + mx.maxCurrLineCount + ' raw EBS Extend BOM lines — click row to view every line">×' + mx.maxCurrLineCount + '</span>'
+          : '';
         return '<tr class="mfg-mx-row" data-mxidx="' + (start + i) + '">' +
           '<td style="font-weight:700;">' + (start + i + 1) + '</td>' +
           '<td class="mfg-mx-minor">' + esc(mx.minorCategory || 'GENERAL / OTHERS') + '</td>' +
-          '<td class="mfg-fg-code">' + esc(mx.itemCode) + '</td>' +
+          '<td class="mfg-fg-code">' + esc(mx.itemCode) + mlineBadge + '</td>' +
           '<td class="mfg-mx-desc">' + esc(mx.itemName) + '</td>' +
           '<td style="font-weight:700;">' + esc(uomShow) + '</td>' +
           '<td>' + esc(mx.category) + '</td>' +
@@ -2279,10 +2554,27 @@
       var cell = mx.cells[c.fgCode];
       var fgLabel = '<div class="mfg-fg-code">' + esc(c.fgCode) + '</div><div class="mfg-fg-meta">' + esc(c.fgName || '') + '</div>';
       if (!cell) {
-        return '<tr><td class="mfg-sel-fg-cell">' + fgLabel + '</td><td>' + esc(c.version) + '</td><td>—</td><td class="mfg-num">0</td><td class="mfg-num"><strong>0</strong></td><td class="mfg-num">0</td><td><span class="mfg-badge mfg-st-unchanged">NOT IN BOM</span></td></tr>';
+        return '<tr><td class="mfg-sel-fg-cell">' + fgLabel + '</td><td>' + esc(c.version) + '</td><td>—</td><td class="mfg-num">0</td><td class="mfg-num"><strong>0</strong></td><td class="mfg-num">0</td><td>—</td><td><span class="mfg-badge mfg-st-unchanged">NOT IN BOM</span></td></tr>';
       }
-      var diffTxt = cell.uomConflict ? 'UOM!' : (cell.qtyDiff == null ? '0' : ((cell.qtyDiff > 0 ? '+' : '') + fmtQty(cell.qtyDiff)));
-      return '<tr><td class="mfg-sel-fg-cell">' + fgLabel + '</td><td>' + esc(c.version) + '</td><td>' + esc(cell.uom) + '</td><td class="mfg-num">' + fmtQty(cell.prevQty) + '</td><td class="mfg-num"><strong>' + fmtQty(cell.currQty) + '</strong></td><td class="mfg-num">' + esc(diffTxt) + '</td><td>' + statusBadgeHtml(cell.status) + '</td></tr>';
+      var diffTxt = cell.uomConflict ? ((cell.prevUom || '?') + ' → ' + (cell.currUom || cell.uom)) : (cell.qtyDiff == null ? '0' : ((cell.qtyDiff > 0 ? '+' : '') + fmtQty(cell.qtyDiff)));
+      var uomTxt = cell.uomConflict ? ((cell.prevUom || '?') + ' / ' + (cell.currUom || cell.uom)) : cell.uom;
+      var lineBadge = cell.currLineCount > 1 ? ('<strong style="color:#d97706;">' + cell.currLineCount + ' lines</strong>') : String(cell.currLineCount || 0);
+      return '<tr><td class="mfg-sel-fg-cell">' + fgLabel + '</td><td>' + esc(c.version) + '</td><td>' + esc(uomTxt) + '</td><td class="mfg-num">' + fmtQty(cell.prevQty) + '</td><td class="mfg-num"><strong>' + fmtQty(cell.currQty) + '</strong></td><td class="mfg-num">' + esc(diffTxt) + '</td><td>' + lineBadge + '</td><td>' + statusBadgeHtml(cell.status) + '</td></tr>';
+    }).join('');
+
+    var rawSectionsHtml = _matrixCols.map(function (c) {
+      var cell = mx.cells[c.fgCode];
+      if (!cell || !cell.currLines || !cell.currLines.length) return '';
+      if (cell.currLines.length === 1 && !cell.prevLines.length) return '';
+      var currTbl = '<table class="mfg-sel-table"><thead><tr><th>SL</th><th>Qty</th><th>UOM</th><th>Price</th><th>Value</th><th>Source / Locator</th></tr></thead><tbody>' +
+        cell.currLines.map(function (ln) {
+          return '<tr><td>' + esc(ln.SL || '') + '</td><td class="mfg-num">' + fmtQty(ln.Qty) + '</td><td>' + esc(normUom(ln.UOM)) + '</td><td class="mfg-num">' + fmtQty(ln.Price) + '</td><td class="mfg-num">' + fmtQty(ln.Value) + '</td><td>' + esc((ln.Store || ln.MinorCategory || '') + (ln.Locator ? ' / ' + ln.Locator : '')) + '</td></tr>';
+        }).join('') +
+        (cell.currLines.length > 1
+          ? '<tr style="font-weight:800;background:var(--mfg-card-alt);"><td>SUM</td><td class="mfg-num">' + fmtQty(cell.currQty) + '</td><td>' + esc(cell.uom) + '</td><td colspan="3" style="text-align:left;">' + cell.currLines.length + ' raw EBS Extend BOM lines aggregated into 1 unified RM row</td></tr>'
+          : '') +
+        '</tbody></table>';
+      return '<div style="margin-top:8px;"><strong>Raw EBS Extend BOM Lines — FG ' + esc(c.fgCode) + ' (' + esc(c.version) + ', ' + cell.currLines.length + ' line' + (cell.currLines.length > 1 ? 's' : '') + '):</strong>' + currTbl + '</div>';
     }).join('');
 
     var div = document.createElement('div');
@@ -2295,13 +2587,93 @@
           '<button type="button" id="mfgModalClose" style="background:rgba(255,255,255,0.16);border:none;color:#fff;width:30px;height:30px;border-radius:7px;cursor:pointer;font-size:16px;">✕</button>' +
         '</div>' +
         '<div class="mfg-modal-body">' +
-          '<div><strong>Used in:</strong> ' + mx.fgCount + ' / ' + _matrixCols.length + ' selected FG(s)' + (mx.hasDiffAcrossFgs ? ' &nbsp;<span class="mfg-badge mfg-st-increased">QTY DIFFERS ACROSS FGs</span>' : '') + (mx.hasUomMismatch ? ' &nbsp;<span class="mfg-badge mfg-st-uom">UOM MISMATCH</span>' : '') + '</div>' +
-          '<table class="mfg-sel-table"><thead><tr><th>FG Code &amp; Model Name</th><th>Version</th><th>UOM</th><th class="mfg-num">Prev Qty</th><th class="mfg-num">Curr Qty</th><th class="mfg-num">Diff</th><th>Status</th></tr></thead><tbody>' + fgRowsHtml + '</tbody></table>' +
+          '<div><strong>Used in:</strong> ' + mx.fgCount + ' / ' + _matrixCols.length + ' selected FG(s)' + (mx.hasDiffAcrossFgs ? ' &nbsp;<span class="mfg-badge mfg-st-increased">QTY DIFFERS ACROSS FGs</span>' : '') + (mx.hasUomMismatch ? ' &nbsp;<span class="mfg-badge mfg-st-uom">UOM MISMATCH</span>' : '') + (mx.maxCurrLineCount > 1 ? (' &nbsp;<span class="mfg-mline-badge">Multi-line RM (×' + mx.maxCurrLineCount + ')</span>') : '') + '</div>' +
+          '<table class="mfg-sel-table"><thead><tr><th>FG Code &amp; Model Name</th><th>Version</th><th>UOM</th><th class="mfg-num">Prev Qty</th><th class="mfg-num">Curr Qty</th><th class="mfg-num">Diff</th><th>EBS Lines</th><th>Status</th></tr></thead><tbody>' + fgRowsHtml + '</tbody></table>' +
+          rawSectionsHtml +
         '</div>' +
       '</div>';
     document.body.appendChild(div);
     div.onclick = function (e) { if (e.target === div) closeDetailModal(); };
     document.getElementById('mfgModalClose').onclick = closeDetailModal;
+  }
+
+  function openRawBomLinesModal(fgCode) {
+    var target = String(fgCode || '').trim();
+    var rep = _validationReport.find(function (v) { return v.fgCode === target; });
+    if (!rep) return;
+    closeDetailModal();
+
+    var lines = rep.rawCurrLines || [];
+    var countsByRm = new Map();
+    for (var i = 0; i < lines.length; i++) {
+      var rc = String(lines[i].RmCode || '').trim();
+      countsByRm.set(rc, (countsByRm.get(rc) || 0) + 1);
+    }
+
+    var div = document.createElement('div');
+    div.id = 'mfgDetailModal';
+    div.className = 'mfg-modal-backdrop';
+    var matchBadge = rep.hasDiscrepancy
+      ? '<span class="mfg-badge mfg-st-removed">❌ DISCREPANCY</span>'
+      : '<span class="mfg-badge mfg-st-new">✅ EXACT MATCH (' + rep.rawLoadedCount + ' / ' + (rep.sourceTotalRmCount != null ? rep.sourceTotalRmCount : rep.rawLoadedCount) + ')</span>';
+
+    div.innerHTML =
+      '<div class="mfg-modal" style="max-width:1180px;">' +
+        '<div class="mfg-modal-head">' +
+          '<div><div style="font-weight:800;font-size:15px;">Raw EBS Extend BOM Lines — FG ' + esc(rep.fgCode) + ' (' + esc(rep.currVersion) + ')</div><div style="font-size:11.5px;color:#cbd5e1;">' + esc(rep.fgName) + (rep.currSourceFile ? (' • ' + esc(rep.currSourceFile)) : '') + (rep.currActiveMonth ? (' • ' + esc(rep.currActiveMonth)) : '') + '</div></div>' +
+          '<button type="button" id="mfgModalClose" style="background:rgba(255,255,255,0.16);border:none;color:#fff;width:30px;height:30px;border-radius:7px;cursor:pointer;font-size:16px;">✕</button>' +
+        '</div>' +
+        '<div class="mfg-modal-body">' +
+          '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;background:var(--mfg-card-alt);border:1px solid var(--mfg-border-soft);padding:10px 12px;border-radius:8px;font-size:12px;">' +
+            '<div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">' +
+              matchBadge +
+              '<span><strong>Raw EBS Lines:</strong> ' + rep.rawLoadedCount + '</span>' +
+              '<span><strong>Unique Active RMs:</strong> ' + rep.uniqueActiveCount + '</span>' +
+              '<span><strong>Multi-Line RMs:</strong> ' + rep.multiLineRmCount + ' (+' + rep.dupExtraLineCount + ' extra lines summed)</span>' +
+              '<span><strong>Removed vs Prev:</strong> ' + rep.removedCount + '</span>' +
+              '<span><strong>Total Value:</strong> ' + rep.currTotalValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (rep.sourceRmCost != null ? (' (Source: ' + rep.sourceRmCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')') : '') + '</span>' +
+            '</div>' +
+            '<div class="mfg-row">' +
+              '<input type="text" id="mfgRawSearch" class="mfg-input" placeholder="Filter RM code or name..." style="padding:5px 9px;font-size:11.5px;min-width:190px;">' +
+              '<button type="button" class="mfg-btn mfg-btn-success mfg-btn-sm" id="mfgRawExportBtn">⬇ Export ' + lines.length + ' Lines</button>' +
+            '</div>' +
+          '</div>' +
+          '<div style="max-height:54vh;overflow:auto;border:1px solid var(--mfg-border-soft);border-radius:8px;">' +
+            '<table class="mfg-sel-table"><thead><tr><th>SL</th><th>RM Code</th><th>Lines</th><th style="text-align:left;">Item Description</th><th>UOM</th><th class="mfg-num">Qty</th><th class="mfg-num">Price</th><th class="mfg-num">Value</th><th>Source / Locator</th></tr></thead><tbody id="mfgRawLinesTbody"></tbody></table>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+
+    document.body.appendChild(div);
+    div.onclick = function (e) { if (e.target === div) closeDetailModal(); };
+    document.getElementById('mfgModalClose').onclick = closeDetailModal;
+
+    function renderRawRows(q) {
+      var term = String(q || '').trim().toLowerCase();
+      var tbody = document.getElementById('mfgRawLinesTbody');
+      if (!tbody) return;
+      var filtered = !term ? lines : lines.filter(function (ln) {
+        return (String(ln.RmCode || '') + ' ' + String(ln.RmName || '') + ' ' + String(ln.Store || ln.MinorCategory || '')).toLowerCase().indexOf(term) !== -1;
+      });
+      tbody.innerHTML = filtered.map(function (ln, idx) {
+        var rc = String(ln.RmCode || '').trim();
+        var cnt = countsByRm.get(rc) || 1;
+        return '<tr' + (cnt > 1 ? ' style="background:rgba(245,158,11,0.08);"' : '') + '>' +
+          '<td>' + esc(ln.SL || (idx + 1)) + '</td>' +
+          '<td class="mfg-fg-code">' + esc(rc) + '</td>' +
+          '<td>' + (cnt > 1 ? ('<span class="mfg-mline-badge">×' + cnt + '</span>') : '1') + '</td>' +
+          '<td style="text-align:left;">' + esc(ln.RmName || '') + '</td>' +
+          '<td><strong>' + esc(normUom(ln.UOM)) + '</strong></td>' +
+          '<td class="mfg-num">' + fmtQty(ln.Qty) + '</td>' +
+          '<td class="mfg-num">' + fmtQty(ln.Price) + '</td>' +
+          '<td class="mfg-num">' + fmtQty(ln.Value) + '</td>' +
+          '<td>' + esc((ln.Store || ln.MinorCategory || '') + (ln.Locator ? ' / ' + ln.Locator : '')) + '</td>' +
+        '</tr>';
+      }).join('');
+    }
+    renderRawRows('');
+    document.getElementById('mfgRawSearch').oninput = function (e) { renderRawRows(e.target.value); };
+    document.getElementById('mfgRawExportBtn').onclick = function () { exportReport('rawlines', rep.fgCode); };
   }
 
   function openUniqueDetailModal(u) {
@@ -2351,7 +2723,7 @@
     };
   }
 
-  function exportReport(mode) {
+  function exportReport(mode, onlyFgCode) {
     if (!_allRows.length) { alert('Run Compare BOM first before exporting.'); return; }
     var XLSX = window.XLSX;
     var stamp = new Date().toISOString().slice(0, 10);
@@ -2460,6 +2832,48 @@
         sheets.push({ name: 'FG_' + fgCode, rows: fRows });
       });
       writeSheets(sheets);
+    } else if (mode === 'rawlines') {
+      var targetReports = onlyFgCode
+        ? _validationReport.filter(function (v) { return v.fgCode === String(onlyFgCode).trim(); })
+        : _validationReport;
+      var rawRows = [];
+      var valSummary = [];
+      targetReports.forEach(function (rep) {
+        valSummary.push({
+          'FG Code': rep.fgCode,
+          'FG Name': rep.fgName,
+          'Current Version': rep.currVersion,
+          'Previous Version': rep.prevVersion,
+          'Source TotalRMCount': rep.sourceTotalRmCount == null ? 'N/A' : rep.sourceTotalRmCount,
+          'Raw Lines Loaded': rep.rawLoadedCount,
+          'Invalid Lines Skipped': rep.invalidLineCount,
+          'Unique Active RMs': rep.uniqueActiveCount,
+          'Multi-Line RM Codes': rep.multiLineRmCount,
+          'Extra Summed Lines': rep.dupExtraLineCount,
+          'Removed vs Prev': rep.removedCount,
+          'Union Master Count': rep.unionMasterCount,
+          'Source Count Match': rep.hasDiscrepancy ? 'DISCREPANCY' : 'OK (100%)'
+        });
+        (rep.rawCurrLines || []).forEach(function (ln, idx) {
+          rawRows.push({
+            'FG Code': rep.fgCode,
+            'Version': rep.currVersion,
+            'SL': ln.SL || (idx + 1),
+            'RM Code': String(ln.RmCode || '').trim(),
+            'Item Description': ln.RmName || '',
+            'UOM': normUom(ln.UOM),
+            'Qty': parseFloat(ln.Qty) || 0,
+            'Price': parseFloat(ln.Price) || 0,
+            'Value': parseFloat(ln.Value) || 0,
+            'Source': ln.Store || ln.MinorCategory || '',
+            'Locator': ln.Locator || ''
+          });
+        });
+      });
+      writeSheets([
+        { name: 'Raw_EBS_Lines', rows: rawRows },
+        { name: 'Validation_Summary', rows: valSummary }
+      ]);
     } else if (mode === 'uom') {
       var uSheets = [];
       _availableUoms.forEach(function (uom) {
@@ -3176,6 +3590,8 @@
     init: initModule,
     activate: window.mfgActivateTab,
     runComparison: runComparison,
-    printTable: printCurrentTable
+    printTable: printCurrentTable,
+    openRawBomLinesModal: openRawBomLinesModal,
+    getValidationReport: function () { return _validationReport.slice(); }
   };
 })(window);
