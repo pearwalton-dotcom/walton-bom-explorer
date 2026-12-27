@@ -597,26 +597,243 @@
   }
 
   /**
-   * Resolves Parent Code & Parent Name strictly from the component's own EBS Extend BOM
-   * record (or its BOM header FG when no intermediate sub-assembly parent column exists).
-   * Never assigns a parent from another RM item.
+   * Resolves Parent Code & Parent Name STRICTLY from the real EBS Extend BOM Details source
+   * (never from the Present BOM header FG Code / FG Name!).
+   * Priority:
+   *   1. Direct component fields: ParentCode / ParentName (or ParentItemCode / AssemblyCode)
+   *   2. Authoritative EBS Extend BOM Details lookup (imported via UI or window.EBS_EXTEND_BOM_PARENTS)
+   *      matched line-by-line by (fgCode, rmCode, qty).
+   * If no real EBS Parent exists, returns { code: '', name: '', missing: true }.
    */
-  function resolveLineParent(comp, bom, fallbackFgCode, fallbackFgName) {
+  var _importedExtendParents = (function () {
+    try {
+      var raw = localStorage.getItem('walton_mfg_ebs_extend_parents_v1');
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch (e) {}
+    return {};
+  })();
+
+  function _getExtendParentBucket(fgCode, version) {
+    var fg = String(fgCode || '').trim();
+    var ver = String(version || '').trim().toUpperCase();
+    var sources = [_importedExtendParents, window.EBS_EXTEND_BOM_PARENTS || null];
+    for (var s = 0; s < sources.length; s++) {
+      var root = sources[s];
+      if (!root) continue;
+      if (ver && root[fg + '|' + ver]) return root[fg + '|' + ver];
+      if (root[fg]) return root[fg];
+    }
+    return null;
+  }
+
+  function resolveLineParent(comp, bom, usedIdxSet) {
     var pCode = String(
-      (comp && (comp.ParentCode || comp.ParentItemCode || comp.AssemblyCode || comp.parentCode)) ||
-      (bom && bom.ItemCode) ||
-      fallbackFgCode || ''
+      (comp && (comp.ParentCode || comp.ParentItemCode || comp.AssemblyCode || comp.parentCode)) || ''
     ).trim();
     var pName = String(
-      (comp && (comp.ParentName || comp.ParentItemName || comp.AssemblyName || comp.parentName)) ||
-      (bom && bom.ItemName) ||
-      fallbackFgName || ''
+      (comp && (comp.ParentName || comp.ParentItemName || comp.AssemblyName || comp.parentName)) || ''
     ).trim();
-    if (!pName && pCode) {
-      var catIt = _catalogByCode.get(pCode);
-      if (catIt && catIt.ItemName) pName = String(catIt.ItemName).trim();
+    if (pCode) {
+      if (!pName) {
+        var catIt = _catalogByCode.get(pCode);
+        if (catIt && catIt.ItemName) pName = String(catIt.ItemName).trim();
+      }
+      return { code: pCode, name: pName || pCode, missing: false };
     }
-    return { code: pCode, name: pName || pCode };
+
+    // Lookup in authoritative EBS Extend BOM Details data (matched strictly by rmCode + qty)
+    var fgCode = String((bom && bom.ItemCode) || '').trim();
+    var ver = String((bom && bom.Version) || '').trim();
+    var rmCode = String((comp && comp.RmCode) || '').trim();
+    var qty = parseFloat(comp && comp.Qty);
+    if (!isFinite(qty)) qty = 0;
+    var bucket = _getExtendParentBucket(fgCode, ver);
+    if (bucket && rmCode) {
+      var rows = Array.isArray(bucket) ? bucket : (bucket[rmCode] || []);
+      if (Array.isArray(rows) && rows.length) {
+        // Prefer exact qty match (within 1e-6) not already consumed
+        var bestIdx = -1;
+        var bestDiff = Infinity;
+        for (var i = 0; i < rows.length; i++) {
+          var row = rows[i];
+          if (!row) continue;
+          var rRm = String(row.rmCode || row.RmCode || rmCode).trim();
+          if (rRm !== rmCode) continue;
+          var key = rRm + ':' + i;
+          if (usedIdxSet && usedIdxSet.has(key)) continue;
+          var rq = parseFloat(row.qty != null ? row.qty : row.Qty);
+          var diff = isFinite(rq) ? Math.abs(rq - qty) : Infinity;
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            bestIdx = i;
+          }
+        }
+        if (bestIdx !== -1 && (bestDiff <= 1e-6 || rows.length === 1)) {
+          var matched = rows[bestIdx];
+          if (usedIdxSet) usedIdxSet.add(rmCode + ':' + bestIdx);
+          var mc = String(matched.parentCode || matched.ParentCode || '').trim();
+          var mn = String(matched.parentName || matched.ParentName || '').trim();
+          if (mc) {
+            if (!mn) {
+              var catM = _catalogByCode.get(mc);
+              if (catM && catM.ItemName) mn = String(catM.ItemName).trim();
+            }
+            return { code: mc, name: mn || mc, missing: false };
+          }
+        }
+      }
+    }
+
+    // NEVER fall back to FG Code / FG Name — return honest empty/missing state!
+    return { code: '', name: '', missing: true };
+  }
+
+  function _saveImportedExtendParents() {
+    try {
+      localStorage.setItem('walton_mfg_ebs_extend_parents_v1', JSON.stringify(_importedExtendParents));
+    } catch (e) {}
+  }
+
+  /**
+   * Parses an uploaded Oracle EBS 'Extend BOM Details' report (.xls / .html / .xlsx / .csv)
+   * containing columns: RM Code, Qty, Parent Code, Parent Name.
+   */
+  function parseExtendBomDetailsFile(file) {
+    if (!file) return;
+    var reader = new FileReader();
+    reader.onload = function (ev) {
+      try {
+        var content = ev.target.result;
+        var text = typeof content === 'string' ? content : new TextDecoder('utf-8').decode(new Uint8Array(content));
+        var rowsAoa = [];
+        var headerFg = '';
+        var headerVer = '';
+
+        // 1. HTML-table based EBS .xls / .html export (matches Oracle EBS Extend BOM Details)
+        if (/<tr[\s>]/i.test(text) && /<t[hd][\s>]/i.test(text)) {
+          var mFg = text.match(/Item\s*Code\s*:\s*([A-Za-z0-9\-]+)/i);
+          if (mFg) headerFg = mFg[1].trim();
+          var mVer = text.match(/Version\s*Name\s*:\s*([A-Za-z0-9\-_]+)/i);
+          if (mVer) headerVer = mVer[1].trim();
+          var parser = new DOMParser();
+          var doc = parser.parseFromString(text, 'text/html');
+          var trs = doc.querySelectorAll('tr');
+          for (var t = 0; t < trs.length; t++) {
+            var tds = trs[t].querySelectorAll('th, td');
+            if (!tds.length) continue;
+            var arr = [];
+            for (var c = 0; c < tds.length; c++) {
+              arr.push((tds[c].textContent || '').replace(/\s+/g, ' ').trim());
+            }
+            rowsAoa.push(arr);
+          }
+        } else if (window.XLSX && typeof window.XLSX.read === 'function') {
+          var wb = window.XLSX.read(content, { type: 'array' });
+          var ws = wb.Sheets[wb.SheetNames[0]];
+          rowsAoa = window.XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+          for (var r0 = 0; r0 < Math.min(8, rowsAoa.length); r0++) {
+            var joined = rowsAoa[r0].join(' ');
+            var mFg2 = joined.match(/Item\s*Code\s*:\s*([A-Za-z0-9\-]+)/i);
+            if (mFg2 && !headerFg) headerFg = mFg2[1].trim();
+            var mVer2 = joined.match(/Version\s*Name\s*:\s*([A-Za-z0-9\-_]+)/i);
+            if (mVer2 && !headerVer) headerVer = mVer2[1].trim();
+          }
+        } else {
+          alert('Unsupported file format. Please upload an EBS Extend BOM Details (.xls/.xlsx/.html) export.');
+          return;
+        }
+
+        // Locate header row containing RM Code + Parent Code + Parent Name
+        var hIdx = -1;
+        var colMap = { rm: -1, qty: -1, pCode: -1, pName: -1, fg: -1, ver: -1 };
+        for (var i = 0; i < Math.min(25, rowsAoa.length); i++) {
+          var low = rowsAoa[i].map(function (x) { return String(x || '').trim().toLowerCase(); });
+          var rmI = low.findIndex(function (x) { return x === 'rm code' || x === 'item code'; });
+          var pcI = low.findIndex(function (x) { return x === 'parent code' || x === 'parent item code'; });
+          var pnI = low.findIndex(function (x) { return x === 'parent name' || x === 'parent item name'; });
+          if (rmI !== -1 && pcI !== -1) {
+            hIdx = i;
+            colMap.rm = rmI;
+            colMap.pCode = pcI;
+            colMap.pName = pnI;
+            colMap.qty = low.findIndex(function (x) { return x === 'qty' || x === 'quantity' || x === 'bom qty'; });
+            colMap.fg = low.findIndex(function (x) { return x === 'fg code' || x === 'fg item code'; });
+            colMap.ver = low.findIndex(function (x) { return x === 'version' || x === 'version name'; });
+            break;
+          }
+        }
+
+        if (hIdx === -1) {
+          alert('Could not find "RM Code" and "Parent Code" columns in the uploaded file.\nPlease export the EBS "Extend BOM Details" report with Parent Code & Parent Name columns.');
+          return;
+        }
+
+        if (!headerFg && colMap.fg === -1) {
+          var firstFg = _selectedFgs.size === 1 ? Array.from(_selectedFgs.keys())[0] : '';
+          headerFg = prompt('Enter FG Item Code for this Extend BOM Details file:', firstFg) || '';
+          headerFg = headerFg.trim();
+        }
+        if (!headerFg && colMap.fg === -1) {
+          alert('FG Item Code is required to map Parent Code & Parent Name accurately.');
+          return;
+        }
+
+        var grouped = {};
+        var importedCount = 0;
+        for (var r = hIdx + 1; r < rowsAoa.length; r++) {
+          var row = rowsAoa[r];
+          if (!row || !row.length) continue;
+          var rm = String(row[colMap.rm] || '').trim();
+          var pc = String(row[colMap.pCode] || '').trim();
+          var pn = colMap.pName !== -1 ? String(row[colMap.pName] || '').trim() : '';
+          if (!rm || !pc || !/^\d+$/.test(rm)) continue;
+          var qRaw = colMap.qty !== -1 ? String(row[colMap.qty] || '').trim() : '0';
+          if (qRaw.charAt(0) === '.') qRaw = '0' + qRaw;
+          var qVal = parseFloat(qRaw);
+          if (!isFinite(qVal)) qVal = 0;
+          var fgVal = colMap.fg !== -1 ? String(row[colMap.fg] || '').trim() : headerFg;
+          var verVal = colMap.ver !== -1 ? String(row[colMap.ver] || '').trim() : headerVer;
+          if (!fgVal) continue;
+          var key = verVal ? (fgVal + '|' + verVal.toUpperCase()) : fgVal;
+          if (!grouped[key]) grouped[key] = {};
+          if (!grouped[key][rm]) grouped[key][rm] = [];
+          grouped[key][rm].push({ rmCode: rm, qty: qVal, parentCode: pc, parentName: pn });
+          importedCount++;
+        }
+
+        if (!importedCount) {
+          alert('No valid RM → Parent Code rows found in the uploaded file.');
+          return;
+        }
+
+        Object.keys(grouped).forEach(function (k) {
+          _importedExtendParents[k] = grouped[k];
+          var baseFg = k.split('|')[0];
+          if (!_importedExtendParents[baseFg]) _importedExtendParents[baseFg] = grouped[k];
+        });
+        _saveImportedExtendParents();
+        alert('✅ Imported ' + importedCount + ' real EBS Parent Code/Name rows across ' + Object.keys(grouped).length + ' FG/Version(s). Refreshing table now...');
+        if (_selectedFgs.size > 0) runComparison();
+      } catch (err) {
+        alert('Failed to parse Extend BOM Details file: ' + (err && err.message ? err.message : err));
+      }
+    };
+    if (/\.xlsx$/i.test(file.name)) reader.readAsArrayBuffer(file);
+    else reader.readAsText(file, 'utf-8');
+  }
+
+  function triggerExtendBomParentUpload() {
+    var inp = document.createElement('input');
+    inp.type = 'file';
+    inp.accept = '.xls,.xlsx,.html,.htm,.csv';
+    inp.onchange = function (e) {
+      var f = e.target.files && e.target.files[0];
+      if (f) parseExtendBomDetailsFile(f);
+    };
+    inp.click();
   }
 
   var VALUE_MATCH_TOLERANCE = 0.05; // BDT rounding tolerance (EBS RMCost is 2-decimal rounded)
@@ -633,6 +850,8 @@
     var zeroQtyCount = 0;
     var totalVal = 0;
     var calcQtyPriceVal = 0;
+    var missingParentLines = 0;
+    var usedParentIdx = new Set();
     var rawLines = [];
 
     for (var i = 0; i < comps.length; i++) {
@@ -657,9 +876,15 @@
         if (isBlankOrPlaceholderName(rmNameRaw) && mInfo.name) rmNameRaw = mInfo.name;
         if (cat === 'Unspecified' && mInfo.source) cat = normCategory({ Source: mInfo.source });
       }
-      var parentInfo = resolveLineParent(c, bom, '', '');
+      var parentInfo = resolveLineParent(c, bom, usedParentIdx);
+      if (parentInfo.missing) missingParentLines++;
       validCount++;
-      rawLines.push(c);
+      var lineCopy = Object.assign({}, c);
+      if (parentInfo.code) {
+        lineCopy._resolvedParentCode = parentInfo.code;
+        lineCopy._resolvedParentName = parentInfo.name;
+      }
+      rawLines.push(lineCopy);
 
       if (!map.has(rmCode)) {
         var qtyByUom = {};
@@ -741,6 +966,7 @@
         valueDiff: valueDiff,
         valueMismatch: valueMismatch,
         intraUomConflictCount: intraUomConflictCount,
+        missingParentLines: missingParentLines,
         sourceMismatch: sourceMismatch,
         isFallback: Boolean(bom && bom._isFallback),
         sourceFile: (bom && bom._sourceFile) || '',
@@ -836,6 +1062,9 @@
           _warnings.push('EXTEND RM VALUE MISMATCH on FG ' + fgCode + ' Prev (' + prevVerLabel + '): Dashboard Total (' + fmtValue(pStats.totalValue) + ') != EBS Extend RM Total Value (' + fmtValue(pStats.sourceRmCost) + '), diff = ' + fmtValue(pStats.valueDiff) + '.');
           _hasAnyDiscrepancy = true;
         }
+        if (cStats.missingParentLines > 0) {
+          _warnings.push('PARENT DATA PENDING on FG ' + fgCode + ' (' + currVerLabel + '): ' + cStats.missingParentLines + ' line(s) lack real EBS "Extend BOM Details" Parent Code/Name (FG Code is NOT substituted). Click "📥 Import Extend BOM Parents" to load exact EBS Parent mapping.');
+        }
         if (cStats.hasDiscrepancy) {
           _hasAnyDiscrepancy = true;
         }
@@ -912,8 +1141,9 @@
           var minorCat = resolveMinorCategory(rmCode, desc);
 
           var fgNameResolved = (currBom && currBom.ItemName) || sel.item.ItemName || fgCode;
-          var pCodeVal = (cAgg && cAgg.parentCode) ? cAgg.parentCode : ((pAgg && pAgg.parentCode) ? pAgg.parentCode : fgCode);
-          var pNameVal = (cAgg && cAgg.parentName) ? cAgg.parentName : ((pAgg && pAgg.parentName) ? pAgg.parentName : fgNameResolved);
+          // NEVER substitute FG Code / FG Name as Parent Code / Parent Name!
+          var pCodeVal = (cAgg && cAgg.parentCode) ? cAgg.parentCode : ((pAgg && pAgg.parentCode) ? pAgg.parentCode : '');
+          var pNameVal = (cAgg && cAgg.parentName) ? cAgg.parentName : ((pAgg && pAgg.parentName) ? pAgg.parentName : '');
 
           _allRows.push({
             fgCode: fgCode,
@@ -1467,13 +1697,14 @@
             '</div>' +
             '<div class="mfg-ft-right">' +
               '<div class="mfg-ft-seg" role="group" aria-label="Full Table Layout Mode">' +
-                '<button type="button" class="mfg-ft-seg-btn is-active" data-ft-mode="a4" id="mfgFtModeA4" title="A4 multi-page layout (1 page wide, auto page breaks, frozen header)">📄 A4 Layout</button>' +
+                '<button type="button" class="mfg-ft-seg-btn is-active" data-ft-mode="scroll" id="mfgFtModeScroll" title="Full-Screen scroll view with frozen header &amp; column drag">📜 Full Screen</button>' +
+                '<button type="button" class="mfg-ft-seg-btn" data-ft-mode="a4" id="mfgFtModeA4" title="A4 multi-page layout (1 page wide, auto page breaks, frozen header)">📄 A4 Layout</button>' +
                 '<button type="button" class="mfg-ft-seg-btn" data-ft-mode="page" id="mfgFtModePage" title="Fit entire table on 1 screen (zero horizontal &amp; vertical scroll)">⊡ Fit 1 Page</button>' +
                 '<button type="button" class="mfg-ft-seg-btn" data-ft-mode="width" id="mfgFtModeWidth" title="Fit all columns horizontally (vertical scroll only)">↔ Fit Width</button>' +
-                '<button type="button" class="mfg-ft-seg-btn" data-ft-mode="scroll" id="mfgFtModeScroll" title="100% readable scroll view with frozen header &amp; column drag">📜 100% Scroll</button>' +
               '</div>' +
-              '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnA4Orient" title="Toggle A4 Landscape / Portrait">▭ Landscape</button>' +
+              '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnA4Orient" style="display:none;" title="Toggle A4 Landscape / Portrait">▭ Landscape</button>' +
               '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnManageCols" title="Hide or restore columns before printing/exporting">🗂 Columns</button>' +
+              '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnFtImportParents" title="Import Oracle EBS Extend BOM Details (.xls/.xlsx/.html) with real Parent Code &amp; Parent Name">📥 EBS Parents</button>' +
               '<div class="mfg-ft-zoom-grp">' +
                 '<button type="button" class="mfg-btn mfg-btn-sm mfg-ft-zoom-btn" id="mfgBtnZoomOut" title="Zoom out">−</button>' +
                 '<span class="mfg-ft-zoom-lbl" id="mfgFtZoomBadge">A4</span>' +
@@ -1509,6 +1740,7 @@
                 '<option value="qtychange">Export Increased / Decreased Items</option>' +
                 '<option value="rawlines">Export Raw EBS Extend BOM Lines (All Lines)</option>' +
               '</select>' +
+              '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnImportExtendParents" title="Upload Oracle EBS Extend BOM Details (.xls/.xlsx/.html) to load true Parent Code &amp; Parent Name per RM line">📥 Import EBS Parents</button>' +
               '<button type="button" class="mfg-btn mfg-btn-success mfg-btn-sm" id="mfgBtnExportNow">⬇ Download</button>' +
               '<button type="button" class="mfg-btn mfg-btn-print mfg-btn-sm" id="mfgBtnPrintTable" title="Print currently displayed/filtered table (A4 Landscape / Save PDF)">🖨 Print</button>' +
               '<button type="button" class="mfg-btn mfg-btn-sm mfg-btn-exit-full" id="mfgBtnExitFullTop" style="display:none;" title="Exit Full Table View (Esc)">✕ Exit Full Table</button>' +
@@ -1645,6 +1877,10 @@
         exportReport(mode);
       };
     }
+    var impParentsBtn = document.getElementById('mfgBtnImportExtendParents');
+    if (impParentsBtn) impParentsBtn.onclick = triggerExtendBomParentUpload;
+    var ftImpParentsBtn = document.getElementById('mfgBtnFtImportParents');
+    if (ftImpParentsBtn) ftImpParentsBtn.onclick = triggerExtendBomParentUpload;
     var ftResetWBtn = document.getElementById('mfgBtnResetWidths');
     if (ftResetWBtn) {
       ftResetWBtn.onclick = function () { resetColWidths(_viewMode); };
@@ -2867,7 +3103,7 @@
       _prevPageSizeBeforeFull = _pageSize;
       _pageSize = 0; // Show 100% of filtered/selected records in Full Table View
       _page = 1;
-      _fullTableFitMode = 'a4'; // Default: A4 printable layout (1 page wide, multi-page height, frozen header!)
+      _fullTableFitMode = 'scroll'; // Default: full-screen scrollable table (H+V scroll, frozen header, drag columns)
       _fullTableManualZoom = null;
     } else if (!next && _isFullTableMode) {
       _pageSize = _prevPageSizeBeforeFull;
@@ -3538,11 +3774,16 @@
       tbody.innerHTML = filtered.map(function (ln, idx) {
         var rc = String(ln.RmCode || '').trim();
         var cnt = countsByRm.get(rc) || 1;
-        var pInfo = resolveLineParent(ln, { ItemCode: rep.fgCode, ItemName: rep.fgName }, rep.fgCode, rep.fgName);
+        var pInfo = {
+          code: ln._resolvedParentCode || ln.ParentCode || ln.ParentItemCode || '',
+          name: ln._resolvedParentName || ln.ParentName || ln.ParentItemName || ''
+        };
+        var pCodeDisp = pInfo.code ? esc(pInfo.code) : '<span style="color:var(--mfg-text-dim);" title="Real EBS Extend BOM Details Parent Code not loaded">—</span>';
+        var pNameDisp = pInfo.name ? esc(pInfo.name) : '<span style="color:var(--mfg-text-dim);" title="Click Import EBS Parents to load exact EBS Parent Name">Pending EBS Sync</span>';
         return '<tr' + (cnt > 1 ? ' style="background:rgba(245,158,11,0.08);"' : '') + '>' +
           '<td>' + esc(ln.SL || (idx + 1)) + '</td>' +
-          '<td class="mfg-fg-code">' + esc(pInfo.code) + '</td>' +
-          '<td style="text-align:left;">' + esc(pInfo.name) + '</td>' +
+          '<td class="mfg-fg-code">' + pCodeDisp + '</td>' +
+          '<td style="text-align:left;">' + pNameDisp + '</td>' +
           '<td class="mfg-fg-code">' + esc(rc) + '</td>' +
           '<td>' + (cnt > 1 ? ('<span class="mfg-mline-badge">×' + cnt + '</span>') : '1') + '</td>' +
           '<td style="text-align:left;">' + esc(ln.RmName || '') + '</td>' +
@@ -3590,8 +3831,8 @@
     return {
       'SL': idx + 1,
       'Minor Category': r.minorCategory || resolveMinorCategory(r.itemCode, r.itemDesc),
-      'Parent Code': r.parentCode || r.fgCode,
-      'Parent Name': r.parentName || r.fgName,
+      'Parent Code': r.parentCode || '',
+      'Parent Name': r.parentName || '',
       'Item Code': r.itemCode,
       'Item Description': r.itemDesc,
       'FG Item Code': r.fgCode,
@@ -3764,7 +4005,10 @@
           'Source Count Match': rep.hasDiscrepancy ? 'DISCREPANCY' : 'OK (100%)'
         });
         (rep.rawCurrLines || []).forEach(function (ln, idx) {
-          var pInfoExp = resolveLineParent(ln, { ItemCode: rep.fgCode, ItemName: rep.fgName }, rep.fgCode, rep.fgName);
+          var pInfoExp = {
+            code: ln._resolvedParentCode || ln.ParentCode || ln.ParentItemCode || '',
+            name: ln._resolvedParentName || ln.ParentName || ln.ParentItemName || ''
+          };
           rawRows.push({
             'FG Code': rep.fgCode,
             'Version': rep.currVersion,
@@ -4555,6 +4799,7 @@
     openRawBomLinesModal: openRawBomLinesModal,
     setFullTableMode: setFullTableMode,
     setFullTableFitMode: setFullTableFitMode,
+    importExtendParents: triggerExtendBomParentUpload,
     hideColInFullView: hideColInFullView,
     restoreColInFullView: restoreColInFullView,
     restoreAllColsInFullView: restoreAllColsInFullView,
