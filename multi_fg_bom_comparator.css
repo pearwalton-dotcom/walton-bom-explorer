@@ -704,6 +704,104 @@
   background: rgba(239, 68, 68, 0.06) !important;
 }
 
+/* Extend RM Total Value Header Row (above each FG Code) */
+.mfg-matrix-table thead tr.mfg-mx-r0 th {
+  background: #002b6b;
+  color: #ffffff;
+  font-weight: 800;
+}
+
+.mfg-matrix-table thead tr.mfg-mx-r0 th.mfg-mx-val-th {
+  background: #064e3b;
+  color: #ecfdf5;
+  padding: 6px 10px;
+  border-bottom: 1px solid #10b981;
+}
+
+.mfg-matrix-table thead tr.mfg-mx-r0 th.mfg-mx-val-th.is-mismatch {
+  background: #7f1d1d !important;
+  color: #fef2f2 !important;
+  border-bottom: 2px solid #ef4444;
+}
+
+.mfg-mx-val-lbl {
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.88;
+  font-weight: 700;
+}
+
+.mfg-mx-val-num {
+  font-size: 12.5px;
+  font-weight: 800;
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+
+.mfg-mx-val-st {
+  font-family: Inter, 'Segoe UI', system-ui, sans-serif;
+  font-size: 9.5px;
+  font-weight: 800;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.mfg-mx-val-ebs {
+  font-size: 10px;
+  font-weight: 700;
+  color: #fecaca;
+  margin-top: 2px;
+}
+
+.mfg-val-ok {
+  color: #047857;
+  font-weight: 800;
+}
+
+.mfg-val-mismatch {
+  color: #b91c1c;
+  font-weight: 800;
+}
+
+[data-theme="dark"] .mfg-val-ok { color: #6ee7b7; }
+[data-theme="dark"] .mfg-val-mismatch { color: #fca5a5; }
+
+.mfg-mx-parent-name {
+  min-width: 190px;
+  max-width: 280px;
+  font-size: 11px;
+  line-height: 1.3;
+  text-align: left !important;
+  word-break: break-word;
+  overflow-wrap: break-word;
+}
+
+.mfg-mx-parent-code {
+  white-space: nowrap;
+}
+
+:root:not([data-theme="light"]) #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r0 th,
+[data-theme="dark"] #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r0 th {
+  background: #04255c;
+  color: #ffffff;
+}
+
+:root:not([data-theme="light"]) #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r0 th.mfg-mx-val-th,
+[data-theme="dark"] #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r0 th.mfg-mx-val-th {
+  background: #064e3b;
+  color: #d1fae5;
+}
+
+:root:not([data-theme="light"]) #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r0 th.mfg-mx-val-th.is-mismatch,
+[data-theme="dark"] #viewMultiFgCompare .mfg-matrix-table thead tr.mfg-mx-r0 th.mfg-mx-val-th.is-mismatch {
+  background: #7f1d1d !important;
+  color: #fee2e2 !important;
+}
+
 .mfg-cov-chips {
   display: flex;
   align-items: center;

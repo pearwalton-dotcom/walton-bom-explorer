@@ -564,6 +564,37 @@
    * so zero quantities are ever dropped across UOM mismatches, and returns exact
    * source-vs-loaded validation metrics.
    */
+  function fmtValue(n) {
+    var num = Number(n);
+    if (!isFinite(num)) return '0.00';
+    return num.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+
+  /**
+   * Resolves Parent Code & Parent Name strictly from the component's own EBS Extend BOM
+   * record (or its BOM header FG when no intermediate sub-assembly parent column exists).
+   * Never assigns a parent from another RM item.
+   */
+  function resolveLineParent(comp, bom, fallbackFgCode, fallbackFgName) {
+    var pCode = String(
+      (comp && (comp.ParentCode || comp.ParentItemCode || comp.AssemblyCode || comp.parentCode)) ||
+      (bom && bom.ItemCode) ||
+      fallbackFgCode || ''
+    ).trim();
+    var pName = String(
+      (comp && (comp.ParentName || comp.ParentItemName || comp.AssemblyName || comp.parentName)) ||
+      (bom && bom.ItemName) ||
+      fallbackFgName || ''
+    ).trim();
+    if (!pName && pCode) {
+      var catIt = _catalogByCode.get(pCode);
+      if (catIt && catIt.ItemName) pName = String(catIt.ItemName).trim();
+    }
+    return { code: pCode, name: pName || pCode };
+  }
+
+  var VALUE_MATCH_TOLERANCE = 0.05; // BDT rounding tolerance (EBS RMCost is 2-decimal rounded)
+
   function aggregateBomWithStats(bom) {
     var map = new Map();
     var comps = (bom && Array.isArray(bom.Components)) ? bom.Components : [];
@@ -575,6 +606,7 @@
     var invalidCount = 0;
     var zeroQtyCount = 0;
     var totalVal = 0;
+    var calcQtyPriceVal = 0;
     var rawLines = [];
 
     for (var i = 0; i < comps.length; i++) {
@@ -588,7 +620,9 @@
       if (Math.abs(qty) < 1e-12) zeroQtyCount++;
       var price = parseFloat(c.Price);
       if (!isFinite(price)) price = 0;
-      var val = c.Value != null ? (parseFloat(c.Value) || 0) : (qty * price);
+      var lineCalc = qty * price;
+      calcQtyPriceVal += lineCalc;
+      var val = (c.Value != null && c.Value !== '' && isFinite(parseFloat(c.Value))) ? parseFloat(c.Value) : lineCalc;
       totalVal += val;
       var cat = normCategory(c);
       var rmNameRaw = String(c.RmName || '').trim();
@@ -597,18 +631,24 @@
         if (isBlankOrPlaceholderName(rmNameRaw) && mInfo.name) rmNameRaw = mInfo.name;
         if (cat === 'Unspecified' && mInfo.source) cat = normCategory({ Source: mInfo.source });
       }
+      var parentInfo = resolveLineParent(c, bom, '', '');
       validCount++;
       rawLines.push(c);
 
       if (!map.has(rmCode)) {
         var qtyByUom = {};
         qtyByUom[uom] = qty;
+        var pMap = new Map();
+        if (parentInfo.code) pMap.set(parentInfo.code, parentInfo.name);
         map.set(rmCode, {
           rmCode: rmCode,
           rmName: rmNameRaw || ('RM #' + rmCode),
           uom: uom,
           uomsSet: new Set([uom]),
           qtyByUom: qtyByUom,
+          parentMap: pMap,
+          parentCode: parentInfo.code,
+          parentName: parentInfo.name,
           category: cat,
           qty: qty,
           value: val,
@@ -622,6 +662,11 @@
         agg.qtyByUom[uom] = (agg.qtyByUom[uom] || 0) + qty;
         if (agg.uom === uom) {
           agg.qty += qty;
+        }
+        if (parentInfo.code && !agg.parentMap.has(parentInfo.code)) {
+          agg.parentMap.set(parentInfo.code, parentInfo.name);
+          agg.parentCode = Array.from(agg.parentMap.keys()).join(', ');
+          agg.parentName = Array.from(agg.parentMap.values()).join(' | ');
         }
         agg.value += val;
         if (!agg.price && price) agg.price = price;
@@ -642,10 +687,13 @@
     var isEmptyBaseline = Boolean(bom && bom.isEmptyBaseline);
     var isPrevSnapshot = Boolean(bom && bom.isPrevSnapshot);
     var sourceMismatch = (sourceTotalRmCount !== null && sourceTotalRmCount !== comps.length);
+    var valueDiff = (sourceRmCost !== null && !isEmptyBaseline && !isPrevSnapshot) ? (totalVal - sourceRmCost) : null;
+    var valueMismatch = (valueDiff !== null && Math.abs(valueDiff) > VALUE_MATCH_TOLERANCE);
     var missingBom = !bom;
     var hasDiscrepancy = Boolean(
       missingBom ||
       sourceMismatch ||
+      valueMismatch ||
       invalidCount > 0 ||
       (!isEmptyBaseline && !isPrevSnapshot && comps.length === 0)
     );
@@ -662,7 +710,10 @@
         multiLineRmCount: multiLineRmCount,
         dupExtraLineCount: Math.max(0, validCount - map.size),
         totalValue: totalVal,
+        calcQtyPriceValue: calcQtyPriceVal,
         sourceRmCost: sourceRmCost,
+        valueDiff: valueDiff,
+        valueMismatch: valueMismatch,
         intraUomConflictCount: intraUomConflictCount,
         sourceMismatch: sourceMismatch,
         isFallback: Boolean(bom && bom._isFallback),
@@ -743,12 +794,20 @@
           _warnings.push('DISCREPANCY on FG ' + fgCode + ' (' + currVerLabel + '): EBS source TotalRMCount (' + cStats.sourceTotalRmCount + ') != loaded Components (' + cStats.rawLineCount + ').');
           _hasAnyDiscrepancy = true;
         }
+        if (cStats.valueMismatch) {
+          _warnings.push('EXTEND RM VALUE MISMATCH on FG ' + fgCode + ' (' + currVerLabel + '): Dashboard Total (' + fmtValue(cStats.totalValue) + ') != EBS Extend RM Total Value (' + fmtValue(cStats.sourceRmCost) + '), diff = ' + fmtValue(cStats.valueDiff) + '.');
+          _hasAnyDiscrepancy = true;
+        }
         if (cStats.invalidLineCount > 0) {
           _warnings.push('DISCREPANCY on FG ' + fgCode + ' (' + currVerLabel + '): ' + cStats.invalidLineCount + ' BOM line(s) had empty/invalid RM Code.');
           _hasAnyDiscrepancy = true;
         }
         if (pStats.sourceMismatch) {
           _warnings.push('DISCREPANCY on FG ' + fgCode + ' Prev (' + prevVerLabel + '): source TotalRMCount (' + pStats.sourceTotalRmCount + ') != loaded Components (' + pStats.rawLineCount + ').');
+          _hasAnyDiscrepancy = true;
+        }
+        if (pStats.valueMismatch) {
+          _warnings.push('EXTEND RM VALUE MISMATCH on FG ' + fgCode + ' Prev (' + prevVerLabel + '): Dashboard Total (' + fmtValue(pStats.totalValue) + ') != EBS Extend RM Total Value (' + fmtValue(pStats.sourceRmCost) + '), diff = ' + fmtValue(pStats.valueDiff) + '.');
           _hasAnyDiscrepancy = true;
         }
         if (cStats.hasDiscrepancy) {
@@ -826,9 +885,15 @@
           if (!desc) desc = 'RM #' + rmCode;
           var minorCat = resolveMinorCategory(rmCode, desc);
 
+          var fgNameResolved = (currBom && currBom.ItemName) || sel.item.ItemName || fgCode;
+          var pCodeVal = (cAgg && cAgg.parentCode) ? cAgg.parentCode : ((pAgg && pAgg.parentCode) ? pAgg.parentCode : fgCode);
+          var pNameVal = (cAgg && cAgg.parentName) ? cAgg.parentName : ((pAgg && pAgg.parentName) ? pAgg.parentName : fgNameResolved);
+
           _allRows.push({
             fgCode: fgCode,
-            fgName: (currBom && currBom.ItemName) || sel.item.ItemName || fgCode,
+            fgName: fgNameResolved,
+            parentCode: pCodeVal,
+            parentName: pNameVal,
             fgOrg: org,
             fgVersion: currVerLabel,
             prevVersion: prevVerLabel,
@@ -876,7 +941,13 @@
           multiLineRmCount: cStats.multiLineRmCount,
           dupExtraLineCount: cStats.dupExtraLineCount,
           currTotalValue: cStats.totalValue,
+          currCalcQtyPriceValue: cStats.calcQtyPriceValue,
           sourceRmCost: cStats.sourceRmCost,
+          currValueDiff: cStats.valueDiff,
+          currValueMismatch: cStats.valueMismatch,
+          prevTotalValue: pStats.totalValue,
+          prevSourceRmCost: pStats.sourceRmCost,
+          prevValueMismatch: pStats.valueMismatch,
           prevRawLoadedCount: pStats.rawLineCount,
           prevUniqueCount: pStats.uniqueRmCount,
           unionMasterCount: allItemCodes.size,
@@ -886,7 +957,7 @@
           decreasedCount: fgDecCount,
           unchangedCount: fgUnchCount,
           uomChangeCount: fgUomChCount,
-          hasDiscrepancy: cStats.hasDiscrepancy || pStats.sourceMismatch,
+          hasDiscrepancy: cStats.hasDiscrepancy || pStats.sourceMismatch || pStats.valueMismatch,
           isFallback: cStats.isFallback,
           rawCurrLines: cStats.rawLines,
           rawPrevLines: pStats.rawLines
@@ -928,6 +999,7 @@
           itemCode: r.itemCode,
           itemDesc: r.itemDesc,
           minorCategory: r.minorCategory || resolveMinorCategory(r.itemCode, r.itemDesc),
+          parentMap: new Map(),
           category: r.category,
           uom: r.uom,
           fgSet: new Set(),
@@ -939,6 +1011,14 @@
         });
       }
       var u = byKey.get(key);
+      if (r.parentCode) {
+        String(r.parentCode).split(',').forEach(function (pc, idx) {
+          var codeT = pc.trim();
+          var namesArr = String(r.parentName || '').split('|');
+          var nameT = (namesArr[idx] || namesArr[0] || codeT).trim();
+          if (codeT && !u.parentMap.has(codeT)) u.parentMap.set(codeT, nameT);
+        });
+      }
       u.fgSet.add(r.fgCode);
       u.versionSet.add(r.fgVersion);
       if (r.uomConflict) u.hasUomConflict = true;
@@ -959,6 +1039,8 @@
         itemCode: u.itemCode,
         itemDesc: u.itemDesc,
         minorCategory: u.minorCategory || resolveMinorCategory(u.itemCode, u.itemDesc),
+        parentCode: Array.from(u.parentMap.keys()).join(', '),
+        parentName: Array.from(u.parentMap.values()).join(' | '),
         category: u.category,
         uom: u.uom,
         fgCount: u.fgSet.size,
@@ -1012,6 +1094,12 @@
         dupExtraLineCount: vInfo ? vInfo.dupExtraLineCount : 0,
         removedCount: vInfo ? vInfo.removedCount : 0,
         invalidLineCount: vInfo ? vInfo.invalidLineCount : 0,
+        currTotalValue: vInfo ? vInfo.currTotalValue : 0,
+        sourceRmCost: vInfo ? vInfo.sourceRmCost : null,
+        currValueDiff: vInfo ? vInfo.currValueDiff : null,
+        currValueMismatch: Boolean(vInfo && vInfo.currValueMismatch),
+        prevTotalValue: vInfo ? vInfo.prevTotalValue : 0,
+        prevSourceRmCost: vInfo ? vInfo.prevSourceRmCost : null,
         hasDiscrepancy: Boolean(vInfo && vInfo.hasDiscrepancy)
       });
     }
@@ -1031,6 +1119,9 @@
           itemCode: r.itemCode,
           itemName: r.itemDesc,
           minorCategory: r.minorCategory || resolveMinorCategory(r.itemCode, r.itemDesc),
+          parentMap: new Map(),
+          parentCode: '',
+          parentName: '',
           uom: r.uom,
           category: r.category,
           cells: {},
@@ -1045,6 +1136,14 @@
         });
       }
       var mx = rowMap.get(r.itemCode);
+      if (r.parentCode) {
+        String(r.parentCode).split(',').forEach(function (pc, idx) {
+          var codeT = pc.trim();
+          var namesArr = String(r.parentName || '').split('|');
+          var nameT = (namesArr[idx] || namesArr[0] || codeT).trim();
+          if (codeT && !mx.parentMap.has(codeT)) mx.parentMap.set(codeT, nameT);
+        });
+      }
       if ((!mx.itemName || mx.itemName.indexOf('RM #') === 0) && r.itemDesc) {
         mx.itemName = r.itemDesc;
         mx.minorCategory = resolveMinorCategory(r.itemCode, r.itemDesc);
@@ -1088,6 +1187,8 @@
           fgCount++;
         }
       }
+      mx.parentCode = Array.from(mx.parentMap.keys()).join(', ');
+      mx.parentName = Array.from(mx.parentMap.values()).join(' | ');
       mx.fgCount = fgCount;
       mx.hasUomMismatch = mx.uoms.size > 1;
       if (allVals.length > 1) {
@@ -1150,7 +1251,7 @@
       if (fg !== 'ALL' && r.fgCode !== fg) return false;
       if (ver !== 'ALL' && r.fgVersion !== ver && r.prevVersion !== ver) return false;
       if (q) {
-        var hay = (r.itemCode + ' ' + r.itemDesc + ' ' + (r.minorCategory || '') + ' ' + r.fgCode + ' ' + r.fgName).toLowerCase();
+        var hay = (r.itemCode + ' ' + r.itemDesc + ' ' + (r.minorCategory || '') + ' ' + (r.parentCode || '') + ' ' + (r.parentName || '') + ' ' + r.fgCode + ' ' + r.fgName).toLowerCase();
         if (hay.indexOf(q) === -1) return false;
       }
       return true;
@@ -1190,7 +1291,7 @@
       if (ver !== 'ALL' && !u.breakdown.some(function (b) { return b.fgVersion === ver; })) return false;
       if (st !== 'ALL' && !u.breakdown.some(function (b) { return b.status === st; })) return false;
       if (q) {
-        var h = (u.itemCode + ' ' + u.itemDesc + ' ' + (u.minorCategory || '') + ' ' + u.breakdownText).toLowerCase();
+        var h = (u.itemCode + ' ' + u.itemDesc + ' ' + (u.minorCategory || '') + ' ' + (u.parentCode || '') + ' ' + (u.parentName || '') + ' ' + u.breakdownText).toLowerCase();
         if (h.indexOf(q) === -1) return false;
       }
       return true;
@@ -1222,7 +1323,7 @@
       }
       if (ver !== 'ALL' && !mx.versions.has(ver)) return false;
       if (q) {
-        var mHay = (mx.itemCode + ' ' + mx.itemName + ' ' + (mx.minorCategory || '') + ' ' + mx.category + ' ' + mx.uom).toLowerCase();
+        var mHay = (mx.itemCode + ' ' + mx.itemName + ' ' + (mx.minorCategory || '') + ' ' + (mx.parentCode || '') + ' ' + (mx.parentName || '') + ' ' + mx.category + ' ' + mx.uom).toLowerCase();
         if (mHay.indexOf(q) === -1) return false;
       }
       return true;
@@ -1833,6 +1934,8 @@
         return fmtQty(cell.currQty);
       }
       if (colKey === 'minorCategory') return row.minorCategory || 'GENERAL / OTHERS';
+      if (colKey === 'parentCode') return String(row.parentCode || '');
+      if (colKey === 'parentName') return String(row.parentName || '');
       if (colKey === 'itemCode') return String(row.itemCode || '');
       if (colKey === 'itemName') return String(row.itemName || '');
       if (colKey === 'uom') return row.hasUomMismatch ? Array.from(row.uoms).join('/') : String(row.uom || '');
@@ -1841,12 +1944,16 @@
     }
     if (viewMode === 'unique') {
       if (colKey === 'minorCategory') return row.minorCategory || 'GENERAL / OTHERS';
+      if (colKey === 'parentCode') return String(row.parentCode || '');
+      if (colKey === 'parentName') return String(row.parentName || '');
       if (colKey === 'fgCount') return String(row.fgCount) + ' FG';
       if (colKey === 'totalCurrQty') return fmtQty(row.totalCurrQty);
       return String(row[colKey] == null ? '' : row[colKey]);
     }
     // comparison
     if (colKey === 'minorCategory') return row.minorCategory || 'GENERAL / OTHERS';
+    if (colKey === 'parentCode') return String(row.parentCode || '');
+    if (colKey === 'parentName') return String(row.parentName || '');
     if (colKey === 'prevQty') return fmtQty(row.prevQty);
     if (colKey === 'currQty') return fmtQty(row.currQty);
     if (colKey === 'qtyDiff') return row.uomConflict ? (row.prevUom + ' -> ' + row.currUom) : (row.qtyDiff == null ? '0' : fmtQty(row.qtyDiff));
@@ -2170,12 +2277,20 @@
         }
         if (c.removedCount > 0) linePart += ' + ' + c.removedCount + ' removed';
         if (c.masterItemCount > c.activeItemCount) linePart += ' = ' + c.masterItemCount + ' union';
+        var valPart = '';
+        if (c.rawLoadedCount > 0) {
+          var valIcon = c.currValueMismatch ? '❌' : (c.sourceRmCost != null ? '✅' : 'ℹ️');
+          var valCompareTxt = c.sourceRmCost != null
+            ? (c.currValueMismatch ? (' ≠ EBS ' + fmtValue(c.sourceRmCost)) : ' (EBS Match)')
+            : '';
+          valPart = ' • <span class="' + (c.currValueMismatch ? 'mfg-val-mismatch' : 'mfg-val-ok') + '">Extend RM Value: ' + fmtValue(c.currTotalValue) + valCompareTxt + ' ' + valIcon + '</span>';
+        }
         var discIcon = c.hasDiscrepancy ? '⚠️ ' : '';
         var rawBtn = c.rawLoadedCount > 0
           ? (' <button type="button" class="mfg-raw-lines-btn" data-raw-fg="' + esc(c.fgCode) + '" title="Inspect all ' + c.rawLoadedCount + ' raw EBS Extend BOM lines for ' + esc(c.fgCode) + '">📄 Raw (' + c.rawLoadedCount + ')</button>')
           : '';
         return '<span class="mfg-cov-chip' + (c.hasDiscrepancy ? ' is-discrepancy' : '') + '" title="' + esc(c.fgName + ' | Version: ' + c.version + (c.prevVersion ? (' vs ' + c.prevVersion) : '')) + '">' +
-          discIcon + '<strong>' + esc(c.fgCode) + '</strong> (' + esc(c.version) + '): ' + linePart + rawBtn +
+          discIcon + '<strong>' + esc(c.fgCode) + '</strong> (' + esc(c.version) + '): ' + linePart + valPart + rawBtn +
         '</span>';
       }).join('');
       var statusMsg = _hasAnyDiscrepancy
@@ -2222,11 +2337,23 @@
     }
 
     if (_viewMode === 'matrix') {
-      // EXACT 4-tier Matrix Table Format:
-      // Row 1: SL. No. | Minor Category | Item Code | Item Name / Description | UOM | Import/Local | FG Code 1    | FG Code 2    | ...
-      // Row 2:                                                                                     | Model Name 1 | Model Name 2 | ...
-      // Row 3:                                                                                     | Version 1    | Version 2    | ...
-      // Row 4:                                                                                     | Qty          | Qty          | ...
+      // 5-tier Matrix Table Format:
+      // Row 0: (merged left cols) | Extend RM Total Value (Verified vs EBS RMCost)
+      // Row 1: SL. No. | Minor Category | Parent Code | Parent Name | Item Code | Item Name / Description | UOM | Import/Local | FG Code ...
+      // Row 2:                                                                                                                | Model Name ...
+      // Row 3:                                                                                                                | Version ...
+      // Row 4:                                                                                                                | Qty ...
+      var r0Cols = _matrixCols.map(function (c) {
+        var icon = c.currValueMismatch ? '❌ MISMATCH' : (c.sourceRmCost != null ? '✅ EBS Match' : 'ℹ️ Calc');
+        var tip = 'Dashboard Extend RM Total Value: ' + fmtValue(c.currTotalValue) +
+          (c.sourceRmCost != null ? (' | EBS Extend RM Total Value: ' + fmtValue(c.sourceRmCost) + ' | Diff: ' + fmtValue(c.currValueDiff)) : ' | EBS Source RMCost: N/A') +
+          (c.hasPrevBaseline && c.prevTotalValue > 0 ? (' | Prev (' + c.prevVersion + '): ' + fmtValue(c.prevTotalValue)) : '');
+        return '<th class="mfg-mx-val-th' + (c.currValueMismatch ? ' is-mismatch' : '') + '" title="' + esc(tip) + '">' +
+          '<div class="mfg-mx-val-lbl">Extend RM Total Value</div>' +
+          '<div class="mfg-mx-val-num">' + fmtValue(c.currTotalValue) + ' <span class="mfg-mx-val-st">' + icon + '</span></div>' +
+          (c.currValueMismatch && c.sourceRmCost != null ? ('<div class="mfg-mx-val-ebs">EBS: ' + fmtValue(c.sourceRmCost) + ' (Δ ' + fmtValue(c.currValueDiff) + ')</div>') : '') +
+        '</th>';
+      }).join('');
       var r1Cols = _matrixCols.map(function (c) {
         var fKey = 'FG:' + c.fgCode;
         return '<th class="mfg-mx-fg-col" data-mxsort="' + esc(fKey) + '" title="' + esc(c.fgName) + '"><span class="mfg-th-inner"><span class="mfg-th-label">' + esc(c.fgCode) + sortIndicator(fKey, _matrixSort) + '</span>' + thFilterBtnHtml(fKey, 'FG ' + c.fgCode, 'matrix') + '</span></th>';
@@ -2242,15 +2369,18 @@
       }).join('');
 
       var mxThead = '<thead>' +
-        '<tr class="mfg-mx-r1">' +
-          '<th rowspan="4" style="width:64px;">SL. No.</th>' +
-          '<th rowspan="4" data-mxsort="minorCategory" style="min-width:160px;max-width:215px;"><span class="mfg-th-inner"><span class="mfg-th-label">Minor Category' + sortIndicator('minorCategory', _matrixSort) + '</span>' + thFilterBtnHtml('minorCategory', 'Minor Category', 'matrix') + '</span></th>' +
-          '<th rowspan="4" data-mxsort="itemCode" style="min-width:130px;width:132px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Code' + sortIndicator('itemCode', _matrixSort) + '</span>' + thFilterBtnHtml('itemCode', 'Item Code', 'matrix') + '</span></th>' +
-          '<th rowspan="4" data-mxsort="itemName" style="min-width:265px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Name / Description' + sortIndicator('itemName', _matrixSort) + '</span>' + thFilterBtnHtml('itemName', 'Item Name', 'matrix') + '</span></th>' +
-          '<th rowspan="4" data-mxsort="uom" style="min-width:96px;width:98px;"><span class="mfg-th-inner"><span class="mfg-th-label">UOM' + sortIndicator('uom', _matrixSort) + '</span>' + thFilterBtnHtml('uom', 'UOM', 'matrix') + '</span></th>' +
-          '<th rowspan="4" data-mxsort="category" style="min-width:142px;width:144px;"><span class="mfg-th-inner"><span class="mfg-th-label">Import/Local' + sortIndicator('category', _matrixSort) + '</span>' + thFilterBtnHtml('category', 'Import/Local', 'matrix') + '</span></th>' +
-          r1Cols +
+        '<tr class="mfg-mx-r0">' +
+          '<th rowspan="5" style="width:64px;">SL. No.</th>' +
+          '<th rowspan="5" data-mxsort="minorCategory" style="min-width:155px;max-width:205px;"><span class="mfg-th-inner"><span class="mfg-th-label">Minor Category' + sortIndicator('minorCategory', _matrixSort) + '</span>' + thFilterBtnHtml('minorCategory', 'Minor Category', 'matrix') + '</span></th>' +
+          '<th rowspan="5" data-mxsort="parentCode" style="min-width:118px;width:124px;"><span class="mfg-th-inner"><span class="mfg-th-label">Parent Code' + sortIndicator('parentCode', _matrixSort) + '</span>' + thFilterBtnHtml('parentCode', 'Parent Code', 'matrix') + '</span></th>' +
+          '<th rowspan="5" data-mxsort="parentName" style="min-width:220px;max-width:290px;"><span class="mfg-th-inner"><span class="mfg-th-label">Parent Name' + sortIndicator('parentName', _matrixSort) + '</span>' + thFilterBtnHtml('parentName', 'Parent Name', 'matrix') + '</span></th>' +
+          '<th rowspan="5" data-mxsort="itemCode" style="min-width:124px;width:130px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Code' + sortIndicator('itemCode', _matrixSort) + '</span>' + thFilterBtnHtml('itemCode', 'Item Code', 'matrix') + '</span></th>' +
+          '<th rowspan="5" data-mxsort="itemName" style="min-width:255px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Name / Description' + sortIndicator('itemName', _matrixSort) + '</span>' + thFilterBtnHtml('itemName', 'Item Name', 'matrix') + '</span></th>' +
+          '<th rowspan="5" data-mxsort="uom" style="min-width:92px;width:96px;"><span class="mfg-th-inner"><span class="mfg-th-label">UOM' + sortIndicator('uom', _matrixSort) + '</span>' + thFilterBtnHtml('uom', 'UOM', 'matrix') + '</span></th>' +
+          '<th rowspan="5" data-mxsort="category" style="min-width:134px;width:140px;"><span class="mfg-th-inner"><span class="mfg-th-label">Import/Local' + sortIndicator('category', _matrixSort) + '</span>' + thFilterBtnHtml('category', 'Import/Local', 'matrix') + '</span></th>' +
+          r0Cols +
         '</tr>' +
+        '<tr class="mfg-mx-r1">' + r1Cols + '</tr>' +
         '<tr class="mfg-mx-r2">' + r2Cols + '</tr>' +
         '<tr class="mfg-mx-r3">' + r3Cols + '</tr>' +
         '<tr class="mfg-mx-r4">' + r4Cols + '</tr>' +
@@ -2296,6 +2426,8 @@
         return '<tr class="mfg-mx-row" data-mxidx="' + (start + i) + '">' +
           '<td style="font-weight:700;">' + (start + i + 1) + '</td>' +
           '<td class="mfg-mx-minor">' + esc(mx.minorCategory || 'GENERAL / OTHERS') + '</td>' +
+          '<td class="mfg-fg-code mfg-mx-parent-code">' + esc(mx.parentCode || '') + '</td>' +
+          '<td class="mfg-mx-parent-name">' + esc(mx.parentName || '') + '</td>' +
           '<td class="mfg-fg-code">' + esc(mx.itemCode) + mlineBadge + '</td>' +
           '<td class="mfg-mx-desc">' + esc(mx.itemName) + '</td>' +
           '<td style="font-weight:700;">' + esc(uomShow) + '</td>' +
@@ -2329,6 +2461,8 @@
       var uThead = '<thead><tr>' +
         '<th style="width:60px;">SL</th>' +
         '<th data-usort="minorCategory" style="min-width:150px;"><span class="mfg-th-inner"><span class="mfg-th-label">Minor Category' + sortIndicator('minorCategory', _uniqueSort) + '</span>' + thFilterBtnHtml('minorCategory', 'Minor Category', 'unique') + '</span></th>' +
+        '<th data-usort="parentCode" style="min-width:115px;"><span class="mfg-th-inner"><span class="mfg-th-label">Parent Code' + sortIndicator('parentCode', _uniqueSort) + '</span>' + thFilterBtnHtml('parentCode', 'Parent Code', 'unique') + '</span></th>' +
+        '<th data-usort="parentName" style="min-width:210px;"><span class="mfg-th-inner"><span class="mfg-th-label">Parent Name' + sortIndicator('parentName', _uniqueSort) + '</span>' + thFilterBtnHtml('parentName', 'Parent Name', 'unique') + '</span></th>' +
         '<th data-usort="itemCode" style="width:120px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Code' + sortIndicator('itemCode', _uniqueSort) + '</span>' + thFilterBtnHtml('itemCode', 'Item Code', 'unique') + '</span></th>' +
         '<th data-usort="itemDesc" style="min-width:255px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Description' + sortIndicator('itemDesc', _uniqueSort) + '</span>' + thFilterBtnHtml('itemDesc', 'Item Description', 'unique') + '</span></th>' +
         '<th data-usort="category" style="width:124px;"><span class="mfg-th-inner"><span class="mfg-th-label">Category' + sortIndicator('category', _uniqueSort) + '</span>' + thFilterBtnHtml('category', 'Category', 'unique') + '</span></th>' +
@@ -2341,6 +2475,8 @@
         return '<tr class="mfg-data-row" data-uidx="' + (start + i) + '">' +
           '<td>' + (start + i + 1) + '</td>' +
           '<td><span class="mfg-minor-tag">' + esc(u.minorCategory || 'GENERAL / OTHERS') + '</span></td>' +
+          '<td class="mfg-fg-code">' + esc(u.parentCode || '') + '</td>' +
+          '<td class="mfg-mx-parent-name">' + esc(u.parentName || '') + '</td>' +
           '<td class="mfg-fg-code">' + esc(u.itemCode) + '</td>' +
           '<td>' + esc(u.itemDesc) + '</td>' +
           '<td>' + catBadgeHtml(u.category) + '</td>' +
@@ -2375,10 +2511,12 @@
       var thead = '<thead><tr>' +
         '<th>SL</th>' +
         '<th data-sort="minorCategory" style="min-width:150px;"><span class="mfg-th-inner"><span class="mfg-th-label">Minor Category' + sortIndicator('minorCategory', _sort) + '</span>' + thFilterBtnHtml('minorCategory', 'Minor Category', 'comparison') + '</span></th>' +
-        '<th data-sort="fgCode" style="min-width:195px;"><span class="mfg-th-inner"><span class="mfg-th-label">FG Item Code &amp; Model' + sortIndicator('fgCode', _sort) + '</span>' + thFilterBtnHtml('fgCode', 'FG Code', 'comparison') + '</span></th>' +
-        '<th data-sort="fgVersion"><span class="mfg-th-inner"><span class="mfg-th-label">FG Version' + sortIndicator('fgVersion', _sort) + '</span>' + thFilterBtnHtml('fgVersion', 'FG Version', 'comparison') + '</span></th>' +
+        '<th data-sort="parentCode" style="min-width:110px;"><span class="mfg-th-inner"><span class="mfg-th-label">Parent Code' + sortIndicator('parentCode', _sort) + '</span>' + thFilterBtnHtml('parentCode', 'Parent Code', 'comparison') + '</span></th>' +
+        '<th data-sort="parentName" style="min-width:205px;"><span class="mfg-th-inner"><span class="mfg-th-label">Parent Name' + sortIndicator('parentName', _sort) + '</span>' + thFilterBtnHtml('parentName', 'Parent Name', 'comparison') + '</span></th>' +
         '<th data-sort="itemCode"><span class="mfg-th-inner"><span class="mfg-th-label">Item Code' + sortIndicator('itemCode', _sort) + '</span>' + thFilterBtnHtml('itemCode', 'Item Code', 'comparison') + '</span></th>' +
         '<th data-sort="itemDesc" style="min-width:245px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Description' + sortIndicator('itemDesc', _sort) + '</span>' + thFilterBtnHtml('itemDesc', 'Item Description', 'comparison') + '</span></th>' +
+        '<th data-sort="fgCode" style="min-width:195px;"><span class="mfg-th-inner"><span class="mfg-th-label">FG Item Code &amp; Model' + sortIndicator('fgCode', _sort) + '</span>' + thFilterBtnHtml('fgCode', 'FG Code', 'comparison') + '</span></th>' +
+        '<th data-sort="fgVersion"><span class="mfg-th-inner"><span class="mfg-th-label">FG Version' + sortIndicator('fgVersion', _sort) + '</span>' + thFilterBtnHtml('fgVersion', 'FG Version', 'comparison') + '</span></th>' +
         '<th data-sort="category"><span class="mfg-th-inner"><span class="mfg-th-label">Item Category' + sortIndicator('category', _sort) + '</span>' + thFilterBtnHtml('category', 'Item Category', 'comparison') + '</span></th>' +
         '<th data-sort="uom"><span class="mfg-th-inner"><span class="mfg-th-label">UOM' + sortIndicator('uom', _sort) + '</span>' + thFilterBtnHtml('uom', 'UOM', 'comparison') + '</span></th>' +
         '<th data-sort="prevQty" class="mfg-num"><span class="mfg-th-inner"><span class="mfg-th-label">Previous Qty' + sortIndicator('prevQty', _sort) + '</span>' + thFilterBtnHtml('prevQty', 'Previous Qty', 'comparison') + '</span></th>' +
@@ -2388,6 +2526,8 @@
       '</tr></thead>';
 
       var fgStats = new Map();
+      var valByFgDiff = new Map();
+      for (var vd = 0; vd < _validationReport.length; vd++) valByFgDiff.set(_validationReport[vd].fgCode, _validationReport[vd]);
       if (_groupByFg) {
         for (var k = 0; k < _filteredRows.length; k++) {
           var fr = _filteredRows[k];
@@ -2407,10 +2547,18 @@
         if (_groupByFg && r.fgCode !== lastFg) {
           lastFg = r.fgCode;
           var gs = fgStats.get(r.fgCode);
+          var vrGrp = valByFgDiff.get(r.fgCode);
+          var valBadgeGrp = vrGrp
+            ? (' &nbsp;•&nbsp; Extend RM Total Value: <strong>' + fmtValue(vrGrp.currTotalValue) + '</strong> ' +
+                (vrGrp.currValueMismatch
+                  ? ('<span class="mfg-badge mfg-st-removed">❌ EBS: ' + fmtValue(vrGrp.sourceRmCost) + '</span>')
+                  : (vrGrp.sourceRmCost != null ? '<span class="mfg-badge mfg-st-new">✅ EBS Match</span>' : '')))
+            : '';
           bodyParts.push(
-            '<tr class="mfg-group-row"><td colspan="12">' +
+            '<tr class="mfg-group-row"><td colspan="14">' +
               '📦 FG ' + esc(r.fgCode) + ' — ' + esc(gs.name) + ' <span style="font-weight:600;color:var(--mfg-text-dim);">(' + esc(gs.ver) + ')</span>' +
               ' &nbsp;•&nbsp; ' + gs.total + ' items' +
+              valBadgeGrp +
               ' &nbsp;<span class="mfg-badge mfg-st-new">+' + gs.added + ' Added</span>' +
               ' <span class="mfg-badge mfg-st-removed">-' + gs.removed + ' Removed</span>' +
               ' <span class="mfg-badge mfg-st-increased">' + gs.changed + ' Modified</span>' +
@@ -2428,10 +2576,12 @@
           '<tr class="mfg-data-row" data-ridx="' + (start + i) + '">' +
             '<td>' + (start + i + 1) + '</td>' +
             '<td><span class="mfg-minor-tag">' + esc(r.minorCategory || 'GENERAL / OTHERS') + '</span></td>' +
-            '<td style="min-width:190px;"><div class="mfg-fg-code">' + esc(r.fgCode) + '</div><div class="mfg-fg-meta">' + esc(r.fgName || '') + '</div></td>' +
-            '<td>' + esc(r.fgVersion) + '</td>' +
+            '<td class="mfg-fg-code">' + esc(r.parentCode || r.fgCode) + '</td>' +
+            '<td class="mfg-mx-parent-name">' + esc(r.parentName || r.fgName || '') + '</td>' +
             '<td class="mfg-fg-code">' + esc(r.itemCode) + (r.currLineCount > 1 ? ' <span title="Aggregated from ' + r.currLineCount + ' BOM lines" style="font-size:9.5px;color:#f59e0b;">×' + r.currLineCount + '</span>' : '') + '</td>' +
             '<td>' + esc(r.itemDesc) + '</td>' +
+            '<td style="min-width:190px;"><div class="mfg-fg-code">' + esc(r.fgCode) + '</div><div class="mfg-fg-meta">' + esc(r.fgName || '') + '</div></td>' +
+            '<td>' + esc(r.fgVersion) + '</td>' +
             '<td>' + catBadgeHtml(r.category) + '</td>' +
             '<td><strong>' + uomDisplay + '</strong></td>' +
             '<td class="mfg-num">' + fmtQty(r.prevQty) + '</td>' +
@@ -2588,6 +2738,7 @@
         '</div>' +
         '<div class="mfg-modal-body">' +
           '<div><strong>Used in:</strong> ' + mx.fgCount + ' / ' + _matrixCols.length + ' selected FG(s)' + (mx.hasDiffAcrossFgs ? ' &nbsp;<span class="mfg-badge mfg-st-increased">QTY DIFFERS ACROSS FGs</span>' : '') + (mx.hasUomMismatch ? ' &nbsp;<span class="mfg-badge mfg-st-uom">UOM MISMATCH</span>' : '') + (mx.maxCurrLineCount > 1 ? (' &nbsp;<span class="mfg-mline-badge">Multi-line RM (×' + mx.maxCurrLineCount + ')</span>') : '') + '</div>' +
+          '<div style="font-size:12px;"><strong>Parent Code:</strong> <span class="mfg-fg-code">' + esc(mx.parentCode || '—') + '</span> &nbsp;•&nbsp; <strong>Parent Name:</strong> ' + esc(mx.parentName || '—') + '</div>' +
           '<table class="mfg-sel-table"><thead><tr><th>FG Code &amp; Model Name</th><th>Version</th><th>UOM</th><th class="mfg-num">Prev Qty</th><th class="mfg-num">Curr Qty</th><th class="mfg-num">Diff</th><th>EBS Lines</th><th>Status</th></tr></thead><tbody>' + fgRowsHtml + '</tbody></table>' +
           rawSectionsHtml +
         '</div>' +
@@ -2631,7 +2782,7 @@
               '<span><strong>Unique Active RMs:</strong> ' + rep.uniqueActiveCount + '</span>' +
               '<span><strong>Multi-Line RMs:</strong> ' + rep.multiLineRmCount + ' (+' + rep.dupExtraLineCount + ' extra lines summed)</span>' +
               '<span><strong>Removed vs Prev:</strong> ' + rep.removedCount + '</span>' +
-              '<span><strong>Total Value:</strong> ' + rep.currTotalValue.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (rep.sourceRmCost != null ? (' (Source: ' + rep.sourceRmCost.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ')') : '') + '</span>' +
+              '<span><strong>Extend RM Total Value:</strong> ' + fmtValue(rep.currTotalValue) + (rep.sourceRmCost != null ? (' (EBS: ' + fmtValue(rep.sourceRmCost) + (rep.currValueMismatch ? ' ❌ MISMATCH' : ' ✅ MATCH') + ')') : '') + '</span>' +
             '</div>' +
             '<div class="mfg-row">' +
               '<input type="text" id="mfgRawSearch" class="mfg-input" placeholder="Filter RM code or name..." style="padding:5px 9px;font-size:11.5px;min-width:190px;">' +
@@ -2639,7 +2790,7 @@
             '</div>' +
           '</div>' +
           '<div style="max-height:54vh;overflow:auto;border:1px solid var(--mfg-border-soft);border-radius:8px;">' +
-            '<table class="mfg-sel-table"><thead><tr><th>SL</th><th>RM Code</th><th>Lines</th><th style="text-align:left;">Item Description</th><th>UOM</th><th class="mfg-num">Qty</th><th class="mfg-num">Price</th><th class="mfg-num">Value</th><th>Source / Locator</th></tr></thead><tbody id="mfgRawLinesTbody"></tbody></table>' +
+            '<table class="mfg-sel-table"><thead><tr><th>SL</th><th>Parent Code</th><th style="text-align:left;">Parent Name</th><th>RM Code</th><th>Lines</th><th style="text-align:left;">Item Description</th><th>UOM</th><th class="mfg-num">Qty</th><th class="mfg-num">Price</th><th class="mfg-num">Value</th><th>Source / Locator</th></tr></thead><tbody id="mfgRawLinesTbody"></tbody></table>' +
           '</div>' +
         '</div>' +
       '</div>';
@@ -2658,8 +2809,11 @@
       tbody.innerHTML = filtered.map(function (ln, idx) {
         var rc = String(ln.RmCode || '').trim();
         var cnt = countsByRm.get(rc) || 1;
+        var pInfo = resolveLineParent(ln, { ItemCode: rep.fgCode, ItemName: rep.fgName }, rep.fgCode, rep.fgName);
         return '<tr' + (cnt > 1 ? ' style="background:rgba(245,158,11,0.08);"' : '') + '>' +
           '<td>' + esc(ln.SL || (idx + 1)) + '</td>' +
+          '<td class="mfg-fg-code">' + esc(pInfo.code) + '</td>' +
+          '<td style="text-align:left;">' + esc(pInfo.name) + '</td>' +
           '<td class="mfg-fg-code">' + esc(rc) + '</td>' +
           '<td>' + (cnt > 1 ? ('<span class="mfg-mline-badge">×' + cnt + '</span>') : '1') + '</td>' +
           '<td style="text-align:left;">' + esc(ln.RmName || '') + '</td>' +
@@ -2707,13 +2861,15 @@
     return {
       'SL': idx + 1,
       'Minor Category': r.minorCategory || resolveMinorCategory(r.itemCode, r.itemDesc),
+      'Parent Code': r.parentCode || r.fgCode,
+      'Parent Name': r.parentName || r.fgName,
+      'Item Code': r.itemCode,
+      'Item Description': r.itemDesc,
       'FG Item Code': r.fgCode,
       'FG Name': r.fgName,
       'Org': r.fgOrg,
       'Previous Version': r.prevVersion,
       'Current Version': r.fgVersion,
-      'Item Code': r.itemCode,
-      'Item Description': r.itemDesc,
       'Item Category': r.category,
       'UOM': r.uomConflict ? (r.prevUom + ' -> ' + r.currUom) : r.uom,
       'Previous Qty': r.prevQty,
@@ -2755,20 +2911,22 @@
     };
 
     if (mode === 'matrix') {
-      // EXACT 4-tier merged-header Excel export matching the dashboard layout (with Minor Category, full Model Name & 0 for missing items)
-      var r1 = ['SL. No.', 'Minor Category', 'Item Code', 'Item Name / Description', 'UOM', 'Import/Local'];
-      var r2 = ['', '', '', '', '', ''];
-      var r3 = ['', '', '', '', '', ''];
-      var r4 = ['', '', '', '', '', ''];
+      // 5-tier merged-header Excel export matching the dashboard layout (Extend RM Total Value + Parent Code/Name)
+      var r0 = ['SL. No.', 'Minor Category', 'Parent Code', 'Parent Name', 'Item Code', 'Item Name / Description', 'UOM', 'Import/Local'];
+      var r1 = ['', '', '', '', '', '', '', ''];
+      var r2 = ['', '', '', '', '', '', '', ''];
+      var r3 = ['', '', '', '', '', '', '', ''];
+      var r4 = ['', '', '', '', '', '', '', ''];
       _matrixCols.forEach(function (c) {
+        r0.push('Extend RM Total Value: ' + fmtValue(c.currTotalValue) + (c.currValueMismatch ? ' (MISMATCH vs EBS ' + fmtValue(c.sourceRmCost) + ')' : (c.sourceRmCost != null ? ' (EBS Verified)' : '')));
         r1.push(c.fgCode);
         r2.push(c.fgName || c.fgCode);
         r3.push(c.version || 'Standard');
         r4.push('Qty');
       });
-      var aoa = [r1, r2, r3, r4];
+      var aoa = [r0, r1, r2, r3, r4];
       _filteredMatrixRows.forEach(function (mx, i) {
-        var rowArr = [i + 1, mx.minorCategory || 'GENERAL / OTHERS', mx.itemCode, mx.itemName, mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom, mx.category];
+        var rowArr = [i + 1, mx.minorCategory || 'GENERAL / OTHERS', mx.parentCode || '', mx.parentName || '', mx.itemCode, mx.itemName, mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom, mx.category];
         _matrixCols.forEach(function (c) {
           var cell = mx.cells[c.fgCode];
           if (!cell || (cell.currQty <= 1e-12 && !cell.uomConflict)) rowArr.push(0);
@@ -2781,14 +2939,16 @@
         var wbM = XLSX.utils.book_new();
         var wsM = XLSX.utils.aoa_to_sheet(aoa);
         wsM['!merges'] = [
-          { s: { r: 0, c: 0 }, e: { r: 3, c: 0 } },
-          { s: { r: 0, c: 1 }, e: { r: 3, c: 1 } },
-          { s: { r: 0, c: 2 }, e: { r: 3, c: 2 } },
-          { s: { r: 0, c: 3 }, e: { r: 3, c: 3 } },
-          { s: { r: 0, c: 4 }, e: { r: 3, c: 4 } },
-          { s: { r: 0, c: 5 }, e: { r: 3, c: 5 } }
+          { s: { r: 0, c: 0 }, e: { r: 4, c: 0 } },
+          { s: { r: 0, c: 1 }, e: { r: 4, c: 1 } },
+          { s: { r: 0, c: 2 }, e: { r: 4, c: 2 } },
+          { s: { r: 0, c: 3 }, e: { r: 4, c: 3 } },
+          { s: { r: 0, c: 4 }, e: { r: 4, c: 4 } },
+          { s: { r: 0, c: 5 }, e: { r: 4, c: 5 } },
+          { s: { r: 0, c: 6 }, e: { r: 4, c: 6 } },
+          { s: { r: 0, c: 7 }, e: { r: 4, c: 7 } }
         ];
-        wsM['!cols'] = [{ wch: 8 }, { wch: 24 }, { wch: 14 }, { wch: 44 }, { wch: 9 }, { wch: 14 }].concat(_matrixCols.map(function () { return { wch: 28 }; }));
+        wsM['!cols'] = [{ wch: 8 }, { wch: 24 }, { wch: 14 }, { wch: 36 }, { wch: 14 }, { wch: 44 }, { wch: 9 }, { wch: 14 }].concat(_matrixCols.map(function () { return { wch: 30 }; }));
         XLSX.utils.book_append_sheet(wbM, wsM, 'Multi_FG_Matrix');
         XLSX.writeFile(wbM, fname);
       } else {
@@ -2852,13 +3012,20 @@
           'Extra Summed Lines': rep.dupExtraLineCount,
           'Removed vs Prev': rep.removedCount,
           'Union Master Count': rep.unionMasterCount,
+          'Extend RM Total Value (Dashboard)': Number((rep.currTotalValue || 0).toFixed(4)),
+          'Extend RM Total Value (EBS Source)': rep.sourceRmCost == null ? 'N/A' : rep.sourceRmCost,
+          'Value Diff (BDT)': rep.currValueDiff == null ? 'N/A' : Number(rep.currValueDiff.toFixed(4)),
+          'Value Verified': rep.currValueMismatch ? 'MISMATCH' : (rep.sourceRmCost == null ? 'NO SOURCE COST' : 'OK (MATCHED)'),
           'Source Count Match': rep.hasDiscrepancy ? 'DISCREPANCY' : 'OK (100%)'
         });
         (rep.rawCurrLines || []).forEach(function (ln, idx) {
+          var pInfoExp = resolveLineParent(ln, { ItemCode: rep.fgCode, ItemName: rep.fgName }, rep.fgCode, rep.fgName);
           rawRows.push({
             'FG Code': rep.fgCode,
             'Version': rep.currVersion,
             'SL': ln.SL || (idx + 1),
+            'Parent Code': pInfoExp.code,
+            'Parent Name': pInfoExp.name,
             'RM Code': String(ln.RmCode || '').trim(),
             'Item Description': ln.RmName || '',
             'UOM': normUom(ln.UOM),
@@ -2954,6 +3121,10 @@
 
   function buildPrintTableHtml(dataset) {
     if (_viewMode === 'matrix') {
+      var r0 = _matrixCols.map(function (c) {
+        var icon = c.currValueMismatch ? 'MISMATCH' : (c.sourceRmCost != null ? 'EBS OK' : 'CALC');
+        return '<th class="fg-val">Extend RM: ' + esc(fmtValue(c.currTotalValue)) + ' (' + icon + ')</th>';
+      }).join('');
       var r1 = _matrixCols.map(function (c) { return '<th class="fg-col">' + esc(c.fgCode) + '</th>'; }).join('');
       var r2 = _matrixCols.map(function (c) { return '<th class="fg-name">' + esc(c.fgName || c.fgCode) + '</th>'; }).join('');
       var r3 = _matrixCols.map(function (c) { return '<th class="fg-ver">' + esc(c.version || 'Standard') + '</th>'; }).join('');
@@ -2969,6 +3140,8 @@
         return '<tr>' +
           '<td class="c-sl">' + (i + 1) + '</td>' +
           '<td class="c-minor">' + esc(mx.minorCategory || 'GENERAL / OTHERS') + '</td>' +
+          '<td class="c-code">' + esc(mx.parentCode || '') + '</td>' +
+          '<td class="c-desc">' + esc(mx.parentName || '') + '</td>' +
           '<td class="c-code">' + esc(mx.itemCode) + '</td>' +
           '<td class="c-desc">' + esc(mx.itemName) + '</td>' +
           '<td class="c-uom">' + esc(uomTxt) + '</td>' +
@@ -2977,7 +3150,8 @@
         '</tr>';
       }).join('');
       return '<table id="rptTable"><thead>' +
-        '<tr class="r1"><th rowspan="4" style="width:32px;">SL</th><th rowspan="4" style="width:105px;">Minor Category</th><th rowspan="4" style="width:64px;">Item Code</th><th rowspan="4" class="c-desc-h">Item Name / Description</th><th rowspan="4" style="width:44px;">UOM</th><th rowspan="4" style="width:78px;">Import/Local</th>' + r1 + '</tr>' +
+        '<tr class="r0"><th rowspan="5" style="width:28px;">SL</th><th rowspan="5" style="width:90px;">Minor Category</th><th rowspan="5" style="width:58px;">Parent Code</th><th rowspan="5" style="width:120px;">Parent Name</th><th rowspan="5" style="width:58px;">Item Code</th><th rowspan="5" class="c-desc-h">Item Name / Description</th><th rowspan="5" style="width:40px;">UOM</th><th rowspan="5" style="width:72px;">Import/Local</th>' + r0 + '</tr>' +
+        '<tr class="r1">' + r1 + '</tr>' +
         '<tr class="r2">' + r2 + '</tr>' +
         '<tr class="r3">' + r3 + '</tr>' +
         '<tr class="r4">' + r4 + '</tr>' +
@@ -2988,6 +3162,8 @@
         return '<tr>' +
           '<td class="c-sl">' + (i + 1) + '</td>' +
           '<td class="c-minor">' + esc(u.minorCategory || 'GENERAL / OTHERS') + '</td>' +
+          '<td class="c-code">' + esc(u.parentCode || '') + '</td>' +
+          '<td class="c-desc">' + esc(u.parentName || '') + '</td>' +
           '<td class="c-code">' + esc(u.itemCode) + '</td>' +
           '<td class="c-desc">' + esc(u.itemDesc) + '</td>' +
           '<td class="c-src">' + esc(u.category) + '</td>' +
@@ -2998,7 +3174,7 @@
         '</tr>';
       }).join('');
       return '<table id="rptTable"><thead><tr class="r1">' +
-        '<th style="width:32px;">SL</th><th style="width:100px;">Minor Category</th><th style="width:64px;">Item Code</th><th class="c-desc-h">Item Description</th><th style="width:78px;">Source</th><th style="width:42px;">UOM</th><th style="width:72px;">FG Usage</th><th>FG-wise Breakdown</th><th style="width:80px;">Consolidated Qty</th>' +
+        '<th style="width:28px;">SL</th><th style="width:90px;">Minor Category</th><th style="width:58px;">Parent Code</th><th style="width:110px;">Parent Name</th><th style="width:58px;">Item Code</th><th class="c-desc-h">Item Description</th><th style="width:72px;">Source</th><th style="width:40px;">UOM</th><th style="width:68px;">FG Usage</th><th>FG-wise Breakdown</th><th style="width:76px;">Consolidated Qty</th>' +
       '</tr></thead><tbody>' + uRows + '</tbody></table>';
     }
     var dRows = dataset.map(function (r, i) {
@@ -3006,10 +3182,12 @@
       return '<tr>' +
         '<td class="c-sl">' + (i + 1) + '</td>' +
         '<td class="c-minor">' + esc(r.minorCategory || 'GENERAL / OTHERS') + '</td>' +
-        '<td class="c-desc"><strong>' + esc(r.fgCode) + '</strong><br><span style="font-size:0.85em;color:#475569;">' + esc(r.fgName || '') + '</span></td>' +
-        '<td class="c-uom">' + esc(r.fgVersion) + '</td>' +
+        '<td class="c-code">' + esc(r.parentCode || r.fgCode) + '</td>' +
+        '<td class="c-desc">' + esc(r.parentName || r.fgName || '') + '</td>' +
         '<td class="c-code">' + esc(r.itemCode) + '</td>' +
         '<td class="c-desc">' + esc(r.itemDesc) + '</td>' +
+        '<td class="c-desc"><strong>' + esc(r.fgCode) + '</strong><br><span style="font-size:0.85em;color:#475569;">' + esc(r.fgName || '') + '</span></td>' +
+        '<td class="c-uom">' + esc(r.fgVersion) + '</td>' +
         '<td class="c-src">' + esc(r.category) + '</td>' +
         '<td class="c-uom">' + esc(r.uomConflict ? (r.prevUom + '/' + r.currUom) : r.uom) + '</td>' +
         '<td class="qty-val">' + esc(fmtQty(r.prevQty)) + '</td>' +
@@ -3019,7 +3197,7 @@
       '</tr>';
     }).join('');
     return '<table id="rptTable"><thead><tr class="r1">' +
-      '<th style="width:30px;">SL</th><th style="width:90px;">Minor Category</th><th>FG Code &amp; Model</th><th style="width:64px;">Version</th><th style="width:60px;">Item Code</th><th class="c-desc-h">Item Description</th><th style="width:72px;">Source</th><th style="width:40px;">UOM</th><th style="width:50px;">Prev Qty</th><th style="width:50px;">Curr Qty</th><th style="width:60px;">Diff</th><th style="width:64px;">Status</th>' +
+      '<th style="width:26px;">SL</th><th style="width:82px;">Minor Category</th><th style="width:52px;">Parent Code</th><th style="width:105px;">Parent Name</th><th style="width:52px;">Item Code</th><th class="c-desc-h">Item Description</th><th>FG Code &amp; Model</th><th style="width:58px;">Version</th><th style="width:66px;">Source</th><th style="width:36px;">UOM</th><th style="width:46px;">Prev Qty</th><th style="width:46px;">Curr Qty</th><th style="width:56px;">Diff</th><th style="width:60px;">Status</th>' +
     '</tr></thead><tbody>' + dRows + '</tbody></table>';
   }
 
