@@ -977,6 +977,186 @@ body.mfg-full-table-open {
   color: var(--mfg-text);
 }
 
+/* Fix SL. No. header never wrapping vertically into S/L/./N/o/. */
+.mfg-mx-sl-th {
+  white-space: nowrap !important;
+  min-width: 58px !important;
+}
+
+/* Column Hide/Remove button inside headers (Full Table Mode only) */
+.mfg-col-hide-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  margin-left: 3px;
+  padding: 0;
+  border-radius: 3px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  background: rgba(239, 68, 68, 0.72);
+  color: #ffffff;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 800;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0.78;
+}
+
+.mfg-col-hide-btn:hover {
+  opacity: 1;
+  background: #dc2626;
+}
+
+.mfg-hidden-cols-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.4);
+  font-size: 11px;
+}
+
+.mfg-hidden-col-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--mfg-card);
+  border: 1px solid var(--mfg-border);
+  color: var(--mfg-text);
+  font-weight: 700;
+}
+
+.mfg-hidden-col-chip button {
+  border: none;
+  background: transparent;
+  color: #2563eb;
+  font-weight: 800;
+  cursor: pointer;
+  padding: 0 2px;
+  font-size: 12px;
+}
+
+[data-theme="dark"] .mfg-hidden-col-chip button {
+  color: #60a5fa;
+}
+
+/* A4 Printable Sheet Preview inside Show Full Table Mode (Default) */
+.mfg-table-panel.is-fit-a4 .mfg-table-wrap {
+  background: #475569 !important;
+  overflow: auto !important;
+  padding: 14px !important;
+  display: flex !important;
+  justify-content: center !important;
+  align-items: flex-start !important;
+}
+
+.mfg-a4-sheet {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: 0 12px 32px rgba(2, 6, 23, 0.45);
+  border-radius: 4px;
+  padding: 8mm;
+  box-sizing: border-box;
+  flex: 0 0 auto;
+}
+
+.mfg-a4-sheet.is-landscape {
+  width: 297mm;
+  max-width: 100%;
+}
+
+.mfg-a4-sheet.is-portrait {
+  width: 210mm;
+  max-width: 100%;
+}
+
+.mfg-a4-sheet .mfg-matrix-table,
+.mfg-a4-sheet .mfg-table {
+  width: 100% !important;
+  min-width: 0 !important;
+  table-layout: fixed !important;
+  font-size: 9.5px !important;
+  background: #ffffff !important;
+  color: #0f172a !important;
+}
+
+.mfg-a4-sheet .mfg-matrix-table thead,
+.mfg-a4-sheet .mfg-table thead {
+  position: sticky !important;
+  top: 0 !important;
+  z-index: 25 !important;
+  display: table-header-group !important;
+}
+
+.mfg-a4-sheet .mfg-matrix-table th,
+.mfg-a4-sheet .mfg-matrix-table td,
+.mfg-a4-sheet .mfg-table th,
+.mfg-a4-sheet .mfg-table td {
+  padding: 3px 4px !important;
+  min-width: 0 !important;
+  max-width: none !important;
+  word-break: break-word !important;
+  overflow-wrap: break-word !important;
+  line-height: 1.25 !important;
+}
+
+.mfg-a4-sheet .mfg-matrix-table tbody td {
+  background: #ffffff !important;
+  color: #0f172a !important;
+}
+
+.mfg-a4-sheet .mfg-matrix-table tbody tr:nth-child(even) td {
+  background: #f8fafc !important;
+}
+
+.mfg-a4-sheet .mfg-matrix-table thead tr.mfg-mx-r0 th.mfg-mx-val-th {
+  font-size: 8.5px !important;
+}
+
+.mfg-a4-sheet .mfg-mx-val-num {
+  font-size: 10px !important;
+  white-space: normal !important;
+}
+
+.mfg-a4-sheet .mfg-mx-st-tag {
+  font-size: 7.5px !important;
+  padding: 0 3px !important;
+}
+
+.mfg-col-mgr-pop {
+  width: 280px;
+}
+
+/* Native @media print support for A4 width fit + multi-page repeat thead */
+@media print {
+  .mfg-a4-sheet {
+    box-shadow: none !important;
+    padding: 0 !important;
+    width: 100% !important;
+  }
+  .mfg-a4-sheet thead {
+    display: table-header-group !important;
+  }
+  .mfg-a4-sheet tr {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
+  }
+  .mfg-col-hide-btn,
+  .mfg-hidden-cols-bar,
+  .mfg-ft-topbar,
+  .mfg-col-resizer {
+    display: none !important;
+  }
+}
+
 /* Fit 1 Page & Fit Width Scaling Stage (Zero Scrollbars!) */
 .mfg-table-panel.is-fit-page .mfg-table-wrap {
   display: flex !important;
