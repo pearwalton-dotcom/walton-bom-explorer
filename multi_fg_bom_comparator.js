@@ -71,10 +71,16 @@
   var _pageSize = 0; // 0 = Show All Items (100% BOM coverage, nothing hidden by pagination)
   var _isFullTableMode = false;
   var _prevPageSizeBeforeFull = 0;
-  var _fullTableFitMode = 'page'; // 'page' | 'width' | 'scroll'
+  var _fullTableFitMode = 'a4'; // 'a4' | 'page' | 'width' | 'scroll'
+  var _a4Orientation = 'landscape'; // 'landscape' | 'portrait'
   var _fullTableManualZoom = null; // null = auto-fit, else numeric scale 0.05..1.5
   var _lastFitScale = 1;
   var _justResized = false;
+  var _hiddenFullCols = {
+    matrix: new Set(),
+    comparison: new Set(),
+    unique: new Set()
+  };
   var _colWidths = (function () {
     try {
       var raw = localStorage.getItem('walton_mfg_col_widths_v1');
@@ -1460,22 +1466,27 @@
               '<span class="mfg-ft-pill mfg-ft-err" id="mfgFtErrBadge" style="display:none;">❌ Discrepancy</span>' +
             '</div>' +
             '<div class="mfg-ft-right">' +
-              '<div class="mfg-ft-seg" role="group" aria-label="Full Table Fit Mode">' +
-                '<button type="button" class="mfg-ft-seg-btn is-active" data-ft-mode="page" id="mfgFtModePage" title="Fit entire table on 1 screen (zero horizontal &amp; vertical scroll)">⊡ Fit 1 Page</button>' +
+              '<div class="mfg-ft-seg" role="group" aria-label="Full Table Layout Mode">' +
+                '<button type="button" class="mfg-ft-seg-btn is-active" data-ft-mode="a4" id="mfgFtModeA4" title="A4 multi-page layout (1 page wide, auto page breaks, frozen header)">📄 A4 Layout</button>' +
+                '<button type="button" class="mfg-ft-seg-btn" data-ft-mode="page" id="mfgFtModePage" title="Fit entire table on 1 screen (zero horizontal &amp; vertical scroll)">⊡ Fit 1 Page</button>' +
                 '<button type="button" class="mfg-ft-seg-btn" data-ft-mode="width" id="mfgFtModeWidth" title="Fit all columns horizontally (vertical scroll only)">↔ Fit Width</button>' +
                 '<button type="button" class="mfg-ft-seg-btn" data-ft-mode="scroll" id="mfgFtModeScroll" title="100% readable scroll view with frozen header &amp; column drag">📜 100% Scroll</button>' +
               '</div>' +
+              '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnA4Orient" title="Toggle A4 Landscape / Portrait">▭ Landscape</button>' +
+              '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnManageCols" title="Hide or restore columns before printing/exporting">🗂 Columns</button>' +
               '<div class="mfg-ft-zoom-grp">' +
                 '<button type="button" class="mfg-btn mfg-btn-sm mfg-ft-zoom-btn" id="mfgBtnZoomOut" title="Zoom out">−</button>' +
-                '<span class="mfg-ft-zoom-lbl" id="mfgFtZoomBadge">100%</span>' +
+                '<span class="mfg-ft-zoom-lbl" id="mfgFtZoomBadge">A4</span>' +
                 '<button type="button" class="mfg-btn mfg-btn-sm mfg-ft-zoom-btn" id="mfgBtnZoomIn" title="Zoom in">+</button>' +
               '</div>' +
               '<input type="text" class="mfg-input mfg-ft-search" id="mfgFullTableSearch" placeholder="Quick search code, parent, description...">' +
-              '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnResetWidths" title="Reset all dragged column widths to default">↺ Reset Widths</button>' +
+              '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnResetWidths" title="Reset all dragged column widths to default">↺ Widths</button>' +
+              '<button type="button" class="mfg-btn mfg-btn-print mfg-btn-sm" id="mfgBtnFullPrint" title="Open A4 Print Preview with selected columns &amp; repeated headers">🖨 Print A4</button>' +
               '<button type="button" class="mfg-btn mfg-btn-success mfg-btn-sm" id="mfgBtnFullExport">⬇ Excel</button>' +
-              '<button type="button" class="mfg-btn mfg-btn-sm mfg-btn-exit-full" id="mfgBtnFullExit" title="Back to Dashboard (Esc)">✕ Exit Full Table</button>' +
+              '<button type="button" class="mfg-btn mfg-btn-sm mfg-btn-exit-full" id="mfgBtnFullExit" title="Back to Dashboard (Esc)">✕ Exit</button>' +
             '</div>' +
           '</div>' +
+          '<div class="mfg-hidden-cols-bar" id="mfgHiddenColsBar" style="display:none;"></div>' +
           '<div class="mfg-toolbar">' +
             '<div class="mfg-view-tabs">' +
               '<button type="button" class="mfg-view-tab active" data-mfg-view="matrix" id="mfgTabMatrix">📋 Matrix Compare (FG × Qty)</button>' +
@@ -1638,10 +1649,30 @@
     if (ftResetWBtn) {
       ftResetWBtn.onclick = function () { resetColWidths(_viewMode); };
     }
-    ['mfgFtModePage', 'mfgFtModeWidth', 'mfgFtModeScroll'].forEach(function (btnId) {
+    var ftPrintBtn = document.getElementById('mfgBtnFullPrint');
+    if (ftPrintBtn) {
+      ftPrintBtn.onclick = function () { printCurrentTable({ respectHidden: true, a4Orientation: _a4Orientation }); };
+    }
+    var ftOrientBtn = document.getElementById('mfgBtnA4Orient');
+    if (ftOrientBtn) {
+      ftOrientBtn.onclick = function () {
+        _a4Orientation = _a4Orientation === 'landscape' ? 'portrait' : 'landscape';
+        ftOrientBtn.textContent = _a4Orientation === 'landscape' ? '▭ Landscape' : '▯ Portrait';
+        if (_fullTableFitMode !== 'a4') setFullTableFitMode('a4');
+        else applyFullTableFitScale();
+      };
+    }
+    var ftColsBtn = document.getElementById('mfgBtnManageCols');
+    if (ftColsBtn) {
+      ftColsBtn.onclick = function (e) {
+        e.stopPropagation();
+        openColManagerPopover(ftColsBtn);
+      };
+    }
+    ['mfgFtModeA4', 'mfgFtModePage', 'mfgFtModeWidth', 'mfgFtModeScroll'].forEach(function (btnId) {
       var b = document.getElementById(btnId);
       if (b) {
-        b.onclick = function () { setFullTableFitMode(b.dataset.ftMode || 'page'); };
+        b.onclick = function () { setFullTableFitMode(b.dataset.ftMode || 'a4'); };
       }
     });
     var zOutBtn = document.getElementById('mfgBtnZoomOut');
@@ -2517,20 +2548,218 @@
     _ftResizeTimer = setTimeout(applyFullTableFitScale, 80);
   }
 
+  function getViewColumnDefs(viewMode) {
+    if (viewMode === 'matrix') {
+      var defs = [
+        { key: 'sl', label: 'SL. No.' },
+        { key: 'minorCategory', label: 'Minor Category' },
+        { key: 'parentCode', label: 'Parent Code' },
+        { key: 'parentName', label: 'Parent Name' },
+        { key: 'itemCode', label: 'Item Code' },
+        { key: 'itemName', label: 'Item Name / Description' },
+        { key: 'uom', label: 'UOM' },
+        { key: 'category', label: 'Import/Local' }
+      ];
+      _matrixCols.forEach(function (c) {
+        defs.push({ key: 'FG:' + c.fgCode, label: 'FG ' + c.fgCode + ' (' + (c.version || 'Std') + ')', fgCode: c.fgCode });
+      });
+      return defs;
+    }
+    if (viewMode === 'unique') {
+      return [
+        { key: 'sl', label: 'SL' },
+        { key: 'minorCategory', label: 'Minor Category' },
+        { key: 'parentCode', label: 'Parent Code' },
+        { key: 'parentName', label: 'Parent Name' },
+        { key: 'itemCode', label: 'Item Code' },
+        { key: 'itemDesc', label: 'Item Description' },
+        { key: 'category', label: 'Category' },
+        { key: 'uom', label: 'UOM' },
+        { key: 'fgCount', label: 'Total FG Usage' },
+        { key: 'breakdown', label: 'FG-wise Breakdown' },
+        { key: 'totalCurrQty', label: 'Consolidated Qty' }
+      ];
+    }
+    return [
+      { key: 'sl', label: 'SL' },
+      { key: 'minorCategory', label: 'Minor Category' },
+      { key: 'parentCode', label: 'Parent Code' },
+      { key: 'parentName', label: 'Parent Name' },
+      { key: 'itemCode', label: 'Item Code' },
+      { key: 'itemDesc', label: 'Item Description' },
+      { key: 'fgCode', label: 'FG Code & Model' },
+      { key: 'fgVersion', label: 'Version' },
+      { key: 'category', label: 'Item Category' },
+      { key: 'uom', label: 'UOM' },
+      { key: 'prevQty', label: 'Prev Qty' },
+      { key: 'currQty', label: 'Curr Qty' },
+      { key: 'qtyDiff', label: 'Qty Diff' },
+      { key: 'status', label: 'Status' }
+    ];
+  }
+
+  function isColHiddenInView(colKey, viewMode, forceRespect) {
+    if (!forceRespect && !_isFullTableMode) return false;
+    var s = _hiddenFullCols[viewMode];
+    return Boolean(s && s.has(colKey));
+  }
+
+  function hideColInFullView(colKey, viewMode) {
+    if (!_hiddenFullCols[viewMode]) _hiddenFullCols[viewMode] = new Set();
+    var defs = getViewColumnDefs(viewMode);
+    if (_hiddenFullCols[viewMode].size >= defs.length - 1) {
+      alert('At least 1 column must remain visible.');
+      return;
+    }
+    _hiddenFullCols[viewMode].add(colKey);
+    renderResultsTable();
+  }
+
+  function restoreColInFullView(colKey, viewMode) {
+    if (_hiddenFullCols[viewMode]) _hiddenFullCols[viewMode].delete(colKey);
+    renderResultsTable();
+  }
+
+  function restoreAllColsInFullView(viewMode) {
+    if (_hiddenFullCols[viewMode]) _hiddenFullCols[viewMode].clear();
+    renderResultsTable();
+  }
+
+  function thHideBtnHtml(colKey, label) {
+    if (!_isFullTableMode) return '';
+    return '<button type="button" class="mfg-col-hide-btn" data-hide-col="' + esc(colKey) + '" title="Remove ' + esc(label) + ' from Full Table / Print view (can restore anytime)">×</button>';
+  }
+
+  function closeColManagerPopover() {
+    var existing = document.getElementById('mfgColManagerPopover');
+    if (existing) existing.remove();
+    document.removeEventListener('mousedown', _onDocMouseDownColMgr, true);
+  }
+
+  function _onDocMouseDownColMgr(e) {
+    var pop = document.getElementById('mfgColManagerPopover');
+    if (!pop) return;
+    if (pop.contains(e.target)) return;
+    if (e.target && e.target.closest && e.target.closest('#mfgBtnManageCols')) return;
+    closeColManagerPopover();
+  }
+
+  function openColManagerPopover(anchorEl) {
+    if (document.getElementById('mfgColManagerPopover')) {
+      closeColManagerPopover();
+      return;
+    }
+    var defs = getViewColumnDefs(_viewMode);
+    var hiddenSet = _hiddenFullCols[_viewMode] || new Set();
+    var pop = document.createElement('div');
+    pop.id = 'mfgColManagerPopover';
+    pop.className = 'mfg-cf-popover mfg-col-mgr-pop';
+    pop.innerHTML =
+      '<div class="mfg-cf-head">' +
+        '<span class="mfg-cf-head-title">Show / Remove Columns (Print View)</span>' +
+        '<button type="button" class="mfg-cf-close" id="mfgCmClose" title="Close">✕</button>' +
+      '</div>' +
+      '<div class="mfg-cf-body">' +
+        '<div style="font-size:10.5px;color:var(--mfg-text-dim);margin-bottom:6px;">Removing a column affects <strong>only</strong> Full Table / Print / Export view — original Dashboard data stays untouched.</div>' +
+        '<div class="mfg-cf-list" style="max-height:300px;">' +
+          defs.map(function (d) {
+            var checked = !hiddenSet.has(d.key);
+            return '<label class="mfg-cf-opt">' +
+              '<span class="mfg-cf-opt-left"><input type="checkbox" data-cm-key="' + esc(d.key) + '"' + (checked ? ' checked' : '') + '><span class="mfg-cf-opt-text">' + esc(d.label) + '</span></span>' +
+              '<span class="mfg-cf-opt-cnt">' + (checked ? 'Shown' : 'Hidden') + '</span>' +
+            '</label>';
+          }).join('') +
+        '</div>' +
+      '</div>' +
+      '<div class="mfg-cf-foot">' +
+        '<button type="button" class="mfg-cf-foot-btn" id="mfgCmRestoreAll">↺ Restore All</button>' +
+        '<button type="button" class="mfg-cf-foot-btn primary" id="mfgCmDone">Done</button>' +
+      '</div>';
+
+    document.body.appendChild(pop);
+    var rect = anchorEl.getBoundingClientRect();
+    var left = Math.min(Math.max(10, rect.left), window.innerWidth - 295);
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(rect.bottom + 6) + 'px';
+
+    pop.querySelectorAll('input[data-cm-key]').forEach(function (chk) {
+      chk.onchange = function () {
+        var k = chk.dataset.cmKey;
+        if (chk.checked) {
+          restoreColInFullView(k, _viewMode);
+        } else {
+          if (hiddenSet.size >= defs.length - 1) {
+            chk.checked = true;
+            alert('At least 1 column must remain visible.');
+            return;
+          }
+          hideColInFullView(k, _viewMode);
+        }
+        var lbl = chk.closest('label');
+        var st = lbl ? lbl.querySelector('.mfg-cf-opt-cnt') : null;
+        if (st) st.textContent = chk.checked ? 'Shown' : 'Hidden';
+      };
+    });
+    document.getElementById('mfgCmRestoreAll').onclick = function () {
+      restoreAllColsInFullView(_viewMode);
+      closeColManagerPopover();
+    };
+    document.getElementById('mfgCmDone').onclick = closeColManagerPopover;
+    document.getElementById('mfgCmClose').onclick = closeColManagerPopover;
+    setTimeout(function () {
+      document.addEventListener('mousedown', _onDocMouseDownColMgr, true);
+    }, 0);
+  }
+
+  function renderHiddenColsBar() {
+    var bar = document.getElementById('mfgHiddenColsBar');
+    var btn = document.getElementById('mfgBtnManageCols');
+    var defs = getViewColumnDefs(_viewMode);
+    var hiddenSet = _hiddenFullCols[_viewMode] || new Set();
+    if (btn) {
+      var visCount = defs.length - hiddenSet.size;
+      btn.textContent = '🗂 Columns (' + visCount + '/' + defs.length + ')';
+    }
+    if (!bar) return;
+    if (!_isFullTableMode || hiddenSet.size === 0) {
+      bar.style.display = 'none';
+      bar.innerHTML = '';
+      return;
+    }
+    var chips = defs.filter(function (d) { return hiddenSet.has(d.key); }).map(function (d) {
+      return '<span class="mfg-hidden-col-chip">' + esc(d.label) + ' <button type="button" data-restore-col="' + esc(d.key) + '" title="Restore column">↺</button></span>';
+    }).join('');
+    bar.style.display = 'flex';
+    bar.innerHTML =
+      '<span class="mfg-cf-bar-label">Hidden from Print/Full View (' + hiddenSet.size + '):</span>' +
+      chips +
+      '<button type="button" class="mfg-cf-clear-all" id="mfgBtnRestoreAllCols">↺ Restore All Columns</button>';
+    bar.querySelectorAll('button[data-restore-col]').forEach(function (b) {
+      b.onclick = function () { restoreColInFullView(b.dataset.restoreCol, _viewMode); };
+    });
+    var ra = document.getElementById('mfgBtnRestoreAllCols');
+    if (ra) ra.onclick = function () { restoreAllColsInFullView(_viewMode); };
+  }
+
   function setFullTableFitMode(mode) {
-    _fullTableFitMode = (mode === 'width' || mode === 'scroll') ? mode : 'page';
+    _fullTableFitMode = (mode === 'page' || mode === 'width' || mode === 'scroll') ? mode : 'a4';
     _fullTableManualZoom = null;
-    ['mfgFtModePage', 'mfgFtModeWidth', 'mfgFtModeScroll'].forEach(function (id) {
+    ['mfgFtModeA4', 'mfgFtModePage', 'mfgFtModeWidth', 'mfgFtModeScroll'].forEach(function (id) {
       var b = document.getElementById(id);
       if (b) b.classList.toggle('is-active', b.dataset.ftMode === _fullTableFitMode);
     });
+    var orientBtn = document.getElementById('mfgBtnA4Orient');
+    if (orientBtn) orientBtn.style.display = _fullTableFitMode === 'a4' ? 'inline-flex' : 'none';
     applyFullTableFitScale();
   }
 
   /**
-   * Scales the rendered table cleanly inside #mfgTableWrap so the ENTIRE table fits
-   * on 1 screen with ZERO horizontal & vertical scrolling in 'page' mode (default),
-   * fits horizontally in 'width' mode, or returns to 100% scrollable view in 'scroll' mode.
+   * Applies layout scaling inside Full Table View:
+   * - 'a4': A4 sheet width (297mm landscape / 210mm portrait), 100% column width fit,
+   *         multi-page vertical flow, frozen sticky header on screen, repeated thead on print!
+   * - 'page': Fits entire table on 1 screen (zero horizontal & vertical scrollbars).
+   * - 'width': Fits all columns horizontally (vertical scroll only).
+   * - 'scroll': 100% readable scroll view with frozen header & column drag.
    */
   function applyFullTableFitScale() {
     var panel = document.getElementById('mfgTablePanel');
@@ -2542,14 +2771,21 @@
     if (!tbl) return;
 
     // Reset any prior wrapper/scale first
-    panel.classList.remove('is-fit-page', 'is-fit-width', 'is-fit-scroll');
+    panel.classList.remove('is-fit-a4', 'is-a4-portrait', 'is-fit-page', 'is-fit-width', 'is-fit-scroll');
     var oldStage = document.getElementById('mfgFitStage');
     if (oldStage && oldStage.parentNode === wrap) {
       wrap.insertBefore(tbl, oldStage);
       oldStage.remove();
     }
+    var oldA4 = document.getElementById('mfgA4Sheet');
+    if (oldA4 && oldA4.parentNode === wrap) {
+      wrap.insertBefore(tbl, oldA4);
+      oldA4.remove();
+    }
     tbl.style.transform = '';
     wrap.style.overflow = '';
+    wrap.style.overflowX = '';
+    wrap.style.overflowY = '';
 
     if (!_isFullTableMode || (_fullTableFitMode === 'scroll' && _fullTableManualZoom === null)) {
       if (_isFullTableMode) panel.classList.add('is-fit-scroll');
@@ -2558,10 +2794,28 @@
       return;
     }
 
+    if (_fullTableFitMode === 'a4' && _fullTableManualZoom === null) {
+      panel.classList.add('is-fit-a4');
+      if (_a4Orientation === 'portrait') panel.classList.add('is-a4-portrait');
+      var sheet = document.createElement('div');
+      sheet.id = 'mfgA4Sheet';
+      sheet.className = 'mfg-a4-sheet ' + (_a4Orientation === 'portrait' ? 'is-portrait' : 'is-landscape');
+      wrap.insertBefore(sheet, tbl);
+      sheet.appendChild(tbl);
+      // Clear any fixed pixel table width so remaining columns always auto-fit 100% of A4 width
+      tbl.style.width = '100%';
+      tbl.style.tableLayout = 'fixed';
+      _lastFitScale = 1;
+      if (zBadge) {
+        zBadge.textContent = _a4Orientation === 'portrait' ? 'A4 P' : 'A4 L';
+      }
+      return;
+    }
+
     if (_fullTableFitMode === 'page') panel.classList.add('is-fit-page');
     else if (_fullTableFitMode === 'width') panel.classList.add('is-fit-width');
 
-    // Wrap table inside stage + scaler so post-scale box matches visual bounds (zero scrollbars!)
+    // Wrap table inside stage + scaler so post-scale box matches visual bounds
     var stage = document.createElement('div');
     stage.id = 'mfgFitStage';
     stage.className = 'mfg-fit-stage';
@@ -2613,24 +2867,30 @@
       _prevPageSizeBeforeFull = _pageSize;
       _pageSize = 0; // Show 100% of filtered/selected records in Full Table View
       _page = 1;
-      _fullTableFitMode = 'page'; // Default: entire table on 1 screen, zero left-right/top-bottom scroll!
+      _fullTableFitMode = 'a4'; // Default: A4 printable layout (1 page wide, multi-page height, frozen header!)
       _fullTableManualZoom = null;
     } else if (!next && _isFullTableMode) {
       _pageSize = _prevPageSizeBeforeFull;
       _page = 1;
       _fullTableManualZoom = null;
+      closeColManagerPopover();
     }
     _isFullTableMode = next;
     if (panel) {
       panel.classList.toggle('is-full-table', _isFullTableMode);
-      if (!_isFullTableMode) panel.classList.remove('is-fit-page', 'is-fit-width', 'is-fit-scroll');
+      if (!_isFullTableMode) panel.classList.remove('is-fit-a4', 'is-a4-portrait', 'is-fit-page', 'is-fit-width', 'is-fit-scroll');
     }
     if (document.body && document.body.classList) {
       document.body.classList.toggle('mfg-full-table-open', _isFullTableMode);
     }
     if (exitTopBtn) exitTopBtn.style.display = _isFullTableMode ? 'inline-flex' : 'none';
     if (ftTopBar) ftTopBar.style.display = _isFullTableMode ? 'flex' : 'none';
-    ['mfgFtModePage', 'mfgFtModeWidth', 'mfgFtModeScroll'].forEach(function (id) {
+    var orientBtn = document.getElementById('mfgBtnA4Orient');
+    if (orientBtn) {
+      orientBtn.style.display = _fullTableFitMode === 'a4' ? 'inline-flex' : 'none';
+      orientBtn.textContent = _a4Orientation === 'landscape' ? '▭ Landscape' : '▯ Portrait';
+    }
+    ['mfgFtModeA4', 'mfgFtModePage', 'mfgFtModeWidth', 'mfgFtModeScroll'].forEach(function (id) {
       var b = document.getElementById(id);
       if (b) b.classList.toggle('is-active', b.dataset.ftMode === _fullTableFitMode);
     });
@@ -2666,6 +2926,7 @@
     var total = dataset.length;
     var isFiltered = total !== masterTotal;
     updateFullTableTopBar(total, masterTotal);
+    renderHiddenColsBar();
 
     if (covStrip) {
       var totalRawLines = 0;
@@ -2743,13 +3004,14 @@
     }
 
     if (_viewMode === 'matrix') {
-      // 5-tier Matrix Table Format:
-      // Row 0: (merged left cols) | Extend RM Total Value (Verified vs EBS RMCost)
-      // Row 1: SL. No. | Minor Category | Parent Code | Parent Name | Item Code | Item Name / Description | UOM | Import/Local | FG Code ...
-      // Row 2:                                                                                                                | Model Name ...
-      // Row 3:                                                                                                                | Version ...
-      // Row 4:                                                                                                                | Qty ...
-      var r0Cols = _matrixCols.map(function (c) {
+      // 5-tier Matrix Table Format (respects user-hidden columns in Full Table View without modifying Dashboard data!)
+      var showMxCol = function (k) { return !isColHiddenInView(k, 'matrix', false); };
+      var visFgCols = _matrixCols.filter(function (c) { return showMxCol('FG:' + c.fgCode); });
+      var showPCode = showMxCol('parentCode');
+      var showPName = showMxCol('parentName');
+      var showAnyParent = showPCode || showPName;
+
+      var r0Cols = visFgCols.map(function (c) {
         var icon = c.currValueMismatch ? '❌ MISMATCH' : (c.sourceRmCost != null ? '✅ EBS Match' : 'ℹ️ Calc');
         var tip = 'Dashboard Extend RM Total Value: ' + fmtValue(c.currTotalValue) +
           (c.sourceRmCost != null ? (' | EBS Extend RM Total Value: ' + fmtValue(c.sourceRmCost) + ' | Diff: ' + fmtValue(c.currValueDiff)) : ' | EBS Source RMCost: N/A') +
@@ -2760,32 +3022,32 @@
           (c.currValueMismatch && c.sourceRmCost != null ? ('<div class="mfg-mx-val-ebs">EBS: ' + fmtValue(c.sourceRmCost) + ' (Δ ' + fmtValue(c.currValueDiff) + ')</div>') : '') +
         '</th>';
       }).join('');
-      var r1Cols = _matrixCols.map(function (c) {
+      var r1Cols = visFgCols.map(function (c) {
         var fKey = 'FG:' + c.fgCode;
-        return '<th class="mfg-mx-fg-col" data-mxsort="' + esc(fKey) + '" title="' + esc(c.fgName) + '"><span class="mfg-th-inner"><span class="mfg-th-label">' + esc(c.fgCode) + sortIndicator(fKey, _matrixSort) + '</span>' + thFilterBtnHtml(fKey, 'FG ' + c.fgCode, 'matrix') + '</span></th>';
+        return '<th class="mfg-mx-fg-col" data-mxsort="' + esc(fKey) + '" title="' + esc(c.fgName) + '"><span class="mfg-th-inner"><span class="mfg-th-label">' + esc(c.fgCode) + sortIndicator(fKey, _matrixSort) + '</span>' + thFilterBtnHtml(fKey, 'FG ' + c.fgCode, 'matrix') + thHideBtnHtml(fKey, 'FG ' + c.fgCode) + '</span></th>';
       }).join('');
-      var r2Cols = _matrixCols.map(function (c) {
+      var r2Cols = visFgCols.map(function (c) {
         return '<th title="' + esc(c.fgName) + '">' + esc(c.fgName || c.fgCode) + '</th>';
       }).join('');
-      var r3Cols = _matrixCols.map(function (c) {
+      var r3Cols = visFgCols.map(function (c) {
         return '<th title="' + esc(c.fgName) + '">' + esc(c.version || 'Standard') + '</th>';
       }).join('');
-      var r4Cols = _matrixCols.map(function () {
+      var r4Cols = visFgCols.map(function () {
         return '<th>Qty</th>';
       }).join('');
 
+      var mxFixedHdrParts = [];
+      if (showMxCol('sl')) mxFixedHdrParts.push('<th rowspan="5" class="mfg-mx-sl-th" style="min-width:58px;width:64px;"><span class="mfg-th-inner"><span class="mfg-th-label">SL. No.</span>' + thHideBtnHtml('sl', 'SL. No.') + '</span></th>');
+      if (showMxCol('minorCategory')) mxFixedHdrParts.push('<th rowspan="5" data-mxsort="minorCategory" style="min-width:140px;max-width:205px;"><span class="mfg-th-inner"><span class="mfg-th-label">Minor Category' + sortIndicator('minorCategory', _matrixSort) + '</span>' + thFilterBtnHtml('minorCategory', 'Minor Category', 'matrix') + thHideBtnHtml('minorCategory', 'Minor Category') + '</span></th>');
+      if (showPCode) mxFixedHdrParts.push('<th rowspan="5" data-mxsort="parentCode" style="min-width:105px;width:118px;"><span class="mfg-th-inner"><span class="mfg-th-label">Parent Code' + sortIndicator('parentCode', _matrixSort) + '</span>' + thFilterBtnHtml('parentCode', 'Parent Code', 'matrix') + thHideBtnHtml('parentCode', 'Parent Code') + '</span></th>');
+      if (showPName) mxFixedHdrParts.push('<th rowspan="5" data-mxsort="parentName" style="min-width:190px;max-width:280px;"><span class="mfg-th-inner"><span class="mfg-th-label">Parent Name' + sortIndicator('parentName', _matrixSort) + '</span>' + thFilterBtnHtml('parentName', 'Parent Name', 'matrix') + thHideBtnHtml('parentName', 'Parent Name') + '</span></th>');
+      if (showMxCol('itemCode')) mxFixedHdrParts.push('<th rowspan="5" data-mxsort="itemCode" style="min-width:105px;width:120px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Code' + sortIndicator('itemCode', _matrixSort) + '</span>' + thFilterBtnHtml('itemCode', 'Item Code', 'matrix') + thHideBtnHtml('itemCode', 'Item Code') + '</span></th>');
+      if (showMxCol('itemName')) mxFixedHdrParts.push('<th rowspan="5" data-mxsort="itemName" style="min-width:210px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Name / Description' + sortIndicator('itemName', _matrixSort) + '</span>' + thFilterBtnHtml('itemName', 'Item Name', 'matrix') + thHideBtnHtml('itemName', 'Item Name') + '</span></th>');
+      if (showMxCol('uom')) mxFixedHdrParts.push('<th rowspan="5" data-mxsort="uom" style="min-width:74px;width:86px;"><span class="mfg-th-inner"><span class="mfg-th-label">UOM' + sortIndicator('uom', _matrixSort) + '</span>' + thFilterBtnHtml('uom', 'UOM', 'matrix') + thHideBtnHtml('uom', 'UOM') + '</span></th>');
+      if (showMxCol('category')) mxFixedHdrParts.push('<th rowspan="5" data-mxsort="category" style="min-width:108px;width:124px;"><span class="mfg-th-inner"><span class="mfg-th-label">Import/Local' + sortIndicator('category', _matrixSort) + '</span>' + thFilterBtnHtml('category', 'Import/Local', 'matrix') + thHideBtnHtml('category', 'Import/Local') + '</span></th>');
+
       var mxThead = '<thead>' +
-        '<tr class="mfg-mx-r0">' +
-          '<th rowspan="5" style="width:64px;">SL. No.</th>' +
-          '<th rowspan="5" data-mxsort="minorCategory" style="min-width:155px;max-width:205px;"><span class="mfg-th-inner"><span class="mfg-th-label">Minor Category' + sortIndicator('minorCategory', _matrixSort) + '</span>' + thFilterBtnHtml('minorCategory', 'Minor Category', 'matrix') + '</span></th>' +
-          '<th rowspan="5" data-mxsort="parentCode" style="min-width:118px;width:124px;"><span class="mfg-th-inner"><span class="mfg-th-label">Parent Code' + sortIndicator('parentCode', _matrixSort) + '</span>' + thFilterBtnHtml('parentCode', 'Parent Code', 'matrix') + '</span></th>' +
-          '<th rowspan="5" data-mxsort="parentName" style="min-width:220px;max-width:290px;"><span class="mfg-th-inner"><span class="mfg-th-label">Parent Name' + sortIndicator('parentName', _matrixSort) + '</span>' + thFilterBtnHtml('parentName', 'Parent Name', 'matrix') + '</span></th>' +
-          '<th rowspan="5" data-mxsort="itemCode" style="min-width:124px;width:130px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Code' + sortIndicator('itemCode', _matrixSort) + '</span>' + thFilterBtnHtml('itemCode', 'Item Code', 'matrix') + '</span></th>' +
-          '<th rowspan="5" data-mxsort="itemName" style="min-width:255px;"><span class="mfg-th-inner"><span class="mfg-th-label">Item Name / Description' + sortIndicator('itemName', _matrixSort) + '</span>' + thFilterBtnHtml('itemName', 'Item Name', 'matrix') + '</span></th>' +
-          '<th rowspan="5" data-mxsort="uom" style="min-width:92px;width:96px;"><span class="mfg-th-inner"><span class="mfg-th-label">UOM' + sortIndicator('uom', _matrixSort) + '</span>' + thFilterBtnHtml('uom', 'UOM', 'matrix') + '</span></th>' +
-          '<th rowspan="5" data-mxsort="category" style="min-width:134px;width:140px;"><span class="mfg-th-inner"><span class="mfg-th-label">Import/Local' + sortIndicator('category', _matrixSort) + '</span>' + thFilterBtnHtml('category', 'Import/Local', 'matrix') + '</span></th>' +
-          r0Cols +
-        '</tr>' +
+        '<tr class="mfg-mx-r0">' + mxFixedHdrParts.join('') + r0Cols + '</tr>' +
         '<tr class="mfg-mx-r1">' + r1Cols + '</tr>' +
         '<tr class="mfg-mx-r2">' + r2Cols + '</tr>' +
         '<tr class="mfg-mx-r3">' + r3Cols + '</tr>' +
@@ -2793,7 +3055,7 @@
       '</thead>';
 
       var mxBody = pageSlice.map(function (mx, i) {
-        var qtyTds = _matrixCols.map(function (c) {
+        var qtyTds = visFgCols.map(function (c) {
           var cell = mx.cells[c.fgCode];
           if (!cell) {
             var missTag = _matrixCols.length > 1 ? '<div class="mfg-mx-st-tag mfg-mx-st-missing">NOT IN BOM</div>' : '';
@@ -2829,34 +3091,41 @@
         var mlineBadge = mx.maxCurrLineCount > 1
           ? ' <span class="mfg-mline-badge" title="Summed from ' + mx.maxCurrLineCount + ' raw EBS Extend BOM lines — click row to view every line">×' + mx.maxCurrLineCount + '</span>'
           : '';
-        var pList = (Array.isArray(mx.parents) && mx.parents.length)
+        var pList = (showAnyParent && Array.isArray(mx.parents) && mx.parents.length)
           ? mx.parents
           : [{ code: mx.parentCode || '', name: mx.parentName || '' }];
-        var rSpan = pList.length;
+        var rSpan = showAnyParent ? pList.length : 1;
         var spanAttr = rSpan > 1 ? (' rowspan="' + rSpan + '"') : '';
         var firstRowCls = 'mfg-mx-row' + (rSpan > 1 ? ' mfg-parent-group-first' : '');
-        var rowsOut = '<tr class="' + firstRowCls + '" data-mxidx="' + (start + i) + '">' +
-          '<td' + spanAttr + ' style="font-weight:700;">' + (start + i + 1) + '</td>' +
-          '<td' + spanAttr + ' class="mfg-mx-minor">' + esc(mx.minorCategory || 'GENERAL / OTHERS') + '</td>' +
-          '<td class="mfg-fg-code mfg-mx-parent-code' + (rSpan > 1 ? ' mfg-parent-subcell' : '') + '">' + esc(pList[0].code || '') + '</td>' +
-          '<td class="mfg-mx-parent-name' + (rSpan > 1 ? ' mfg-parent-subcell' : '') + '">' + esc(pList[0].name || '') + '</td>' +
-          '<td' + spanAttr + ' class="mfg-fg-code">' + esc(mx.itemCode) + mlineBadge + '</td>' +
-          '<td' + spanAttr + ' class="mfg-mx-desc">' + esc(mx.itemName) + '</td>' +
-          '<td' + spanAttr + ' style="font-weight:700;">' + esc(uomShow) + '</td>' +
-          '<td' + spanAttr + '>' + esc(mx.category) + '</td>' +
+        var cells = [];
+        if (showMxCol('sl')) cells.push('<td' + spanAttr + ' style="font-weight:700;">' + (start + i + 1) + '</td>');
+        if (showMxCol('minorCategory')) cells.push('<td' + spanAttr + ' class="mfg-mx-minor">' + esc(mx.minorCategory || 'GENERAL / OTHERS') + '</td>');
+        if (showPCode) cells.push('<td class="mfg-fg-code mfg-mx-parent-code' + (rSpan > 1 ? ' mfg-parent-subcell' : '') + '">' + esc(pList[0].code || '') + '</td>');
+        if (showPName) cells.push('<td class="mfg-mx-parent-name' + (rSpan > 1 ? ' mfg-parent-subcell' : '') + '">' + esc(pList[0].name || '') + '</td>');
+        if (showMxCol('itemCode')) cells.push('<td' + spanAttr + ' class="mfg-fg-code">' + esc(mx.itemCode) + mlineBadge + '</td>');
+        if (showMxCol('itemName')) cells.push('<td' + spanAttr + ' class="mfg-mx-desc">' + esc(mx.itemName) + '</td>');
+        if (showMxCol('uom')) cells.push('<td' + spanAttr + ' style="font-weight:700;">' + esc(uomShow) + '</td>');
+        if (showMxCol('category')) cells.push('<td' + spanAttr + '>' + esc(mx.category) + '</td>');
+        var rowsOut = '<tr class="' + firstRowCls + '" data-mxidx="' + (start + i) + '">' + cells.join('') +
           (rSpan > 1 ? qtyTds.replace(/<td /g, '<td rowspan="' + rSpan + '" ') : qtyTds) +
         '</tr>';
         for (var pIdx = 1; pIdx < rSpan; pIdx++) {
           rowsOut += '<tr class="mfg-mx-row mfg-parent-group-cont" data-mxidx="' + (start + i) + '">' +
-            '<td class="mfg-fg-code mfg-mx-parent-code mfg-parent-subcell">' + esc(pList[pIdx].code || '') + '</td>' +
-            '<td class="mfg-mx-parent-name mfg-parent-subcell">' + esc(pList[pIdx].name || '') + '</td>' +
+            (showPCode ? ('<td class="mfg-fg-code mfg-mx-parent-code mfg-parent-subcell">' + esc(pList[pIdx].code || '') + '</td>') : '') +
+            (showPName ? ('<td class="mfg-mx-parent-name mfg-parent-subcell">' + esc(pList[pIdx].name || '') + '</td>') : '') +
           '</tr>';
         }
         return rowsOut;
       }).join('');
 
-      var mxColCount = 8 + _matrixCols.length;
+      var mxColCount = mxFixedHdrParts.length + visFgCols.length;
       wrap.innerHTML = '<table class="mfg-matrix-table">' + buildColGroupHtml(mxColCount, 'matrix') + mxThead + '<tbody>' + mxBody + '</tbody></table>';
+      wrap.querySelectorAll('button[data-hide-col]').forEach(function (btn) {
+        btn.onclick = function (e) {
+          e.stopPropagation();
+          hideColInFullView(btn.dataset.hideCol, 'matrix');
+        };
+      });
       var mxTblEl = wrap.querySelector('table');
       if (mxTblEl) {
         var mxFixedThs = Array.prototype.slice.call(mxTblEl.querySelectorAll('thead tr.mfg-mx-r0 > th[rowspan="5"]'));
@@ -3371,13 +3640,26 @@
     };
 
     if (mode === 'matrix') {
-      // 5-tier merged-header Excel export matching the dashboard layout (Extend RM Total Value + Parent Code/Name)
-      var r0 = ['SL. No.', 'Minor Category', 'Parent Code', 'Parent Name', 'Item Code', 'Item Name / Description', 'UOM', 'Import/Local'];
-      var r1 = ['', '', '', '', '', '', '', ''];
-      var r2 = ['', '', '', '', '', '', '', ''];
-      var r3 = ['', '', '', '', '', '', '', ''];
-      var r4 = ['', '', '', '', '', '', '', ''];
-      _matrixCols.forEach(function (c) {
+      // 5-tier merged-header Excel export matching the dashboard layout (respects removed columns only when in Full Table View)
+      var expShow = function (k) { return !_isFullTableMode || !isColHiddenInView(k, 'matrix', true); };
+      var expFgCols = _matrixCols.filter(function (c) { return expShow('FG:' + c.fgCode); });
+      var fixedDefs = [
+        { key: 'sl', label: 'SL. No.', w: 8 },
+        { key: 'minorCategory', label: 'Minor Category', w: 24 },
+        { key: 'parentCode', label: 'Parent Code', w: 14 },
+        { key: 'parentName', label: 'Parent Name', w: 36 },
+        { key: 'itemCode', label: 'Item Code', w: 14 },
+        { key: 'itemName', label: 'Item Name / Description', w: 44 },
+        { key: 'uom', label: 'UOM', w: 9 },
+        { key: 'category', label: 'Import/Local', w: 14 }
+      ].filter(function (d) { return expShow(d.key); });
+
+      var r0 = fixedDefs.map(function (d) { return d.label; });
+      var r1 = fixedDefs.map(function () { return ''; });
+      var r2 = fixedDefs.map(function () { return ''; });
+      var r3 = fixedDefs.map(function () { return ''; });
+      var r4 = fixedDefs.map(function () { return ''; });
+      expFgCols.forEach(function (c) {
         r0.push('Extend RM Total Value: ' + fmtValue(c.currTotalValue) + (c.currValueMismatch ? ' (MISMATCH vs EBS ' + fmtValue(c.sourceRmCost) + ')' : (c.sourceRmCost != null ? ' (EBS Verified)' : '')));
         r1.push(c.fgCode);
         r2.push(c.fgName || c.fgCode);
@@ -3386,8 +3668,18 @@
       });
       var aoa = [r0, r1, r2, r3, r4];
       _filteredMatrixRows.forEach(function (mx, i) {
-        var rowArr = [i + 1, mx.minorCategory || 'GENERAL / OTHERS', mx.parentCode || '', mx.parentName || '', mx.itemCode, mx.itemName, mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom, mx.category];
-        _matrixCols.forEach(function (c) {
+        var valMap = {
+          sl: i + 1,
+          minorCategory: mx.minorCategory || 'GENERAL / OTHERS',
+          parentCode: mx.parentCode || '',
+          parentName: mx.parentName || '',
+          itemCode: mx.itemCode,
+          itemName: mx.itemName,
+          uom: mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom,
+          category: mx.category
+        };
+        var rowArr = fixedDefs.map(function (d) { return valMap[d.key]; });
+        expFgCols.forEach(function (c) {
           var cell = mx.cells[c.fgCode];
           if (!cell || (cell.currQty <= 1e-12 && !cell.uomConflict)) rowArr.push(0);
           else if (cell.uomConflict || mx.hasUomMismatch) rowArr.push(cell.currQty + ' ' + cell.uom);
@@ -3398,17 +3690,10 @@
       if (XLSX && XLSX.utils && XLSX.writeFile) {
         var wbM = XLSX.utils.book_new();
         var wsM = XLSX.utils.aoa_to_sheet(aoa);
-        wsM['!merges'] = [
-          { s: { r: 0, c: 0 }, e: { r: 4, c: 0 } },
-          { s: { r: 0, c: 1 }, e: { r: 4, c: 1 } },
-          { s: { r: 0, c: 2 }, e: { r: 4, c: 2 } },
-          { s: { r: 0, c: 3 }, e: { r: 4, c: 3 } },
-          { s: { r: 0, c: 4 }, e: { r: 4, c: 4 } },
-          { s: { r: 0, c: 5 }, e: { r: 4, c: 5 } },
-          { s: { r: 0, c: 6 }, e: { r: 4, c: 6 } },
-          { s: { r: 0, c: 7 }, e: { r: 4, c: 7 } }
-        ];
-        wsM['!cols'] = [{ wch: 8 }, { wch: 24 }, { wch: 14 }, { wch: 36 }, { wch: 14 }, { wch: 44 }, { wch: 9 }, { wch: 14 }].concat(_matrixCols.map(function () { return { wch: 30 }; }));
+        wsM['!merges'] = fixedDefs.map(function (_, ci) {
+          return { s: { r: 0, c: ci }, e: { r: 4, c: ci } };
+        });
+        wsM['!cols'] = fixedDefs.map(function (d) { return { wch: d.w }; }).concat(expFgCols.map(function () { return { wch: 30 }; }));
         XLSX.utils.book_append_sheet(wbM, wsM, 'Multi_FG_Matrix');
         XLSX.writeFile(wbM, fname);
       } else {
@@ -3579,38 +3864,68 @@
     try { localStorage.setItem('walton_mfg_print_layout_v1', JSON.stringify(st)); } catch (e) {}
   }
 
-  function buildPrintTableHtml(dataset) {
+  function buildPrintTableHtml(dataset, respectHidden) {
+    var useHidden = Boolean(respectHidden);
+    var showCol = function (k) { return !useHidden || !isColHiddenInView(k, _viewMode, true); };
+
     if (_viewMode === 'matrix') {
-      var r0 = _matrixCols.map(function (c) {
+      var visFg = _matrixCols.filter(function (c) { return showCol('FG:' + c.fgCode); });
+      var showPC = showCol('parentCode');
+      var showPN = showCol('parentName');
+      var showAnyP = showPC || showPN;
+
+      var r0 = visFg.map(function (c) {
         var icon = c.currValueMismatch ? 'MISMATCH' : (c.sourceRmCost != null ? 'EBS OK' : 'CALC');
         return '<th class="fg-val">Extend RM: ' + esc(fmtValue(c.currTotalValue)) + ' (' + icon + ')</th>';
       }).join('');
-      var r1 = _matrixCols.map(function (c) { return '<th class="fg-col">' + esc(c.fgCode) + '</th>'; }).join('');
-      var r2 = _matrixCols.map(function (c) { return '<th class="fg-name">' + esc(c.fgName || c.fgCode) + '</th>'; }).join('');
-      var r3 = _matrixCols.map(function (c) { return '<th class="fg-ver">' + esc(c.version || 'Standard') + '</th>'; }).join('');
-      var r4 = _matrixCols.map(function () { return '<th class="fg-qty">Qty</th>'; }).join('');
+      var r1 = visFg.map(function (c) { return '<th class="fg-col">' + esc(c.fgCode) + '</th>'; }).join('');
+      var r2 = visFg.map(function (c) { return '<th class="fg-name">' + esc(c.fgName || c.fgCode) + '</th>'; }).join('');
+      var r3 = visFg.map(function (c) { return '<th class="fg-ver">' + esc(c.version || 'Standard') + '</th>'; }).join('');
+      var r4 = visFg.map(function () { return '<th class="fg-qty">Qty</th>'; }).join('');
+
+      var hdrFixed = [];
+      if (showCol('sl')) hdrFixed.push('<th rowspan="5" style="width:28px;">SL</th>');
+      if (showCol('minorCategory')) hdrFixed.push('<th rowspan="5" style="width:82px;">Minor Category</th>');
+      if (showPC) hdrFixed.push('<th rowspan="5" style="width:52px;">Parent Code</th>');
+      if (showPN) hdrFixed.push('<th rowspan="5" style="width:120px;">Parent Name</th>');
+      if (showCol('itemCode')) hdrFixed.push('<th rowspan="5" style="width:54px;">Item Code</th>');
+      if (showCol('itemName')) hdrFixed.push('<th rowspan="5" class="c-desc-h">Item Name / Description</th>');
+      if (showCol('uom')) hdrFixed.push('<th rowspan="5" style="width:36px;">UOM</th>');
+      if (showCol('category')) hdrFixed.push('<th rowspan="5" style="width:62px;">Import/Local</th>');
+
       var rowsHtml = dataset.map(function (mx, i) {
-        var qTds = _matrixCols.map(function (c) {
+        var qTds = visFg.map(function (c) {
           var cell = mx.cells[c.fgCode];
           if (!cell || (cell.currQty <= 1e-12 && !cell.uomConflict)) return '<td class="qty-zero">0</td>';
           if (cell.uomConflict || mx.hasUomMismatch) return '<td class="qty-uom">' + esc(fmtQty(cell.currQty) + ' ' + cell.uom) + '</td>';
           return '<td class="' + (mx.hasDiffAcrossFgs ? 'qty-diff' : 'qty-val') + '">' + esc(fmtQty(cell.currQty)) + '</td>';
         }).join('');
         var uomTxt = mx.hasUomMismatch ? Array.from(mx.uoms).join('/') : mx.uom;
-        return '<tr>' +
-          '<td class="c-sl">' + (i + 1) + '</td>' +
-          '<td class="c-minor">' + esc(mx.minorCategory || 'GENERAL / OTHERS') + '</td>' +
-          '<td class="c-code">' + esc(mx.parentCode || '') + '</td>' +
-          '<td class="c-desc">' + esc(mx.parentName || '') + '</td>' +
-          '<td class="c-code">' + esc(mx.itemCode) + '</td>' +
-          '<td class="c-desc">' + esc(mx.itemName) + '</td>' +
-          '<td class="c-uom">' + esc(uomTxt) + '</td>' +
-          '<td class="c-src">' + esc(mx.category) + '</td>' +
-          qTds +
-        '</tr>';
+        var pList = (showAnyP && Array.isArray(mx.parents) && mx.parents.length)
+          ? mx.parents
+          : [{ code: mx.parentCode || '', name: mx.parentName || '' }];
+        var rSpan = showAnyP ? pList.length : 1;
+        var sAttr = rSpan > 1 ? (' rowspan="' + rSpan + '"') : '';
+        var tds = [];
+        if (showCol('sl')) tds.push('<td' + sAttr + ' class="c-sl">' + (i + 1) + '</td>');
+        if (showCol('minorCategory')) tds.push('<td' + sAttr + ' class="c-minor">' + esc(mx.minorCategory || 'GENERAL / OTHERS') + '</td>');
+        if (showPC) tds.push('<td class="c-code">' + esc(pList[0].code || '') + '</td>');
+        if (showPN) tds.push('<td class="c-desc">' + esc(pList[0].name || '') + '</td>');
+        if (showCol('itemCode')) tds.push('<td' + sAttr + ' class="c-code">' + esc(mx.itemCode) + '</td>');
+        if (showCol('itemName')) tds.push('<td' + sAttr + ' class="c-desc">' + esc(mx.itemName) + '</td>');
+        if (showCol('uom')) tds.push('<td' + sAttr + ' class="c-uom">' + esc(uomTxt) + '</td>');
+        if (showCol('category')) tds.push('<td' + sAttr + ' class="c-src">' + esc(mx.category) + '</td>');
+        var out = '<tr>' + tds.join('') + (rSpan > 1 ? qTds.replace(/<td /g, '<td rowspan="' + rSpan + '" ') : qTds) + '</tr>';
+        for (var pi = 1; pi < rSpan; pi++) {
+          out += '<tr>' +
+            (showPC ? ('<td class="c-code">' + esc(pList[pi].code || '') + '</td>') : '') +
+            (showPN ? ('<td class="c-desc">' + esc(pList[pi].name || '') + '</td>') : '') +
+          '</tr>';
+        }
+        return out;
       }).join('');
       return '<table id="rptTable"><thead>' +
-        '<tr class="r0"><th rowspan="5" style="width:28px;">SL</th><th rowspan="5" style="width:90px;">Minor Category</th><th rowspan="5" style="width:58px;">Parent Code</th><th rowspan="5" style="width:120px;">Parent Name</th><th rowspan="5" style="width:58px;">Item Code</th><th rowspan="5" class="c-desc-h">Item Name / Description</th><th rowspan="5" style="width:40px;">UOM</th><th rowspan="5" style="width:72px;">Import/Local</th>' + r0 + '</tr>' +
+        '<tr class="r0">' + hdrFixed.join('') + r0 + '</tr>' +
         '<tr class="r1">' + r1 + '</tr>' +
         '<tr class="r2">' + r2 + '</tr>' +
         '<tr class="r3">' + r3 + '</tr>' +
@@ -3779,11 +4094,12 @@
     if (e.key === 'Escape') closePrintStudio();
   }
 
-  function printCurrentTable() {
+  function printCurrentTable(opts) {
     if (!_allRows.length) {
       alert('Run Compare BOM first before printing.');
       return;
     }
+    var respectHidden = Boolean((opts && opts.respectHidden) || _isFullTableMode);
     var viewLabel = _viewMode === 'matrix'
       ? 'Multi-FG BOM Matrix Comparison'
       : (_viewMode === 'unique' ? 'Unique Item Consolidated Analysis' : 'Detailed BOM Diff (Prev vs Curr)');
@@ -3800,7 +4116,14 @@
     closePrintStudio();
 
     var st = loadSavedPrintLayout();
-    var tableHtml = buildPrintTableHtml(dataset);
+    if (opts && opts.a4Orientation) {
+      st.preset = 'A4';
+      st.orientation = opts.a4Orientation === 'portrait' ? 'portrait' : 'landscape';
+      st.widthMm = st.orientation === 'portrait' ? 210 : 297;
+      st.heightMm = st.orientation === 'portrait' ? 297 : 210;
+      st.repeatThead = true;
+    }
+    var tableHtml = buildPrintTableHtml(dataset, respectHidden);
     var fgSummary = _matrixCols.map(function (c) { return c.fgCode + ' (' + (c.version || 'Standard') + ')'; }).join(', ');
     var srcTitleEl = document.getElementById('mfgSourceStatusTitle');
     var srcText = srcTitleEl ? srcTitleEl.textContent : 'Active BOM Repository';
@@ -4232,6 +4555,9 @@
     openRawBomLinesModal: openRawBomLinesModal,
     setFullTableMode: setFullTableMode,
     setFullTableFitMode: setFullTableFitMode,
+    hideColInFullView: hideColInFullView,
+    restoreColInFullView: restoreColInFullView,
+    restoreAllColsInFullView: restoreAllColsInFullView,
     resetColWidths: resetColWidths,
     getValidationReport: function () { return _validationReport.slice(); }
   };
