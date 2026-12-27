@@ -1794,6 +1794,37 @@ function handleRequest_(body) {
         badge.textContent = '⚠️ Local Server Offline';
         badge.style.background = '#fee2e2';
         badge.style.color = '#b91c1c';
+        const lockBadgeOff = document.getElementById('waGlobalLockBadge');
+        if (lockBadgeOff) {
+          lockBadgeOff.textContent = '⚪ SERVER OFFLINE';
+          lockBadgeOff.style.background = '#f1f5f9';
+          lockBadgeOff.style.color = '#64748b';
+        }
+        const btnStartOff = document.getElementById('btnStartWaService');
+        if (btnStartOff) {
+          btnStartOff.style.display = 'inline-flex';
+          btnStartOff.disabled = true;
+          btnStartOff.style.opacity = '0.5';
+          btnStartOff.style.cursor = 'not-allowed';
+          btnStartOff.title = 'Start local server (start_server.bat) on this PC first';
+        }
+        ['btnLogoutWaService', 'btnVerifyTerminationWa', 'btnEmergencyDisconnectWa'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) el.style.display = 'none';
+        });
+        const authStatusOff = document.getElementById('waAuthStatusText');
+        if (authStatusOff) {
+          authStatusOff.textContent = '⚪ Admin security session unavailable while Local Server is offline';
+          authStatusOff.style.color = '#64748b';
+        }
+        ['selWaGroup', 'inpWaGroupName', 'btnRefreshWaGroups', 'btnSaveWaGroup'].forEach(id => {
+          const el = document.getElementById(id);
+          if (el) {
+            el.disabled = true;
+            el.style.opacity = '0.55';
+            el.style.cursor = 'not-allowed';
+          }
+        });
         const telGridEl = document.getElementById('waTelemetryGrid');
         if (telGridEl) telGridEl.style.opacity = '0.55';
         const offBannerEl = document.getElementById('waServerOfflineNotice');
@@ -1801,7 +1832,7 @@ function handleRequest_(body) {
           const isRemoteHttps = window.location && window.location.protocol === 'https:' && !/^(localhost|127\.0\.0\.1)$/i.test(window.location.hostname || '');
           offBannerEl.style.display = 'block';
           offBannerEl.innerHTML = isRemoteHttps
-            ? '⚠️ <strong>Local Server Unreachable</strong> (showing last known status below). Since you are on GitHub Pages, make sure <code>start_server.bat</code> is running on this PC and Chrome allows Local Network Access — or open <a href="http://localhost:8080/" target="_blank" style="color:#b91c1c;text-decoration:underline;">http://localhost:8080/</a> directly to disconnect/manage WhatsApp.'
+            ? '⚠️ <strong>Local Server Unreachable</strong> (showing last known status below). Since you are on GitHub Pages, make sure <code>start_server.bat</code> is running on this PC and Chrome allows Local Network Access — or open <a href="http://localhost:8080/" target="_blank" style="color:#b91c1c;text-decoration:underline;">http://localhost:8080/</a> directly to manage WhatsApp.'
             : '⚠️ <strong>Local Server Unreachable</strong> (showing last known status below). Please run <code>start_server.bat</code> on this PC, then refresh.';
         }
       }
