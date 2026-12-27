@@ -921,8 +921,113 @@ body.mfg-full-table-open {
 .mfg-ft-search {
   padding: 4px 10px !important;
   font-size: 12px !important;
-  min-width: 220px;
-  max-width: 300px;
+  min-width: 185px;
+  max-width: 240px;
+}
+
+.mfg-ft-seg {
+  display: inline-flex;
+  border: 1px solid var(--mfg-border);
+  border-radius: 7px;
+  overflow: hidden;
+  background: var(--mfg-card);
+}
+
+.mfg-ft-seg-btn {
+  border: none;
+  border-right: 1px solid var(--mfg-border-soft);
+  background: transparent;
+  color: var(--mfg-text-muted);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 9px;
+  cursor: pointer;
+  white-space: nowrap;
+  font-family: inherit;
+}
+
+.mfg-ft-seg-btn:last-child {
+  border-right: none;
+}
+
+.mfg-ft-seg-btn.is-active {
+  background: linear-gradient(135deg, #2563eb 0%, #0284c7 100%);
+  color: #ffffff;
+}
+
+.mfg-ft-zoom-grp {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.mfg-ft-zoom-btn {
+  padding: 2px 7px !important;
+  font-size: 12px !important;
+  font-weight: 800;
+  min-width: 24px;
+}
+
+.mfg-ft-zoom-lbl {
+  font-size: 11px;
+  font-weight: 800;
+  font-family: 'Cascadia Mono', Consolas, monospace;
+  min-width: 56px;
+  text-align: center;
+  color: var(--mfg-text);
+}
+
+/* Fit 1 Page & Fit Width Scaling Stage (Zero Scrollbars!) */
+.mfg-table-panel.is-fit-page .mfg-table-wrap {
+  display: flex !important;
+  justify-content: center !important;
+  align-items: flex-start !important;
+  overflow: hidden !important;
+  padding: 2px !important;
+}
+
+.mfg-table-panel.is-fit-width .mfg-table-wrap {
+  display: flex !important;
+  justify-content: center !important;
+  align-items: flex-start !important;
+  overflow-x: hidden !important;
+  overflow-y: auto !important;
+  padding: 2px !important;
+}
+
+.mfg-fit-stage {
+  position: relative;
+  flex: 0 0 auto;
+  overflow: hidden;
+}
+
+.mfg-fit-scaler {
+  position: absolute;
+  top: 0;
+  left: 0;
+  transform-origin: top left;
+}
+
+/* Compact density in Fit 1 Page mode so scaled text stays much larger & crisper */
+.mfg-table-panel.is-fit-page .mfg-matrix-table th,
+.mfg-table-panel.is-fit-page .mfg-matrix-table td,
+.mfg-table-panel.is-fit-page .mfg-table th,
+.mfg-table-panel.is-fit-page .mfg-table td {
+  padding: 2px 5px !important;
+  font-size: 10px !important;
+  line-height: 1.15 !important;
+}
+
+.mfg-table-panel.is-fit-page .mfg-mx-st-tag {
+  margin-top: 1px;
+  font-size: 8px;
+  padding: 0 3px;
+}
+
+.mfg-table-panel.is-fit-page .mfg-matrix-table thead,
+.mfg-table-panel.is-fit-page .mfg-table thead {
+  position: static !important;
+  box-shadow: none !important;
 }
 
 /* Excel-style Drag-to-Resize Column Handles */

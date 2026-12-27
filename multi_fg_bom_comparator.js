@@ -71,6 +71,9 @@
   var _pageSize = 0; // 0 = Show All Items (100% BOM coverage, nothing hidden by pagination)
   var _isFullTableMode = false;
   var _prevPageSizeBeforeFull = 0;
+  var _fullTableFitMode = 'page'; // 'page' | 'width' | 'scroll'
+  var _fullTableManualZoom = null; // null = auto-fit, else numeric scale 0.05..1.5
+  var _lastFitScale = 1;
   var _justResized = false;
   var _colWidths = (function () {
     try {
@@ -1457,6 +1460,16 @@
               '<span class="mfg-ft-pill mfg-ft-err" id="mfgFtErrBadge" style="display:none;">❌ Discrepancy</span>' +
             '</div>' +
             '<div class="mfg-ft-right">' +
+              '<div class="mfg-ft-seg" role="group" aria-label="Full Table Fit Mode">' +
+                '<button type="button" class="mfg-ft-seg-btn is-active" data-ft-mode="page" id="mfgFtModePage" title="Fit entire table on 1 screen (zero horizontal &amp; vertical scroll)">⊡ Fit 1 Page</button>' +
+                '<button type="button" class="mfg-ft-seg-btn" data-ft-mode="width" id="mfgFtModeWidth" title="Fit all columns horizontally (vertical scroll only)">↔ Fit Width</button>' +
+                '<button type="button" class="mfg-ft-seg-btn" data-ft-mode="scroll" id="mfgFtModeScroll" title="100% readable scroll view with frozen header &amp; column drag">📜 100% Scroll</button>' +
+              '</div>' +
+              '<div class="mfg-ft-zoom-grp">' +
+                '<button type="button" class="mfg-btn mfg-btn-sm mfg-ft-zoom-btn" id="mfgBtnZoomOut" title="Zoom out">−</button>' +
+                '<span class="mfg-ft-zoom-lbl" id="mfgFtZoomBadge">100%</span>' +
+                '<button type="button" class="mfg-btn mfg-btn-sm mfg-ft-zoom-btn" id="mfgBtnZoomIn" title="Zoom in">+</button>' +
+              '</div>' +
               '<input type="text" class="mfg-input mfg-ft-search" id="mfgFullTableSearch" placeholder="Quick search code, parent, description...">' +
               '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgBtnResetWidths" title="Reset all dragged column widths to default">↺ Reset Widths</button>' +
               '<button type="button" class="mfg-btn mfg-btn-success mfg-btn-sm" id="mfgBtnFullExport">⬇ Excel</button>' +
@@ -1624,6 +1637,28 @@
     var ftResetWBtn = document.getElementById('mfgBtnResetWidths');
     if (ftResetWBtn) {
       ftResetWBtn.onclick = function () { resetColWidths(_viewMode); };
+    }
+    ['mfgFtModePage', 'mfgFtModeWidth', 'mfgFtModeScroll'].forEach(function (btnId) {
+      var b = document.getElementById(btnId);
+      if (b) {
+        b.onclick = function () { setFullTableFitMode(b.dataset.ftMode || 'page'); };
+      }
+    });
+    var zOutBtn = document.getElementById('mfgBtnZoomOut');
+    if (zOutBtn) {
+      zOutBtn.onclick = function () {
+        var next = Math.max(0.05, Number((_lastFitScale - 0.1).toFixed(2)));
+        _fullTableManualZoom = next;
+        applyFullTableFitScale();
+      };
+    }
+    var zInBtn = document.getElementById('mfgBtnZoomIn');
+    if (zInBtn) {
+      zInBtn.onclick = function () {
+        var next = Math.min(1.5, Number((_lastFitScale + 0.1).toFixed(2)));
+        _fullTableManualZoom = next;
+        applyFullTableFitScale();
+      };
     }
     var ftSearchEl = document.getElementById('mfgFullTableSearch');
     var ftSearchTimer = null;
@@ -2475,6 +2510,100 @@
     setFullTableMode(false);
   }
 
+  var _ftResizeTimer = null;
+  function _onFullTableResize() {
+    if (!_isFullTableMode) return;
+    clearTimeout(_ftResizeTimer);
+    _ftResizeTimer = setTimeout(applyFullTableFitScale, 80);
+  }
+
+  function setFullTableFitMode(mode) {
+    _fullTableFitMode = (mode === 'width' || mode === 'scroll') ? mode : 'page';
+    _fullTableManualZoom = null;
+    ['mfgFtModePage', 'mfgFtModeWidth', 'mfgFtModeScroll'].forEach(function (id) {
+      var b = document.getElementById(id);
+      if (b) b.classList.toggle('is-active', b.dataset.ftMode === _fullTableFitMode);
+    });
+    applyFullTableFitScale();
+  }
+
+  /**
+   * Scales the rendered table cleanly inside #mfgTableWrap so the ENTIRE table fits
+   * on 1 screen with ZERO horizontal & vertical scrolling in 'page' mode (default),
+   * fits horizontally in 'width' mode, or returns to 100% scrollable view in 'scroll' mode.
+   */
+  function applyFullTableFitScale() {
+    var panel = document.getElementById('mfgTablePanel');
+    var wrap = document.getElementById('mfgTableWrap');
+    var zBadge = document.getElementById('mfgFtZoomBadge');
+    if (!wrap || !panel) return;
+
+    var tbl = wrap.querySelector('table');
+    if (!tbl) return;
+
+    // Reset any prior wrapper/scale first
+    panel.classList.remove('is-fit-page', 'is-fit-width', 'is-fit-scroll');
+    var oldStage = document.getElementById('mfgFitStage');
+    if (oldStage && oldStage.parentNode === wrap) {
+      wrap.insertBefore(tbl, oldStage);
+      oldStage.remove();
+    }
+    tbl.style.transform = '';
+    wrap.style.overflow = '';
+
+    if (!_isFullTableMode || (_fullTableFitMode === 'scroll' && _fullTableManualZoom === null)) {
+      if (_isFullTableMode) panel.classList.add('is-fit-scroll');
+      _lastFitScale = 1;
+      if (zBadge) zBadge.textContent = '100%';
+      return;
+    }
+
+    if (_fullTableFitMode === 'page') panel.classList.add('is-fit-page');
+    else if (_fullTableFitMode === 'width') panel.classList.add('is-fit-width');
+
+    // Wrap table inside stage + scaler so post-scale box matches visual bounds (zero scrollbars!)
+    var stage = document.createElement('div');
+    stage.id = 'mfgFitStage';
+    stage.className = 'mfg-fit-stage';
+    var scaler = document.createElement('div');
+    scaler.id = 'mfgFitScaler';
+    scaler.className = 'mfg-fit-scaler';
+    wrap.insertBefore(stage, tbl);
+    scaler.appendChild(tbl);
+    stage.appendChild(scaler);
+
+    // Measure natural unscaled table dimensions
+    var tableW = Math.max(1, tbl.scrollWidth || tbl.offsetWidth || 1);
+    var tableH = Math.max(1, tbl.scrollHeight || tbl.offsetHeight || 1);
+    var availW = Math.max(160, (wrap.clientWidth || (typeof window !== 'undefined' ? window.innerWidth : 1280) - 36) - 6);
+    var availH = Math.max(120, (wrap.clientHeight || (typeof window !== 'undefined' ? window.innerHeight : 720) - 108) - 6);
+
+    var scale = 1;
+    if (_fullTableManualZoom !== null) {
+      scale = _fullTableManualZoom;
+      wrap.style.overflow = 'auto';
+    } else if (_fullTableFitMode === 'page') {
+      scale = Math.min(1, availW / tableW, availH / tableH);
+      wrap.style.overflow = 'hidden';
+    } else if (_fullTableFitMode === 'width') {
+      scale = Math.min(1, availW / tableW);
+      wrap.style.overflowX = 'hidden';
+      wrap.style.overflowY = 'auto';
+    }
+    scale = Math.max(0.05, Math.min(1.5, scale));
+    _lastFitScale = scale;
+
+    scaler.style.width = tableW + 'px';
+    scaler.style.height = tableH + 'px';
+    scaler.style.transform = 'scale(' + scale.toFixed(4) + ')';
+    stage.style.width = Math.floor(tableW * scale) + 'px';
+    stage.style.height = Math.floor(tableH * scale) + 'px';
+
+    if (zBadge) {
+      zBadge.textContent = (_fullTableManualZoom === null ? 'Fit ' : '') + Math.round(scale * 100) + '%';
+    }
+  }
+
   function setFullTableMode(enable) {
     var next = Boolean(enable);
     var panel = document.getElementById('mfgTablePanel');
@@ -2484,21 +2613,33 @@
       _prevPageSizeBeforeFull = _pageSize;
       _pageSize = 0; // Show 100% of filtered/selected records in Full Table View
       _page = 1;
+      _fullTableFitMode = 'page'; // Default: entire table on 1 screen, zero left-right/top-bottom scroll!
+      _fullTableManualZoom = null;
     } else if (!next && _isFullTableMode) {
       _pageSize = _prevPageSizeBeforeFull;
       _page = 1;
+      _fullTableManualZoom = null;
     }
     _isFullTableMode = next;
-    if (panel) panel.classList.toggle('is-full-table', _isFullTableMode);
+    if (panel) {
+      panel.classList.toggle('is-full-table', _isFullTableMode);
+      if (!_isFullTableMode) panel.classList.remove('is-fit-page', 'is-fit-width', 'is-fit-scroll');
+    }
     if (document.body && document.body.classList) {
       document.body.classList.toggle('mfg-full-table-open', _isFullTableMode);
     }
     if (exitTopBtn) exitTopBtn.style.display = _isFullTableMode ? 'inline-flex' : 'none';
     if (ftTopBar) ftTopBar.style.display = _isFullTableMode ? 'flex' : 'none';
+    ['mfgFtModePage', 'mfgFtModeWidth', 'mfgFtModeScroll'].forEach(function (id) {
+      var b = document.getElementById(id);
+      if (b) b.classList.toggle('is-active', b.dataset.ftMode === _fullTableFitMode);
+    });
     if (_isFullTableMode) {
       document.addEventListener('keydown', _onFullTableEsc, false);
+      if (typeof window.addEventListener === 'function') window.addEventListener('resize', _onFullTableResize, false);
     } else {
       document.removeEventListener('keydown', _onFullTableEsc, false);
+      if (typeof window.removeEventListener === 'function') window.removeEventListener('resize', _onFullTableResize, false);
     }
     renderResultsTable();
     var wrap = document.getElementById('mfgTableWrap');
@@ -2917,6 +3058,11 @@
           openItemDetailModal(_filteredRows[Number(tr.dataset.ridx)]);
         };
       });
+    }
+
+    // Apply Fit-1-Page / Fit-Width scaling after DOM table render when in Full Table Mode
+    if (_isFullTableMode) {
+      applyFullTableFitScale();
     }
 
     // Render Pagination Bar
@@ -4085,6 +4231,7 @@
     printTable: printCurrentTable,
     openRawBomLinesModal: openRawBomLinesModal,
     setFullTableMode: setFullTableMode,
+    setFullTableFitMode: setFullTableFitMode,
     resetColWidths: resetColWidths,
     getValidationReport: function () { return _validationReport.slice(); }
   };
