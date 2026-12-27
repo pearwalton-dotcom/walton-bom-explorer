@@ -69,6 +69,8 @@
   var _baseFilteredMatrixRows = [];
   var _page = 1;
   var _pageSize = 0; // 0 = Show All Items (100% BOM coverage, nothing hidden by pagination)
+  var _isFullTableMode = false;
+  var _prevPageSizeBeforeFull = 0;
 
   // ── Utilities ──────────────────────────────────────────────────────────────
   function esc(v) {
@@ -1428,7 +1430,7 @@
         '<div class="mfg-kpi-grid" id="mfgKpiGrid"></div>' +
 
         '<!-- Dynamic Filters + View Tabs + Export Bar + Table -->' +
-        '<div class="mfg-panel">' +
+        '<div class="mfg-panel mfg-table-panel" id="mfgTablePanel">' +
           '<div class="mfg-toolbar">' +
             '<div class="mfg-view-tabs">' +
               '<button type="button" class="mfg-view-tab active" data-mfg-view="matrix" id="mfgTabMatrix">📋 Matrix Compare (FG × Qty)</button>' +
@@ -1440,7 +1442,7 @@
                 '<input type="checkbox" id="mfgChkGroupByFg" checked> Group by FG (Diff)' +
               '</label>' +
               '<select class="mfg-select" id="mfgExportMenuSel" style="font-size:11.5px; font-weight:700;">' +
-                '<option value="matrix">📥 Export Matrix Format (4-Tier Excel)</option>' +
+                '<option value="matrix">📥 Export Matrix Format (5-Tier Excel)</option>' +
                 '<option value="all">Export All Detailed Comparison</option>' +
                 '<option value="filtered">Export Filtered Results</option>' +
                 '<option value="fgwise">Export FG-wise BOM Comparison</option>' +
@@ -1453,6 +1455,7 @@
               '</select>' +
               '<button type="button" class="mfg-btn mfg-btn-success mfg-btn-sm" id="mfgBtnExportNow">⬇ Download</button>' +
               '<button type="button" class="mfg-btn mfg-btn-print mfg-btn-sm" id="mfgBtnPrintTable" title="Print currently displayed/filtered table (A4 Landscape / Save PDF)">🖨 Print</button>' +
+              '<button type="button" class="mfg-btn mfg-btn-sm mfg-btn-exit-full" id="mfgBtnExitFullTop" style="display:none;" title="Exit Full Table View (Esc)">✕ Exit Full Table</button>' +
             '</div>' +
           '</div>' +
 
@@ -1573,6 +1576,10 @@
     document.getElementById('mfgBtnPrintTable').onclick = function () {
       printCurrentTable();
     };
+    var exitTopBtn = document.getElementById('mfgBtnExitFullTop');
+    if (exitTopBtn) {
+      exitTopBtn.onclick = function () { setFullTableMode(false); };
+    }
 
     var fltTimer = null;
     document.getElementById('mfgFltSearch').addEventListener('input', function (e) {
@@ -2241,6 +2248,42 @@
     return '<div class="mfg-cf-bar"><span class="mfg-cf-bar-label">Header Filters:</span>' + chips + '<button type="button" class="mfg-cf-clear-all" id="mfgBtnClearColFilters">✕ Clear Header Filters</button></div>';
   }
 
+  function _onFullTableEsc(e) {
+    if (e.key !== 'Escape') return;
+    if (document.getElementById('mfgPrintStudioModal')) return;
+    if (document.getElementById('mfgColFilterPopover')) return;
+    if (document.getElementById('mfgDetailModal')) return;
+    setFullTableMode(false);
+  }
+
+  function setFullTableMode(enable) {
+    var next = Boolean(enable);
+    var panel = document.getElementById('mfgTablePanel');
+    var exitTopBtn = document.getElementById('mfgBtnExitFullTop');
+    if (next && !_isFullTableMode) {
+      _prevPageSizeBeforeFull = _pageSize;
+      _pageSize = 0; // Show 100% of filtered/selected records in Full Table View
+      _page = 1;
+    } else if (!next && _isFullTableMode) {
+      _pageSize = _prevPageSizeBeforeFull;
+      _page = 1;
+    }
+    _isFullTableMode = next;
+    if (panel) panel.classList.toggle('is-full-table', _isFullTableMode);
+    if (document.body && document.body.classList) {
+      document.body.classList.toggle('mfg-full-table-open', _isFullTableMode);
+    }
+    if (exitTopBtn) exitTopBtn.style.display = _isFullTableMode ? 'inline-flex' : 'none';
+    if (_isFullTableMode) {
+      document.addEventListener('keydown', _onFullTableEsc, false);
+    } else {
+      document.removeEventListener('keydown', _onFullTableEsc, false);
+    }
+    renderResultsTable();
+    var wrap = document.getElementById('mfgTableWrap');
+    if (wrap) wrap.scrollTop = 0;
+  }
+
   function renderResultsTable() {
     var wrap = document.getElementById('mfgTableWrap');
     var pagBar = document.getElementById('mfgPaginationBar');
@@ -2619,7 +2662,12 @@
     if (pagBar) {
       var shownTo = showAll ? total : Math.min(total, start + effectiveSize);
       pagBar.innerHTML =
-        '<div>Showing <strong>' + (start + 1).toLocaleString('en-US') + '–' + shownTo.toLocaleString('en-US') + '</strong> of <strong>' + total.toLocaleString('en-US') + '</strong> records' + (showAll ? ' <span class="mfg-badge mfg-st-new">ALL VISIBLE</span>' : '') + '</div>' +
+        '<div class="mfg-pag-left">' +
+          '<span>Showing <strong>' + (start + 1).toLocaleString('en-US') + '–' + shownTo.toLocaleString('en-US') + '</strong> of <strong>' + total.toLocaleString('en-US') + '</strong> records' + (showAll ? ' <span class="mfg-badge mfg-st-new">ALL VISIBLE</span>' : '') + '</span>' +
+          '<button type="button" class="mfg-btn mfg-btn-sm mfg-btn-fulltable' + (_isFullTableMode ? ' is-active' : '') + '" id="mfgBtnFullTable" title="' + (_isFullTableMode ? 'Exit Full Table View (Esc)' : 'Expand table to full screen on this page with frozen header') + '">' +
+            (_isFullTableMode ? '✕ Exit Full Table' : '⛶ Show Full Table') +
+          '</button>' +
+        '</div>' +
         '<div class="mfg-row">' +
           '<select class="mfg-select" id="mfgPageSizeSel" style="padding:4px 8px;font-size:11.5px;">' +
             '<option value="0" ' + (_pageSize === 0 ? 'selected' : '') + '>All Items (100%)</option>' +
@@ -2631,9 +2679,14 @@
           '<span>Page <strong>' + _page + '</strong> / ' + totalPages + '</span>' +
           '<button type="button" class="mfg-btn mfg-btn-sm" id="mfgPageNext" ' + (_page >= totalPages ? 'disabled' : '') + '>Next ▶</button>' +
         '</div>';
+      var ftBtn = document.getElementById('mfgBtnFullTable');
+      if (ftBtn) {
+        ftBtn.onclick = function () { setFullTableMode(!_isFullTableMode); };
+      }
       document.getElementById('mfgPageSizeSel').onchange = function (e) {
         var val = Number(e.target.value);
         _pageSize = isNaN(val) ? 0 : val;
+        if (_isFullTableMode) _prevPageSizeBeforeFull = _pageSize;
         _page = 1;
         renderResultsTable();
       };
@@ -3770,6 +3823,7 @@
     runComparison: runComparison,
     printTable: printCurrentTable,
     openRawBomLinesModal: openRawBomLinesModal,
+    setFullTableMode: setFullTableMode,
     getValidationReport: function () { return _validationReport.slice(); }
   };
 })(window);
