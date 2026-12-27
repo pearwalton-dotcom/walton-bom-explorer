@@ -15,6 +15,9 @@
   let _lastSettings = null;
   let _isLocalLive = false;
   let _serverNeedsRestart = false;
+  let _lastGoodApiBase = null;
+  let _liveTunnelUrl = '';
+  let _reconnectTimer = null;
   let _jobPollTimer = null;
   let _lastActionBannerHtml = '';
 
@@ -26,15 +29,59 @@
       .replace(/"/g, '&quot;');
   }
 
+  function isStaticHost() {
+    const loc = window.location || {};
+    if (loc.protocol === 'file:') return true;
+    const host = String(loc.hostname || '').toLowerCase();
+    return (
+      host.endsWith('.github.io') ||
+      host === 'github.io' ||
+      host.endsWith('.netlify.app') ||
+      host.endsWith('.vercel.app') ||
+      host.endsWith('.pages.dev')
+    );
+  }
+
+  function getKnownTunnelUrl() {
+    const candidates = [
+      _liveTunnelUrl,
+      window.BOM_AUTOMATION_LIVE_URL,
+      window.BOM_AUTOMATION_SNAPSHOT && window.BOM_AUTOMATION_SNAPSHOT.liveTunnelUrl,
+      window._shareQrUrls && window._shareQrUrls.public,
+    ];
+    for (const raw of candidates) {
+      const u = String(raw || '').trim().replace(/\/+$/, '');
+      if (u.startsWith('https://') && !u.includes('github.io')) return u;
+    }
+    return '';
+  }
+
   function getApiBases() {
     const loc = window.location || {};
     const bases = [];
-    if ((loc.protocol === 'http:' || loc.protocol === 'https:') && (loc.port === '8080' || loc.port === '8081')) {
+    const staticHost = isStaticHost();
+    // On ANY non-static HTTP/HTTPS origin (localhost:8080, LAN:8081, Cloudflare Tunnel HTTPS, custom domain), try same-origin FIRST.
+    if (!staticHost && (loc.protocol === 'http:' || loc.protocol === 'https:')) {
       bases.push('');
     }
-    bases.push('http://127.0.0.1:8080');
+    // On static hosts (GitHub Pages), prefer the live HTTPS Cloudflare tunnel before HTTP localhost (avoids HTTPS->HTTP blocking & works remotely).
+    const tunnelUrl = getKnownTunnelUrl();
+    if (tunnelUrl && tunnelUrl !== String(loc.origin || '').replace(/\/+$/, '')) {
+      bases.push(tunnelUrl);
+    }
+    // Local fallback (localhost first because serve.ps1 falls back to localhost-only if dual-bind fails).
     bases.push('http://localhost:8080');
-    return [...new Set(bases)];
+    bases.push('http://127.0.0.1:8080');
+    const unique = [...new Set(bases)];
+    if (_lastGoodApiBase !== null && unique.includes(_lastGoodApiBase)) {
+      return [_lastGoodApiBase, ...unique.filter(b => b !== _lastGoodApiBase)];
+    }
+    return unique;
+  }
+
+  function isLocalBase(base) {
+    if (base === '') return !isStaticHost();
+    return base.includes('localhost:8080') || base.includes('127.0.0.1:8080');
   }
 
   function getCurrentUserEmail() {
@@ -49,11 +96,36 @@
     }
   }
 
+  function refreshSnapshotScript() {
+    return new Promise((resolve) => {
+      if (!isStaticHost()) { resolve(false); return; }
+      const oldScript = document.getElementById('autoDynamicSnapshotScript');
+      if (oldScript && oldScript.parentNode) oldScript.parentNode.removeChild(oldScript);
+      const s = document.createElement('script');
+      s.id = 'autoDynamicSnapshotScript';
+      s.src = 'automation_status_snapshot.js?t=' + Date.now();
+      s.async = true;
+      const done = (ok) => {
+        if (window.BOM_AUTOMATION_SNAPSHOT && window.BOM_AUTOMATION_SNAPSHOT.liveTunnelUrl) {
+          _liveTunnelUrl = String(window.BOM_AUTOMATION_SNAPSHOT.liveTunnelUrl).trim().replace(/\/+$/, '');
+        }
+        resolve(ok);
+      };
+      s.onload = () => done(true);
+      s.onerror = () => done(false);
+      document.head.appendChild(s);
+    });
+  }
+
   async function autoApi(endpoint, options) {
     const opts = Object.assign({ cache: 'no-store' }, options || {});
+    const includeAuth = opts.includeAuth !== false;
+    delete opts.includeAuth;
     const hdrs = Object.assign({}, opts.headers || {});
-    const email = getCurrentUserEmail();
-    if (email && !hdrs['X-User-Email']) hdrs['X-User-Email'] = email;
+    if (includeAuth) {
+      const email = getCurrentUserEmail();
+      if (email && !hdrs['X-User-Email']) hdrs['X-User-Email'] = email;
+    }
     opts.headers = hdrs;
     const bases = getApiBases();
     const timeoutMs = opts.timeoutMs || 15000;
@@ -69,26 +141,64 @@
         const r = await fetch(b + endpoint, Object.assign({}, opts, { signal: ctrl ? ctrl.signal : undefined }));
         if (timer) clearTimeout(timer);
         if (r.status === 404 && endpoint.startsWith('/api/automation/')) {
-          _serverNeedsRestart = true;
+          if (isLocalBase(b)) _serverNeedsRestart = true;
           continue;
         }
-        if (r.headers.get('content-type')?.includes('application/json')) {
+        const ct = r.headers.get('content-type') || '';
+        if (ct.includes('application/json')) {
+          const data = await r.json();
           _isLocalLive = true;
           _serverNeedsRestart = false;
-          return await r.json();
+          _lastGoodApiBase = b;
+          stopAutoReconnect();
+          return data;
         }
       } catch (e) {
         if (timer) clearTimeout(timer);
         if (e && (e.name === 'AbortError' || String(e.message || '').includes('aborted'))) {
-          throw new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s. Real browser EBS check may still be running — wait a moment and click Refresh.`);
+          lastErr = new Error(`Request timed out after ${Math.round(timeoutMs / 1000)}s. Backend may be busy — retrying...`);
+          // For read-only requests, try next candidate base instead of giving up immediately
+          if (isMutating) throw lastErr;
+          continue;
         }
         lastErr = e;
         // Never duplicate mutating POST requests across multiple host aliases after starting
-        if (isMutating && b === '') break;
+        if (isMutating && b === _lastGoodApiBase) break;
       }
     }
     _isLocalLive = false;
     throw lastErr || new Error(_serverNeedsRestart ? 'Local server needs restart to load /api/automation/* routes.' : 'Local automation server unreachable.');
+  }
+
+  function stopAutoReconnect() {
+    if (_reconnectTimer) {
+      clearInterval(_reconnectTimer);
+      _reconnectTimer = null;
+    }
+  }
+
+  function isModalOpen() {
+    const ov = document.getElementById('bomAutomationModal');
+    return !!(ov && ov.classList.contains('open'));
+  }
+
+  function startAutoReconnect() {
+    if (_reconnectTimer || _isLocalLive) return;
+    _reconnectTimer = setInterval(async () => {
+      if (_isLocalLive) { stopAutoReconnect(); return; }
+      if (document.hidden && !isModalOpen()) return;
+      try {
+        const res = await autoApi('/api/automation/status', { timeoutMs: 8000, includeAuth: false });
+        if (res && res.ok) {
+          _lastStatus = res;
+          updateHeaderButton(res);
+          stopAutoReconnect();
+          if (isModalOpen()) renderActiveTab();
+        }
+      } catch (e) {
+        // Silently keep retrying on next interval
+      }
+    }, 10000);
   }
 
   function statusPill(val) {
@@ -153,13 +263,17 @@
     if (el) el.classList.remove('open');
   }
 
-  async function refreshStatus() {
+  async function refreshStatus(forceReloadSnapshot) {
+    if (forceReloadSnapshot && isStaticHost()) {
+      await refreshSnapshotScript();
+    }
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const res = await autoApi('/api/automation/status', { timeoutMs: 10000 });
+        const res = await autoApi('/api/automation/status', { timeoutMs: 10000, includeAuth: false });
         if (res && res.ok) {
           _lastStatus = res;
           updateHeaderButton(res);
+          stopAutoReconnect();
           return res;
         }
       } catch (e) {
@@ -174,6 +288,7 @@
       _lastStatus = Object.assign({ ok: true, snapshotFallback: true }, window.BOM_AUTOMATION_SNAPSHOT);
       updateHeaderButton(_lastStatus);
     }
+    startAutoReconnect();
     return _lastStatus;
   }
 
@@ -216,7 +331,7 @@
     _jobPollTimer = setInterval(async () => {
       const elapsedSec = Math.max(1, Math.round((Date.now() - startMs) / 1000));
       try {
-        const jr = await autoApi('/api/automation/job-state', { timeoutMs: 8000 });
+        const jr = await autoApi('/api/automation/job-state', { timeoutMs: 8000, includeAuth: false });
         const job = jr && jr.runningJob;
         if (job && job.running) {
           setRunningUi(true, elapsedSec);
@@ -261,12 +376,18 @@
     const dLatest = st.dailyLatest || null;
     const cats = st.categoryMatrix || [];
 
+    const tunnelHref = getKnownTunnelUrl();
+    const openTunnelBtn = (!_isLocalLive && tunnelHref && isStaticHost())
+      ? `<a class="auto-btn auto-btn-primary" href="${esc(tunnelHref)}" target="_blank" rel="noopener" style="text-decoration:none;">🔗 Open Live Host</a>`
+      : '';
     const modeBanner = !_isLocalLive
       ? `<div class="auto-alert-banner auto-alert-warning"><span class="auto-alert-text">${
           _serverNeedsRestart
             ? '🔄 Local server is running an older version without <code>/api/automation/*</code> routes. Restart <code>start_server.bat</code> on this PC, then click Refresh.'
-            : '⚠️ Showing last synced snapshot (GitHub Pages / offline view). Start <code>start_server.bat</code> on host PC for live controls, credential vault updates, and manual sync runs.'
-        }</span><button type="button" class="auto-btn auto-btn-ghost" id="btnAutoBannerRetry">↻ Retry Live</button></div>`
+            : (isStaticHost()
+                ? '⚠️ Showing last synced snapshot (GitHub Pages / offline view). Live server not reachable yet — auto-retrying in background. Start <code>start_server.bat</code> on host PC or open the Live Host tunnel link for live controls.'
+                : '⚠️ Connecting to local server (<code>start_server.bat</code>)... Showing last synced snapshot and auto-retrying in background.')
+        }</span><div class="auto-row">${openTunnelBtn}<button type="button" class="auto-btn auto-btn-ghost" id="btnAutoBannerRetry">↻ Retry Live</button></div></div>`
       : '';
     const pwBanner = (pw.message && !pw.rotatedThisMonth && pw.status !== 'disabled')
       ? `<div class="auto-alert-banner auto-alert-${esc(pw.severity || 'warning')}"><span class="auto-alert-text">🔑 ${esc(pw.message)}</span><button type="button" class="auto-btn auto-btn-warn" id="btnAutoJumpCreds">Update Credentials</button></div>`
@@ -379,9 +500,14 @@
       };
     }
     const retryBannerBtn = document.getElementById('btnAutoBannerRetry');
-    if (retryBannerBtn) retryBannerBtn.onclick = async () => { await refreshStatus(); renderOverview(body); };
+    if (retryBannerBtn) retryBannerBtn.onclick = async () => {
+      retryBannerBtn.disabled = true;
+      retryBannerBtn.textContent = '⏳ Connecting...';
+      await refreshStatus(true);
+      renderOverview(body);
+    };
     const refBtn = document.getElementById('btnAutoRefresh');
-    if (refBtn) refBtn.onclick = async () => { await refreshStatus(); renderOverview(body); };
+    if (refBtn) refBtn.onclick = async () => { await refreshStatus(true); renderOverview(body); };
 
     if (runningJob) {
       startJobPolling(body, actionLabelFromName(runningJob.action), runningJob.startedAt);
@@ -794,7 +920,7 @@
     ov.classList.add('open');
     ov.querySelectorAll('.auto-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === _activeTab));
     document.getElementById('autoModalBody').innerHTML = '<div class="auto-panel">Loading live synchronization telemetry...</div>';
-    await refreshStatus();
+    await refreshStatus(!_isLocalLive);
     renderActiveTab();
   }
 
