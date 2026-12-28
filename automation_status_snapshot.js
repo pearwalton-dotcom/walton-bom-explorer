@@ -437,5 +437,5 @@ window.BOM_AUTOMATION_SNAPSHOT = {
     "rotatedThisMonth": true,
     "message": "EBS password rotated for 2026-12."
   },
-  "liveTunnelUrl": "https://advances-defence-lap-secret.trycloudflare.com"
+  "liveTunnelUrl": "https://philip-subsidiary-luis-award.trycloudflare.com"
 };
