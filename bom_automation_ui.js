@@ -677,7 +677,7 @@
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ userId, password, testConnection }),
-            timeoutMs: testConnection ? 30000 : 15000,
+            timeoutMs: testConnection ? 60000 : 20000,
           });
           document.getElementById('inpAutoEbsPass').value = '';
           const linksHtml = (Array.isArray(r.discoveredLinks) && r.discoveredLinks.length)
