@@ -610,17 +610,33 @@
     }
   }
 
+  function buildModeBannerHtml(customSuffix) {
+    if (_isLocalLive) return '';
+    const tunnelHref = getKnownTunnelUrl();
+    const openTunnelBtn = (tunnelHref && isStaticHost())
+      ? `<a class="auto-btn auto-btn-primary" href="${esc(tunnelHref)}" target="_blank" rel="noopener" style="text-decoration:none;">🔗 Open Live Host</a>`
+      : '';
+    const text = _serverNeedsRestart
+      ? '🔄 Local server is running an older version without <code>/api/automation/*</code> routes. Restart <code>start_server.bat</code> on this PC, then click Refresh.'
+      : (isStaticHost()
+          ? `⚠️ Showing last synced snapshot (GitHub Pages / offline view). Start <code>start_server.bat</code> on host PC and open <code>http://localhost:8080/</code> ${customSuffix || 'for live controls.'}`
+          : `⚠️ Connecting to local server (<code>start_server.bat</code>)... Showing last synced snapshot and auto-retrying in background.`);
+    return `<div class="auto-alert-banner auto-alert-warning"><span class="auto-alert-text">${text}</span><div class="auto-row">${openTunnelBtn}<button type="button" class="auto-btn auto-btn-ghost" id="btnAutoBannerRetry">↻ Retry Live</button></div></div>`;
+  }
+
   function renderCredentials(body) {
     const pw = (_lastStatus && _lastStatus.passwordRotation) || {};
     const meta = pw.credentialsMeta || {};
+    const offlineCredBanner = buildModeBannerHtml('to unlock &amp; edit EBS User ID / Password securely.');
     body.innerHTML = `
+      ${offlineCredBanner}
       <div class="auto-alert-banner auto-alert-${esc(pw.severity || 'info')}">
         <span>${esc(pw.message || 'Monthly EBS password rotation policy: 1st to 5th of every month (Asia/Dhaka).')}</span>
       </div>
       <div class="auto-panel">
-        <div class="auto-panel-title"><span>Admin-Only Secure EBS Credential Management (Windows DPAPI Vault)</span></div>
+        <div class="auto-panel-title"><span>Admin-Only Secure EBS Credential Management (Machine-Scoped DPAPI Vault — User-Profile Independent)</span></div>
         <div style="font-size:11.5px; color:#94a3b8; margin-bottom:10px;">
-          Passwords are <strong>never</strong> stored in plaintext, browser localStorage, frontend JS, or Google Drive. Stored strictly encrypted via server-side DPAPI vault / environment variables.
+          Passwords are <strong>never</strong> stored in plaintext, browser localStorage, frontend JS, or Google Drive. Stored encrypted via <strong>LocalMachine DPAPI</strong> (works across <em>all</em> Windows user profiles &amp; Task Scheduler accounts on this host PC) or <code>WBOM_EBS_PASS</code> env var.
         </div>
         <div class="auto-form-grid" style="margin-bottom:12px;">
           <div class="auto-kpi-card"><div class="auto-kpi-label">Configured User ID</div><div class="auto-kpi-value">${esc(meta.userId || '(Not set)')}</div></div>
@@ -642,6 +658,8 @@
     `;
     const saveBtn = document.getElementById('btnAutoSaveCreds');
     const testBtn = document.getElementById('btnAutoTestConn');
+    const credRetryBtn = document.getElementById('btnAutoBannerRetry');
+    if (credRetryBtn) credRetryBtn.onclick = async () => { await refreshStatus(true); renderCredentials(body); };
     if (saveBtn) {
       saveBtn.onclick = async () => {
         const msg = document.getElementById('autoCredMsg');
