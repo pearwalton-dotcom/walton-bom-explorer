@@ -392,9 +392,11 @@
     const pwBanner = (pw.message && !pw.rotatedThisMonth && pw.status !== 'disabled')
       ? `<div class="auto-alert-banner auto-alert-${esc(pw.severity || 'warning')}"><span class="auto-alert-text">🔑 ${esc(pw.message)}</span><button type="button" class="auto-btn auto-btn-warn" id="btnAutoJumpCreds">Update Credentials</button></div>`
       : '';
+    const fbReasonRaw = String(src.fallbackReason || '');
+    const fbIsObsoleteDriver = ebs.readyForLiveRetrieval && /playwright|selenium|browser automation driver/i.test(fbReasonRaw);
     const fbIsRepoInfo = (ebs.integrationMethod || 'disabled') === 'disabled' && String(src.label || '').toLowerCase().includes('local active bom repo');
-    const fbBanner = (src.priority && src.priority >= 2 && src.fallbackReason)
-      ? `<div class="auto-alert-banner ${fbIsRepoInfo ? 'auto-alert-info' : 'auto-alert-warning'}"><span class="auto-alert-text">${fbIsRepoInfo ? 'ℹ️' : '⚠️'} Active Source (Priority ${esc(src.priority)} — <strong>${esc(src.label)}</strong>): ${esc(src.fallbackReason)}</span></div>`
+    const fbBanner = (src.priority && src.priority >= 2 && fbReasonRaw && !fbIsObsoleteDriver)
+      ? `<div class="auto-alert-banner ${fbIsRepoInfo ? 'auto-alert-info' : 'auto-alert-warning'}"><span class="auto-alert-text">${fbIsRepoInfo ? 'ℹ️' : '⚠️'} Active Source (Priority ${esc(src.priority)} — <strong>${esc(src.label)}</strong>): ${esc(fbReasonRaw)}</span></div>`
       : '';
 
     const runningJob = (st.runningJob && st.runningJob.running) ? st.runningJob : null;
