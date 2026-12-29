@@ -110,7 +110,8 @@
     }, opts.headers || {});
     if (opts.auth !== false && _session && _session.access_token) {
       headers.Authorization = `Bearer ${_session.access_token}`;
-    } else if (!headers.Authorization) {
+    } else if (!headers.Authorization && cfg.anonKey.startsWith('eyJ')) {
+      // Only send Authorization: Bearer for legacy JWT anon keys; newer sb_publishable_* keys use apikey header only.
       headers.Authorization = `Bearer ${cfg.anonKey}`;
     }
     const fetchOpts = {

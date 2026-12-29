@@ -20,9 +20,13 @@ jobs:
             exit 0
           fi
           URL="${SUPABASE_URL%/}/rest/v1/rpc/keepalive_ping"
+          AUTH_HEADER=()
+          if [[ "$SUPABASE_ANON_KEY" == eyJ* ]]; then
+            AUTH_HEADER=(-H "Authorization: Bearer $SUPABASE_ANON_KEY")
+          fi
           RESP=$(curl -sS -w "\n%{http_code}" -X POST "$URL" \
             -H "apikey: $SUPABASE_ANON_KEY" \
-            -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            "${AUTH_HEADER[@]}" \
             -H "Content-Type: application/json" \
             -d '{}')
           CODE=$(echo "$RESP" | tail -n1)
