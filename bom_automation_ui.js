@@ -18,6 +18,7 @@
   let _lastGoodApiBase = null;
   let _liveTunnelUrl = '';
   let _reconnectTimer = null;
+  let _reconnectAttempts = 0;
   let _jobPollTimer = null;
   let _lastActionBannerHtml = '';
 
@@ -130,6 +131,7 @@
     const bases = getApiBases();
     const timeoutMs = opts.timeoutMs || 15000;
     const isMutating = String(opts.method || 'GET').toUpperCase() !== 'GET';
+    const perBaseTimeoutMs = (!isMutating && bases.length > 1) ? Math.min(timeoutMs, 5000) : timeoutMs;
     let lastErr = null;
     _serverNeedsRestart = false;
     for (const b of bases) {
@@ -137,7 +139,7 @@
       let timer = null;
       try {
         ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-        timer = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+        timer = ctrl ? setTimeout(() => ctrl.abort(), perBaseTimeoutMs) : null;
         const r = await fetch(b + endpoint, Object.assign({}, opts, { signal: ctrl ? ctrl.signal : undefined }));
         if (timer) clearTimeout(timer);
         if (r.status === 404 && endpoint.startsWith('/api/automation/')) {
@@ -184,11 +186,17 @@
 
   function startAutoReconnect() {
     if (_reconnectTimer || _isLocalLive) return;
+    _reconnectAttempts = 0;
     _reconnectTimer = setInterval(async () => {
       if (_isLocalLive) { stopAutoReconnect(); return; }
       if (document.hidden && !isModalOpen()) return;
+      _reconnectAttempts++;
       try {
-        const res = await autoApi('/api/automation/status', { timeoutMs: 8000, includeAuth: false });
+        // Periodically reload automation_status_snapshot.js on static hosts to auto-discover rotated tunnel URLs
+        if (isStaticHost() && _reconnectAttempts % 2 === 1) {
+          await refreshSnapshotScript();
+        }
+        const res = await autoApi('/api/automation/status', { timeoutMs: 5000, includeAuth: false });
         if (res && res.ok) {
           _lastStatus = res;
           updateHeaderButton(res);
@@ -198,7 +206,7 @@
       } catch (e) {
         // Silently keep retrying on next interval
       }
-    }, 10000);
+    }, 8000);
   }
 
   function statusPill(val) {
@@ -628,6 +636,18 @@
     const pw = (_lastStatus && _lastStatus.passwordRotation) || {};
     const meta = pw.credentialsMeta || {};
     const offlineCredBanner = buildModeBannerHtml('to unlock &amp; edit EBS User ID / Password securely.');
+    const userIdDisplay = meta.userId
+      ? esc(meta.userId)
+      : ((!_isLocalLive && pw.rotatedThisMonth) ? 'Protected (Live Host)' : '(Not set)');
+    const vaultPillVal = meta.passwordConfigured
+      ? `configured (${meta.passwordSource})`
+      : ((!_isLocalLive && pw.rotatedThisMonth) ? 'configured (live host only)' : 'not_configured');
+    const rotatedDisplay = meta.rotatedAt
+      ? esc(String(meta.rotatedAt).slice(0, 19).replace('T', ' '))
+      : ((!_isLocalLive && pw.rotatedThisMonth) ? esc(`${pw.currentMonth || 'Current month'} (verified)`) : '—');
+    const testPillVal = meta.lastTestStatus
+      ? meta.lastTestStatus
+      : ((!_isLocalLive && pw.rotatedThisMonth) ? 'live host only' : 'untested');
     body.innerHTML = `
       ${offlineCredBanner}
       <div class="auto-alert-banner auto-alert-${esc(pw.severity || 'info')}">
@@ -639,10 +659,10 @@
           Passwords are <strong>never</strong> stored in plaintext, browser localStorage, frontend JS, or Google Drive. Stored encrypted via <strong>LocalMachine DPAPI</strong> (works across <em>all</em> Windows user profiles &amp; Task Scheduler accounts on this host PC) or <code>WBOM_EBS_PASS</code> env var.
         </div>
         <div class="auto-form-grid" style="margin-bottom:12px;">
-          <div class="auto-kpi-card"><div class="auto-kpi-label">Configured User ID</div><div class="auto-kpi-value">${esc(meta.userId || '(Not set)')}</div></div>
-          <div class="auto-kpi-card"><div class="auto-kpi-label">Vault Password</div><div class="auto-kpi-value">${statusPill(meta.passwordConfigured ? `configured (${meta.passwordSource})` : 'not_configured')}</div></div>
-          <div class="auto-kpi-card"><div class="auto-kpi-label">Last Rotated</div><div class="auto-kpi-value">${esc(meta.rotatedAt ? String(meta.rotatedAt).slice(0, 19).replace('T', ' ') : '—')}</div></div>
-          <div class="auto-kpi-card"><div class="auto-kpi-label">Last Connection Test</div><div class="auto-kpi-value">${statusPill(meta.lastTestStatus || 'untested')}</div></div>
+          <div class="auto-kpi-card"><div class="auto-kpi-label">Configured User ID</div><div class="auto-kpi-value">${userIdDisplay}</div></div>
+          <div class="auto-kpi-card"><div class="auto-kpi-label">Vault Password</div><div class="auto-kpi-value">${statusPill(vaultPillVal)}</div></div>
+          <div class="auto-kpi-card"><div class="auto-kpi-label">Last Rotated</div><div class="auto-kpi-value">${rotatedDisplay}</div></div>
+          <div class="auto-kpi-card"><div class="auto-kpi-label">Last Connection Test</div><div class="auto-kpi-value">${statusPill(testPillVal)}</div></div>
         </div>
         <div class="auto-form-grid">
           <label class="auto-field">EBS User ID <input type="text" id="inpAutoEbsUser" value="${esc(meta.userId || '')}" placeholder="Authorized EBS User ID" ${!_isLocalLive ? 'disabled' : ''}></label>
