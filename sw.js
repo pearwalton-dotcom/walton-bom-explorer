@@ -1,5 +1,5 @@
 /* Walton BOM Live PWA Service Worker (Strict No-Store Live First) */
-const CACHE_NAME = 'walton-bom-shell-v32';
+const CACHE_NAME = 'walton-bom-shell-v33';
 const SHELL_ASSETS = [
   './manifest.json',
   './icons/icon-192.png'
@@ -33,6 +33,10 @@ self.addEventListener('fetch', (event) => {
     url.pathname.indexOf('/boms/') !== -1 ||
     url.pathname.indexOf('version_state.json') !== -1 ||
     url.pathname.indexOf('system_version.js') !== -1 ||
+    url.pathname.indexOf('supabase_config.js') !== -1 ||
+    url.pathname.indexOf('supabase_bridge.js') !== -1 ||
+    url.pathname.indexOf('bom_automation_ui.js') !== -1 ||
+    url.pathname.indexOf('automation_status_snapshot.js') !== -1 ||
     url.pathname.indexOf('rm_where_used_data.js') !== -1 ||
     url.pathname.indexOf('active_bom_catalog.js') !== -1 ||
     url.pathname.indexOf('boms_manifest.js') !== -1 ||
