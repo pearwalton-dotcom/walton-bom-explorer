@@ -240,12 +240,16 @@
             <div class="auto-modal-title"><span>⚙️</span> Enterprise BOM Automation &amp; Sync Control Center</div>
             <div class="auto-modal-sub" id="autoHeaderSub">Oracle EBS • Google Drive Rolling Archive • Data Source Manager • Password Rotation (Asia/Dhaka)</div>
           </div>
-          <button type="button" class="auto-close-btn" id="btnCloseAutoModal" aria-label="Close">✕</button>
+          <div class="auto-row">
+            <span class="auto-cloud-chip" id="autoCloudSessionChip" style="display:none;"></span>
+            <button type="button" class="auto-close-btn" id="btnCloseAutoModal" aria-label="Close">✕</button>
+          </div>
         </div>
         <div class="auto-tabs" id="autoModalTabs">
           <button type="button" class="auto-tab-btn active" data-tab="overview">📊 Monitoring Dashboard</button>
           <button type="button" class="auto-tab-btn" data-tab="history">📜 Sync History</button>
           <button type="button" class="auto-tab-btn" data-tab="credentials">🔐 Password Rotation &amp; EBS Auth</button>
+          <button type="button" class="auto-tab-btn" data-tab="access">👥 Owners &amp; Access <span class="auto-badge-dot" id="autoAccessTabBadge" style="display:none;">0</span></button>
           <button type="button" class="auto-tab-btn" data-tab="settings">🛠️ Admin Settings</button>
           <button type="button" class="auto-tab-btn" data-tab="audit">🛡️ Audit Log</button>
         </div>
@@ -271,6 +275,42 @@
     if (el) el.classList.remove('open');
   }
 
+  function getCloudState() {
+    if (window.SupabaseBridge && typeof window.SupabaseBridge.getState === 'function') {
+      return window.SupabaseBridge.getState();
+    }
+    return {
+      configured: false, signedIn: false, role: 'guest',
+      isOwner: false, isAdmin: false, canAccessEbs: false,
+      canManageDrive: false, canManageUsers: false,
+      notifications: [], pendingRequests: [], allRequests: [], badgeCount: 0,
+    };
+  }
+
+  function updateCloudBadges() {
+    const cs = getCloudState();
+    const n = Number(cs.badgeCount || 0);
+    const tabBadge = document.getElementById('autoAccessTabBadge');
+    if (tabBadge) {
+      tabBadge.textContent = String(n);
+      tabBadge.style.display = n > 0 ? 'inline-flex' : 'none';
+    }
+    const chip = document.getElementById('autoCloudSessionChip');
+    if (chip) {
+      if (cs.signedIn && cs.profile) {
+        const ebsTag = cs.canAccessEbs ? 'EBS ✓' : 'No EBS';
+        chip.textContent = `${cs.profile.email} • ${String(cs.role || 'viewer').toUpperCase()} • ${ebsTag}`;
+        chip.style.display = 'inline-flex';
+      } else if (cs.configured) {
+        chip.textContent = 'Cloud: Signed Out';
+        chip.style.display = 'inline-flex';
+      } else {
+        chip.style.display = 'none';
+      }
+    }
+    updateHeaderButton(_lastStatus);
+  }
+
   async function refreshStatus(forceReloadSnapshot) {
     if (forceReloadSnapshot && isStaticHost()) {
       await refreshSnapshotScript();
@@ -290,6 +330,20 @@
           continue;
         }
         _isLocalLive = false;
+      }
+    }
+    // PC-independent cloud archive fallback via Supabase (works anywhere in the world!)
+    if (window.SupabaseBridge && window.SupabaseBridge.isConfigured()) {
+      const cs = getCloudState();
+      if (cs.signedIn) {
+        try {
+          const cloudRes = await window.SupabaseBridge.fetchCloudStatus();
+          if (cloudRes && cloudRes.ok) {
+            _lastStatus = cloudRes;
+            updateHeaderButton(cloudRes);
+            return cloudRes;
+          }
+        } catch (e) {}
       }
     }
     if (window.BOM_AUTOMATION_SNAPSHOT) {
@@ -365,16 +419,62 @@
 
   function updateHeaderButton(st) {
     const btn = document.getElementById('btnHeaderAutomationCenter');
-    if (!btn || !st) return;
-    const pw = st.passwordRotation || {};
-    const badge = (pw.status === 'pending_rotation' || pw.status === 'overdue') && !pw.rotatedThisMonth ? ' • 🔑' : '';
-    btn.innerHTML = `<span>⚙️</span> <span class="gdrive-btn-text">Sync Monitor${badge}</span>`;
-    const srcLbl = (st.activeSource && st.activeSource.label) || 'No Valid Source';
-    btn.title = `Active Source: ${srcLbl}${_isLocalLive ? ' (Live Server)' : ' (Snapshot View)'}`;
+    if (!btn) return;
+    const cs = getCloudState();
+    const pw = (st && st.passwordRotation) || {};
+    const pwBadge = (pw.status === 'pending_rotation' || pw.status === 'overdue') && !pw.rotatedThisMonth && (!cs.signedIn || cs.canAccessEbs) ? ' • 🔑' : '';
+    const notifBadge = cs.badgeCount > 0 ? ` <span class="auto-badge-dot">${esc(cs.badgeCount)}</span>` : '';
+    btn.innerHTML = `<span>⚙️</span> <span class="gdrive-btn-text">Sync Monitor${pwBadge}</span>${notifBadge}`;
+    const srcLbl = (st && st.activeSource && st.activeSource.label) || 'Archive Snapshot';
+    btn.title = `Active Source: ${srcLbl}${_isLocalLive ? ' (Live Server)' : (cs.signedIn ? ' (Cloud Archive)' : ' (Snapshot View)')}${cs.badgeCount > 0 ? ` • ${cs.badgeCount} notification(s)` : ''}`;
+  }
+
+  function renderNeedAccessBanner(capability, title, detail) {
+    const cs = getCloudState();
+    const isPending =
+      (capability === 'ebs_access' && cs.hasPendingEbsRequest) ||
+      (capability === 'drive_access' && cs.hasPendingDriveRequest) ||
+      (capability === 'admin_access' && cs.hasPendingAdminRequest);
+    const btnHtml = cs.signedIn
+      ? (isPending
+          ? `<span class="auto-pill auto-pill-amber">● Request Pending Review</span>`
+          : `<button type="button" class="auto-btn auto-btn-warn" data-req-cap="${esc(capability)}">🔔 Request Access</button>`)
+      : `<button type="button" class="auto-btn auto-btn-primary" id="btnAutoJumpAccessTab">🔐 Sign In / Access</button>`;
+    return `<div class="auto-alert-banner auto-alert-warning"><span class="auto-alert-text">🔒 <strong>${esc(title)}</strong> — ${esc(detail)}</span><div class="auto-row">${btnHtml}</div></div>`;
+  }
+
+  function wireNeedAccessButtons(container) {
+    if (!container) return;
+    const jump = container.querySelector('#btnAutoJumpAccessTab');
+    if (jump) {
+      jump.onclick = () => {
+        _activeTab = 'access';
+        document.querySelectorAll('#autoModalTabs .auto-tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === 'access'));
+        renderActiveTab();
+      };
+    }
+    container.querySelectorAll('[data-req-cap]').forEach(btn => {
+      btn.onclick = async () => {
+        const cap = btn.getAttribute('data-req-cap');
+        const reason = window.prompt('Optional note for Owner / Admin (why you need this access):', '') || '';
+        btn.disabled = true;
+        btn.textContent = 'Sending...';
+        try {
+          const r = await window.SupabaseBridge.requestAccess(cap, reason);
+          if (r && r.ok === false) alert(r.error || 'Could not submit request.');
+          renderActiveTab();
+        } catch (e) {
+          alert('Request failed: ' + (e.message || e));
+          btn.disabled = false;
+          btn.textContent = '🔔 Request Access';
+        }
+      };
+    });
   }
 
   function renderOverview(body) {
     const st = _lastStatus || {};
+    const cs = getCloudState();
     const src = st.activeSource || {};
     const ebs = st.ebsCapabilities || st.ebs || {};
     const gd = st.googleDriveStatus || st.googleDrive || {};
@@ -383,35 +483,44 @@
     const mLatest = st.monthlyLatest || null;
     const dLatest = st.dailyLatest || null;
     const cats = st.categoryMatrix || [];
+    const ebsLockedByCloud = cs.configured && cs.signedIn && !cs.canAccessEbs;
 
     const tunnelHref = getKnownTunnelUrl();
     const openTunnelBtn = (!_isLocalLive && tunnelHref && isStaticHost())
       ? `<a class="auto-btn auto-btn-primary" href="${esc(tunnelHref)}" target="_blank" rel="noopener" style="text-decoration:none;">🔗 Open Live Host</a>`
       : '';
+    const archiveModeInfo = !_isLocalLive && (st.cloudMode || (cs.configured && cs.signedIn) || (window.SupabaseBridge && window.SupabaseBridge.getConfig().archiveFirstMode && src.sourceSyncedAt));
+    const syncedLabel = src.sourceSyncedAt ? String(src.sourceSyncedAt).slice(0, 19).replace('T', ' ') : 'Latest saved';
     const modeBanner = !_isLocalLive
-      ? `<div class="auto-alert-banner auto-alert-warning"><span class="auto-alert-text">${
-          _serverNeedsRestart
-            ? '🔄 Local server is running an older version without <code>/api/automation/*</code> routes. Restart <code>start_server.bat</code> on this PC, then click Refresh.'
-            : (isStaticHost()
-                ? '⚠️ Showing last synced snapshot (GitHub Pages / offline view). Live server not reachable yet — auto-retrying in background. Start <code>start_server.bat</code> on host PC or open the Live Host tunnel link for live controls.'
-                : '⚠️ Connecting to local server (<code>start_server.bat</code>)... Showing last synced snapshot and auto-retrying in background.')
-        }</span><div class="auto-row">${openTunnelBtn}<button type="button" class="auto-btn auto-btn-ghost" id="btnAutoBannerRetry">↻ Retry Live</button></div></div>`
+      ? (archiveModeInfo
+          ? `<div class="auto-alert-banner auto-alert-info"><span class="auto-alert-text">📦 <strong>Archive Snapshot Mode</strong> — Showing last synced BOM data (${esc(syncedLabel)}). Works PC-independently anywhere; live EBS controls stay paused while offline or deactivated.</span><div class="auto-row">${openTunnelBtn}<button type="button" class="auto-btn auto-btn-ghost" id="btnAutoBannerRetry">↻ Check Live</button></div></div>`
+          : `<div class="auto-alert-banner auto-alert-warning"><span class="auto-alert-text">${
+              _serverNeedsRestart
+                ? '🔄 Local server is running an older version without <code>/api/automation/*</code> routes. Restart <code>start_server.bat</code> on this PC, then click Refresh.'
+                : (isStaticHost()
+                    ? '⚠️ Showing last synced snapshot (GitHub Pages / offline view). Live server not reachable yet — auto-retrying in background. Start <code>start_server.bat</code> on host PC or sign in via <strong>Owners &amp; Access</strong> for cloud archive.'
+                    : '⚠️ Connecting to local server (<code>start_server.bat</code>)... Showing last synced snapshot and auto-retrying in background.')
+            }</span><div class="auto-row">${openTunnelBtn}<button type="button" class="auto-btn auto-btn-ghost" id="btnAutoBannerRetry">↻ Retry Live</button></div></div>`)
       : '';
-    const pwBanner = (pw.message && !pw.rotatedThisMonth && pw.status !== 'disabled')
+    const needEbsBanner = ebsLockedByCloud
+      ? renderNeedAccessBanner('ebs_access', 'Need EBS Access', 'You can view all last synced BOM data. Request EBS Access to receive EBS updates & unlock sync controls.')
+      : '';
+    const pwBanner = (pw.message && !pw.rotatedThisMonth && pw.status !== 'disabled' && !ebsLockedByCloud)
       ? `<div class="auto-alert-banner auto-alert-${esc(pw.severity || 'warning')}"><span class="auto-alert-text">🔑 ${esc(pw.message)}</span><button type="button" class="auto-btn auto-btn-warn" id="btnAutoJumpCreds">Update Credentials</button></div>`
       : '';
     const fbReasonRaw = String(src.fallbackReason || '');
     const fbIsObsoleteDriver = ebs.readyForLiveRetrieval && /playwright|selenium|browser automation driver/i.test(fbReasonRaw);
     const fbIsRepoInfo = (ebs.integrationMethod || 'disabled') === 'disabled' && String(src.label || '').toLowerCase().includes('local active bom repo');
-    const fbBanner = (src.priority && src.priority >= 2 && fbReasonRaw && !fbIsObsoleteDriver)
+    const fbBanner = (src.priority && src.priority >= 2 && fbReasonRaw && !fbIsObsoleteDriver && !st.cloudMode)
       ? `<div class="auto-alert-banner ${fbIsRepoInfo ? 'auto-alert-info' : 'auto-alert-warning'}"><span class="auto-alert-text">${fbIsRepoInfo ? 'ℹ️' : '⚠️'} Active Source (Priority ${esc(src.priority)} — <strong>${esc(src.label)}</strong>): ${esc(fbReasonRaw)}</span></div>`
       : '';
 
     const runningJob = (st.runningJob && st.runningJob.running) ? st.runningJob : null;
-    const disableRunBtns = !_isLocalLive || !!runningJob;
+    const disableRunBtns = !_isLocalLive || !!runningJob || ebsLockedByCloud;
 
     body.innerHTML = `
       ${modeBanner}
+      ${needEbsBanner}
       ${pwBanner}
       ${fbBanner}
       <div class="auto-kpi-grid">
@@ -518,6 +627,7 @@
     };
     const refBtn = document.getElementById('btnAutoRefresh');
     if (refBtn) refBtn.onclick = async () => { await refreshStatus(true); renderOverview(body); };
+    wireNeedAccessButtons(body);
 
     if (runningJob) {
       startJobPolling(body, actionLabelFromName(runningJob.action), runningJob.startedAt);
@@ -620,6 +730,13 @@
 
   function buildModeBannerHtml(customSuffix) {
     if (_isLocalLive) return '';
+    const cs = getCloudState();
+    const st = _lastStatus || {};
+    const src = st.activeSource || {};
+    if (st.cloudMode || (cs.configured && cs.signedIn)) {
+      const syncedLabel = src.sourceSyncedAt ? String(src.sourceSyncedAt).slice(0, 19).replace('T', ' ') : 'Latest saved';
+      return `<div class="auto-alert-banner auto-alert-info"><span class="auto-alert-text">📦 <strong>Archive Snapshot Mode</strong> (Last synced: ${esc(syncedLabel)}). Credentials can only be edited when connected to the host PC server.</span><div class="auto-row"><button type="button" class="auto-btn auto-btn-ghost" id="btnAutoBannerRetry">↻ Check Live</button></div></div>`;
+    }
     const tunnelHref = getKnownTunnelUrl();
     const openTunnelBtn = (tunnelHref && isStaticHost())
       ? `<a class="auto-btn auto-btn-primary" href="${esc(tunnelHref)}" target="_blank" rel="noopener" style="text-decoration:none;">🔗 Open Live Host</a>`
@@ -633,6 +750,21 @@
   }
 
   function renderCredentials(body) {
+    const cs = getCloudState();
+    if (cs.configured && cs.signedIn && !cs.canAccessEbs) {
+      body.innerHTML = `
+        ${renderNeedAccessBanner('ebs_access', 'Need EBS Access', 'Your account does not currently have EBS access. An Owner or User-Manager can approve your request in-app.')}
+        <div class="auto-panel">
+          <div class="auto-panel-title"><span>🔒 EBS Credentials &amp; Password Rotation (Restricted)</span></div>
+          <div style="font-size:12px; opacity:0.88; line-height:1.5;">
+            You can continue using all BOM Verification, Observation, Modification, and last synced Archive views without interruption.
+            Only admins with <code>can_access_ebs</code> permission can view EBS rotation updates, trigger live syncs, or manage EBS credentials.
+          </div>
+        </div>
+      `;
+      wireNeedAccessButtons(body);
+      return;
+    }
     const pw = (_lastStatus && _lastStatus.passwordRotation) || {};
     const meta = pw.credentialsMeta || {};
     const offlineCredBanner = buildModeBannerHtml('to unlock &amp; edit EBS User ID / Password securely.');
@@ -648,6 +780,22 @@
     const testPillVal = meta.lastTestStatus
       ? meta.lastTestStatus
       : ((!_isLocalLive && pw.rotatedThisMonth) ? 'live host only' : 'untested');
+    const cloudEbsHandoverHtml = (cs.configured && cs.signedIn && (cs.isOwner || cs.canAccessEbs))
+      ? `<div class="auto-panel" style="margin-top:12px;">
+          <div class="auto-panel-title"><span>Cloud EBS Status / Handover Notice</span></div>
+          <div style="font-size:11.5px; opacity:0.85; margin-bottom:8px;">If an employee's EBS ID is deactivated, mark the cloud state below so active Owners/Admins get an in-app alert while the last synced BOM archive stays live for everyone.</div>
+          <div class="auto-row">
+            <select id="selCloudEbsStatus" style="padding:7px 10px;border-radius:8px;border:1px solid #64748b;background:#0f172a;color:#f8fafc;font-size:12px;">
+              <option value="active">active (Live EBS reachable)</option>
+              <option value="archive_only">archive_only (Frozen last synced snapshot)</option>
+              <option value="deactivated">deactivated (EBS ID deactivated — handover needed)</option>
+              <option value="unreachable">unreachable (Outside office network)</option>
+            </select>
+            <button type="button" class="auto-btn auto-btn-warn" id="btnReportCloudEbsStatus">📢 Update Cloud EBS Status</button>
+            <span id="msgCloudEbsStatus" style="font-size:12px;"></span>
+          </div>
+        </div>`
+      : '';
     body.innerHTML = `
       ${offlineCredBanner}
       <div class="auto-alert-banner auto-alert-${esc(pw.severity || 'info')}">
@@ -675,7 +823,25 @@
         </div>
         <div id="autoCredMsg" style="margin-top:10px; font-size:12px;"></div>
       </div>
+      ${cloudEbsHandoverHtml}
     `;
+    const btnCloudEbs = document.getElementById('btnReportCloudEbsStatus');
+    if (btnCloudEbs) {
+      btnCloudEbs.onclick = async () => {
+        const msg = document.getElementById('msgCloudEbsStatus');
+        const stVal = document.getElementById('selCloudEbsStatus').value;
+        btnCloudEbs.disabled = true;
+        try {
+          await window.SupabaseBridge.reportEbsStatus(stVal, `Marked ${stVal} via Control Center. Last synced BOM archive remains available.`);
+          if (msg) msg.innerHTML = '<span style="color:#4ade80;">✓ Cloud status updated &amp; active admins notified.</span>';
+          await refreshStatus();
+        } catch (e) {
+          if (msg) msg.innerHTML = `<span style="color:#f87171;">${esc(e.message)}</span>`;
+        } finally {
+          btnCloudEbs.disabled = false;
+        }
+      };
+    }
     const saveBtn = document.getElementById('btnAutoSaveCreds');
     const testBtn = document.getElementById('btnAutoTestConn');
     const credRetryBtn = document.getElementById('btnAutoBannerRetry');
@@ -908,9 +1074,321 @@
     }
   }
 
+  async function renderAccess(body) {
+    const sb = window.SupabaseBridge;
+    const cs = getCloudState();
+    if (!sb || !cs.configured) {
+      body.innerHTML = `
+        <div class="auto-alert-banner auto-alert-info">
+          <span class="auto-alert-text">☁️ <strong>PC-Independent Cloud Auth &amp; Multi-Owner RBAC (Supabase Free)</strong> is ready to connect. Zero credit card required.</span>
+        </div>
+        <div class="auto-panel">
+          <div class="auto-panel-title"><span>3-Step Setup (2 Minutes)</span></div>
+          <ol style="font-size:12px; line-height:1.75; padding-left:18px; margin:0;">
+            <li>Create a free project at <strong>supabase.com</strong> (no credit card required).</li>
+            <li>Open <strong>SQL Editor</strong> → paste the full contents of <code>supabase_schema.sql</code> → click <strong>Run</strong>.</li>
+            <li>Copy <strong>Project URL</strong> &amp; public <strong>anon key</strong> into <code>supabase_config.js</code>, then push (or add <code>SUPABASE_URL</code> &amp; <code>SUPABASE_ANON_KEY</code> to GitHub Repo Secrets for automatic 3-day keep-alive).</li>
+          </ol>
+          <div style="font-size:11.5px; opacity:0.8; margin-top:10px;">
+            Once connected: the <strong>1st account</strong> that signs up becomes Primary Owner. You can add multiple Owners/Admins, transfer ownership safely, control who has <code>EBS Access</code>, and send/approve instant in-app <strong>Need Access</strong> notifications — all even when this PC is completely off!
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    if (!cs.signedIn) {
+      body.innerHTML = `
+        <div class="auto-panel" style="max-width:480px; margin:0 auto;">
+          <div class="auto-panel-title"><span>🔐 Cloud Sign In (PC-Independent Access)</span></div>
+          <div style="font-size:11.5px; opacity:0.82; margin-bottom:12px;">
+            Sign in with your dashboard Email &amp; Password from anywhere in the world. Separate from Oracle EBS credentials — last synced BOM data stays viewable even if EBS is offline or deactivated.
+          </div>
+          <div class="auto-form-grid" style="grid-template-columns:1fr;">
+            <label class="auto-field">Display Name (only for Sign Up)<input type="text" id="inpSbName" placeholder="e.g. Nazrul Islam"></label>
+            <label class="auto-field">Email<input type="email" id="inpSbEmail" placeholder="name@company.com" autocomplete="username"></label>
+            <label class="auto-field">Password<input type="password" id="inpSbPass" placeholder="Minimum 6 characters" autocomplete="current-password"></label>
+          </div>
+          <div class="auto-row" style="margin-top:12px;">
+            <button type="button" class="auto-btn auto-btn-primary" id="btnSbSignIn">Sign In</button>
+            <button type="button" class="auto-btn auto-btn-success" id="btnSbSignUp">Create Account</button>
+          </div>
+          <div id="msgSbAuth" style="margin-top:10px; font-size:12px;"></div>
+          <div style="font-size:10.5px; opacity:0.7; margin-top:10px;">
+            Note: The very first account registered automatically becomes <strong>Primary Owner</strong>. Subsequent accounts start as <strong>Archive Read-Only Viewer</strong> until approved by an Owner.
+          </div>
+        </div>
+      `;
+      const msg = document.getElementById('msgSbAuth');
+      const doAuth = async (mode) => {
+        const email = document.getElementById('inpSbEmail').value.trim();
+        const pass = document.getElementById('inpSbPass').value;
+        const name = document.getElementById('inpSbName').value.trim();
+        if (!email || !pass) { msg.innerHTML = '<span style="color:#f87171;">Email and password are required.</span>'; return; }
+        msg.innerHTML = '<span style="color:#38bdf8;">Authenticating...</span>';
+        try {
+          if (mode === 'in') {
+            await sb.signIn(email, pass);
+            await refreshStatus();
+          } else {
+            const r = await sb.signUp(email, pass, name);
+            msg.innerHTML = `<span style="color:#4ade80;">${esc(r.message)}</span>`;
+            if (!r.signedIn) return;
+          }
+          renderAccess(body);
+        } catch (e) {
+          msg.innerHTML = `<span style="color:#f87171;">${esc(e.message)}</span>`;
+        }
+      };
+      document.getElementById('btnSbSignIn').onclick = () => doAuth('in');
+      document.getElementById('btnSbSignUp').onclick = () => doAuth('up');
+      return;
+    }
+
+    const p = cs.profile || {};
+    const notifs = cs.notifications || [];
+    const unreadCount = notifs.filter(n => !n.is_read).length;
+    const pendingReqs = cs.pendingRequests || [];
+
+    const requestSection = (!cs.canAccessEbs || !cs.canManageDrive || !cs.isAdmin)
+      ? `<div class="auto-panel" style="margin-bottom:12px;">
+          <div class="auto-panel-title"><span>🔔 Need Access? Request Permissions</span></div>
+          <div class="auto-row">
+            ${!cs.canAccessEbs ? (cs.hasPendingEbsRequest ? '<span class="auto-pill auto-pill-amber">● EBS Access Pending</span>' : '<button type="button" class="auto-btn auto-btn-warn" data-req-cap="ebs_access">Request EBS Access</button>') : ''}
+            ${!cs.canManageDrive ? (cs.hasPendingDriveRequest ? '<span class="auto-pill auto-pill-amber">● Drive Access Pending</span>' : '<button type="button" class="auto-btn auto-btn-primary" data-req-cap="drive_access">Request Drive Access</button>') : ''}
+            ${!cs.isAdmin ? (cs.hasPendingAdminRequest ? '<span class="auto-pill auto-pill-amber">● Admin Role Pending</span>' : '<button type="button" class="auto-btn auto-btn-ghost" data-req-cap="admin_access">Request Admin Role</button>') : ''}
+          </div>
+        </div>`
+      : '';
+
+    const notifsHtml = notifs.length === 0
+      ? '<div style="font-size:12px; opacity:0.75;">No notifications yet.</div>'
+      : notifs.slice(0, 12).map(n => `
+          <div class="auto-notif-item ${n.is_read ? '' : 'unread'}">
+            <div>
+              <div class="auto-notif-title">${n.is_read ? '' : '● '}${esc(n.title)}</div>
+              <div class="auto-notif-msg">${esc(n.message)}</div>
+            </div>
+            <div class="auto-notif-time">${esc(String(n.created_at || '').slice(0, 16).replace('T', ' '))}</div>
+          </div>
+        `).join('');
+
+    let adminHtml = '';
+    if (cs.canManageUsers) {
+      let users = [];
+      try { users = await sb.fetchAllUsers(); } catch (e) {}
+      const reqTableHtml = pendingReqs.length === 0
+        ? '<div style="font-size:12px; opacity:0.75;">No pending access requests.</div>'
+        : `<div class="auto-table-wrap"><table class="auto-table"><thead><tr><th>User</th><th>Requested</th><th>Reason</th><th>Date</th><th>Action</th></tr></thead><tbody>
+            ${pendingReqs.map(r => `
+              <tr>
+                <td><strong>${esc(r.requester_email)}</strong></td>
+                <td>${statusPill(r.capability)}</td>
+                <td style="white-space:normal;max-width:220px;">${esc(r.reason || '—')}</td>
+                <td>${esc(String(r.created_at || '').slice(0, 16).replace('T', ' '))}</td>
+                <td>
+                  <button type="button" class="auto-btn auto-btn-success" data-rev-id="${esc(r.id)}" data-rev-dec="approved">Approve</button>
+                  <button type="button" class="auto-btn auto-btn-danger" data-rev-id="${esc(r.id)}" data-rev-dec="rejected">Reject</button>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody></table></div>`;
+
+      const usersRowsHtml = users.map(u => {
+        const isSelf = cs.user && u.user_id === cs.user.id;
+        const canEditRow = cs.isOwner || u.role !== 'owner';
+        return `
+          <tr data-uid="${esc(u.user_id)}">
+            <td><strong>${esc(u.email)}</strong>${isSelf ? ' <span class="auto-pill auto-pill-blue">You</span>' : ''}</td>
+            <td>
+              <select class="sb-role-sel" ${!canEditRow ? 'disabled' : ''}>
+                <option value="viewer" ${u.role === 'viewer' ? 'selected' : ''}>viewer</option>
+                <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>admin</option>
+                ${cs.isOwner ? `<option value="owner" ${u.role === 'owner' ? 'selected' : ''}>owner</option>` : ''}
+              </select>
+            </td>
+            <td><label class="auto-perm-chk"><input type="checkbox" class="sb-chk-active" ${u.is_active ? 'checked' : ''} ${!canEditRow ? 'disabled' : ''}> Active</label></td>
+            <td><label class="auto-perm-chk"><input type="checkbox" class="sb-chk-ebs" ${u.can_access_ebs ? 'checked' : ''} ${!canEditRow ? 'disabled' : ''}> EBS</label></td>
+            <td><label class="auto-perm-chk"><input type="checkbox" class="sb-chk-drive" ${u.can_manage_drive ? 'checked' : ''} ${!canEditRow ? 'disabled' : ''}> Drive</label></td>
+            <td><label class="auto-perm-chk"><input type="checkbox" class="sb-chk-users" ${u.can_manage_users ? 'checked' : ''} ${!canEditRow ? 'disabled' : ''}> Users</label></td>
+            <td>
+              <div class="auto-row">
+                <button type="button" class="auto-btn auto-btn-primary sb-save-user" ${!canEditRow ? 'disabled' : ''}>Save</button>
+                ${(cs.isOwner && !isSelf && u.is_active && u.role !== 'owner') ? '<button type="button" class="auto-btn auto-btn-warn sb-transfer-owner">Make Owner / Transfer</button>' : ''}
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+
+      adminHtml = `
+        <div class="auto-panel" style="margin-bottom:12px;">
+          <div class="auto-panel-title"><span>📥 Pending Access Requests (${pendingReqs.length})</span></div>
+          ${reqTableHtml}
+        </div>
+        <div class="auto-panel">
+          <div class="auto-panel-title">
+            <span>👑 Multi-Owner &amp; Admin Team Access</span>
+            <div class="auto-row">
+              ${(cs.isOwner || cs.canAccessEbs) ? '<button type="button" class="auto-btn auto-btn-success" id="btnSyncSnapToCloud">☁️ Push Current Snapshot → Cloud</button>' : ''}
+            </div>
+          </div>
+          <div style="font-size:11.5px; opacity:0.8; margin-bottom:8px;">Multiple Owners are supported. Safety lock prevents removing or demoting the last remaining active Owner.</div>
+          <div id="msgAdminUsers" style="font-size:12px; margin-bottom:8px;"></div>
+          <div class="auto-table-wrap">
+            <table class="auto-table">
+              <thead><tr><th>Email</th><th>Role</th><th>Status</th><th>EBS Access</th><th>Drive</th><th>Manage Users</th><th>Actions</th></tr></thead>
+              <tbody>${usersRowsHtml || '<tr><td colspan="7">No users found.</td></tr>'}</tbody>
+            </table>
+          </div>
+        </div>
+      `;
+    }
+
+    body.innerHTML = `
+      <div class="auto-panel" style="margin-bottom:12px;">
+        <div class="auto-panel-title">
+          <span>👤 Signed in: ${esc(p.email || (cs.user && cs.user.email) || '')}</span>
+          <div class="auto-row">
+            <button type="button" class="auto-btn auto-btn-ghost" id="btnSbRefresh">↻ Refresh</button>
+            <button type="button" class="auto-btn auto-btn-danger" id="btnSbSignOut">Sign Out</button>
+          </div>
+        </div>
+        <div class="auto-kpi-grid">
+          <div class="auto-kpi-card"><div class="auto-kpi-label">Role</div><div class="auto-kpi-value">${statusPill(p.role || 'viewer')}</div></div>
+          <div class="auto-kpi-card"><div class="auto-kpi-label">EBS Access</div><div class="auto-kpi-value">${statusPill(cs.canAccessEbs ? 'active' : 'need access')}</div></div>
+          <div class="auto-kpi-card"><div class="auto-kpi-label">Drive Management</div><div class="auto-kpi-value">${statusPill(cs.canManageDrive ? 'active' : 'read only')}</div></div>
+          <div class="auto-kpi-card"><div class="auto-kpi-label">User Management</div><div class="auto-kpi-value">${statusPill(cs.canManageUsers ? 'active' : 'disabled')}</div></div>
+        </div>
+      </div>
+      ${requestSection}
+      <div class="auto-panel" style="margin-bottom:12px;">
+        <div class="auto-panel-title">
+          <span>🔔 In-App Notifications (${unreadCount} unread)</span>
+          ${unreadCount > 0 ? '<button type="button" class="auto-btn auto-btn-ghost" id="btnSbMarkRead">Mark all read</button>' : ''}
+        </div>
+        ${notifsHtml}
+      </div>
+      ${adminHtml}
+    `;
+
+    wireNeedAccessButtons(body);
+    document.getElementById('btnSbSignOut').onclick = async () => { await sb.signOut(); await refreshStatus(); renderAccess(body); };
+    document.getElementById('btnSbRefresh').onclick = async () => { await sb.refreshAll(); await refreshStatus(); renderAccess(body); };
+    const markBtn = document.getElementById('btnSbMarkRead');
+    if (markBtn) markBtn.onclick = async () => { await sb.markAllNotificationsRead(); renderAccess(body); };
+
+    body.querySelectorAll('[data-rev-id]').forEach(btn => {
+      btn.onclick = async () => {
+        const id = btn.getAttribute('data-rev-id');
+        const dec = btn.getAttribute('data-rev-dec');
+        const note = window.prompt(`Optional note for ${dec}:`, '') || '';
+        btn.disabled = true;
+        try {
+          await sb.reviewAccessRequest(id, dec, note);
+          renderAccess(body);
+        } catch (e) {
+          alert('Review failed: ' + e.message);
+          btn.disabled = false;
+        }
+      };
+    });
+
+    body.querySelectorAll('.sb-save-user').forEach(btn => {
+      btn.onclick = async () => {
+        const tr = btn.closest('tr');
+        const msgEl = document.getElementById('msgAdminUsers');
+        btn.disabled = true;
+        try {
+          await sb.updateUserAccess({
+            userId: tr.getAttribute('data-uid'),
+            role: tr.querySelector('.sb-role-sel').value,
+            isActive: tr.querySelector('.sb-chk-active').checked,
+            canAccessEbs: tr.querySelector('.sb-chk-ebs').checked,
+            canManageDrive: tr.querySelector('.sb-chk-drive').checked,
+            canManageUsers: tr.querySelector('.sb-chk-users').checked,
+          });
+          if (msgEl) msgEl.innerHTML = '<span style="color:#4ade80;">✓ Permissions updated.</span>';
+          renderAccess(body);
+        } catch (e) {
+          if (msgEl) msgEl.innerHTML = `<span style="color:#f87171;">${esc(e.message)}</span>`;
+          btn.disabled = false;
+        }
+      };
+    });
+
+    body.querySelectorAll('.sb-transfer-owner').forEach(btn => {
+      btn.onclick = async () => {
+        const tr = btn.closest('tr');
+        const email = tr.querySelector('strong').textContent;
+        const ok = window.confirm(`Grant OWNER role to ${email}?\n\nPress OK to promote ${email} to Owner (you will step down to Admin while keeping Archive view).`);
+        if (!ok) return;
+        const msgEl = document.getElementById('msgAdminUsers');
+        btn.disabled = true;
+        try {
+          await sb.transferOwnership(tr.getAttribute('data-uid'), true);
+          if (msgEl) msgEl.innerHTML = `<span style="color:#4ade80;">✓ Ownership transferred to ${esc(email)}.</span>`;
+          renderAccess(body);
+        } catch (e) {
+          if (msgEl) msgEl.innerHTML = `<span style="color:#f87171;">${esc(e.message)}</span>`;
+          btn.disabled = false;
+        }
+      };
+    });
+
+    const syncCloudBtn = document.getElementById('btnSyncSnapToCloud');
+    if (syncCloudBtn) {
+      syncCloudBtn.onclick = async () => {
+        const msgEl = document.getElementById('msgAdminUsers');
+        syncCloudBtn.disabled = true;
+        if (msgEl) msgEl.innerHTML = '<span style="color:#38bdf8;">Publishing snapshot metadata to Supabase cloud archive...</span>';
+        try {
+          await sb.syncSnapshotToCloud(_lastStatus || window.BOM_AUTOMATION_SNAPSHOT);
+          if (msgEl) msgEl.innerHTML = '<span style="color:#4ade80;">✓ Snapshot metadata synced to Supabase cloud archive!</span>';
+          await refreshStatus();
+        } catch (e) {
+          if (msgEl) msgEl.innerHTML = `<span style="color:#f87171;">${esc(e.message)}</span>`;
+        } finally {
+          syncCloudBtn.disabled = false;
+        }
+      };
+    }
+  }
+
   async function renderAudit(body) {
+    const cs = getCloudState();
     if (!_isLocalLive) {
-      body.innerHTML = '<div class="auto-alert-banner auto-alert-warning">⚠️ Audit logs require live connection to local host server (Admin only).</div>';
+      if (cs.configured && cs.signedIn && cs.canManageUsers) {
+        body.innerHTML = '<div class="auto-panel">Loading cloud audit logs...</div>';
+        try {
+          const logs = await window.SupabaseBridge.fetchAuditLogs(80);
+          body.innerHTML = `
+            <div class="auto-panel">
+              <div class="auto-panel-title"><span>Cloud Security &amp; Handover Audit Log (Append-Only)</span></div>
+              <div class="auto-table-wrap">
+                <table class="auto-table">
+                  <thead><tr><th>Timestamp</th><th>Action</th><th>Outcome</th><th>Actor</th><th>Details</th></tr></thead>
+                  <tbody>
+                    ${logs.length === 0 ? '<tr><td colspan="5">No cloud audit entries yet.</td></tr>' : logs.map(l => `
+                      <tr>
+                        <td>${esc(String(l.occurred_at || '').slice(0, 19).replace('T', ' '))}</td>
+                        <td><strong>${esc(l.action)}</strong></td>
+                        <td>${statusPill(l.outcome)}</td>
+                        <td>${esc(l.actor_email || '—')}</td>
+                        <td style="white-space:normal;max-width:340px;">${esc(JSON.stringify(l.details || {}))}</td>
+                      </tr>
+                    `).join('')}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          `;
+        } catch (e) {
+          body.innerHTML = `<div class="auto-alert-banner auto-alert-critical">${esc(e.message)}</div>`;
+        }
+        return;
+      }
+      body.innerHTML = '<div class="auto-alert-banner auto-alert-warning">⚠️ Audit logs require live host server or Cloud Owner/User-Manager sign-in.</div>';
       return;
     }
     body.innerHTML = '<div class="auto-panel">Loading audit logs...</div>';
@@ -947,9 +1425,11 @@
   function renderActiveTab() {
     const body = document.getElementById('autoModalBody');
     if (!body) return;
+    updateCloudBadges();
     if (_activeTab === 'overview') renderOverview(body);
     else if (_activeTab === 'history') renderHistory(body);
     else if (_activeTab === 'credentials') renderCredentials(body);
+    else if (_activeTab === 'access') renderAccess(body);
     else if (_activeTab === 'settings') renderSettings(body);
     else if (_activeTab === 'audit') renderAudit(body);
   }
@@ -987,6 +1467,19 @@
 
   document.addEventListener('DOMContentLoaded', () => {
     injectHeaderButton();
-    refreshStatus();
+    if (window.SupabaseBridge && typeof window.SupabaseBridge.subscribe === 'function') {
+      window.SupabaseBridge.subscribe(() => {
+        updateCloudBadges();
+        if (isModalOpen() && _activeTab === 'access') {
+          // Keep badges fresh without disrupting typing in auth forms
+        }
+      });
+      window.SupabaseBridge.init().then(() => {
+        updateCloudBadges();
+        refreshStatus();
+      });
+    } else {
+      refreshStatus();
+    }
   });
 })(window);

@@ -1,0 +1,31 @@
+name: Supabase Free Keep-Alive (Prevent 7-Day Pause)
+
+on:
+  schedule:
+    # Runs every 3 days at 03:17 UTC (~09:17 Asia/Dhaka) so Supabase Free never pauses
+    - cron: '17 3 */3 * *'
+  workflow_dispatch:
+
+jobs:
+  ping-supabase:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping Supabase keepalive_ping RPC
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_ANON_KEY" ]; then
+            echo "SUPABASE_URL / SUPABASE_ANON_KEY secrets not configured yet. Skipping keep-alive."
+            exit 0
+          fi
+          URL="${SUPABASE_URL%/}/rest/v1/rpc/keepalive_ping"
+          RESP=$(curl -sS -w "\n%{http_code}" -X POST "$URL" \
+            -H "apikey: $SUPABASE_ANON_KEY" \
+            -H "Authorization: Bearer $SUPABASE_ANON_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{}')
+          CODE=$(echo "$RESP" | tail -n1)
+          BODY=$(echo "$RESP" | sed '$d')
+          echo "HTTP $CODE: $BODY"
+          test "$CODE" -eq 200
