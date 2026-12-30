@@ -847,7 +847,7 @@
             </button>
           </div>
         </div>
-        <iframe id="crossVerificationFrame" src="about:blank" data-src="bom_cross_verifier.html?v=20261226_03"
+        <iframe id="crossVerificationFrame" src="about:blank" data-src="bom_cross_verifier.html?v=20261230_01"
           onload="if (window.syncFrameTheme) window.syncFrameTheme(this)"
           style="width: 100%; height: calc(100vh - 120px); min-height: 920px; border: 1px solid var(--panel-border); border-radius: 0 0 10px 10px; display: block; background: var(--card-bg);"></iframe>
       </div> <!-- End #tabCrossVerification -->
@@ -1789,7 +1789,7 @@
         var preloadCrossFrame = function () {
           var cf = document.getElementById('crossVerificationFrame');
           if (!cf) return;
-          var targetSrc = cf.getAttribute('data-src') || 'bom_cross_verifier.html?v=20261226_03';
+          var targetSrc = cf.getAttribute('data-src') || 'bom_cross_verifier.html?v=20261230_01';
           if (!cf.getAttribute('src') || cf.getAttribute('src') === 'about:blank') {
             cf.setAttribute('src', targetSrc);
           }

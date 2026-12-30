@@ -120,13 +120,70 @@
   }
 
   function normCategory(comp) {
-    var raw = String((comp && (comp.MinorCategory || comp.Store || comp.Category || comp.Source)) || '').trim();
-    var low = raw.toLowerCase();
-    if (low.indexOf('import') !== -1 || low === 'imp') return 'Import';
-    if (low.indexOf('local') !== -1 || low === 'loc') return 'Local';
-    if (low.indexOf('in-house') !== -1 || low.indexOf('sfg') !== -1 || low.indexOf('semi') !== -1 || low === 'sa') return 'In-House (SFG)';
-    if (low.indexOf('fg') !== -1 || low.indexOf('finished') !== -1) return 'In-House (FG)';
-    return raw ? raw.charAt(0).toUpperCase() + raw.slice(1) : 'Unspecified';
+    // Strictly read Import/Local source fields FIRST — NEVER let MinorCategory/Category name leak into Import/Local!
+    var srcFields = comp ? [
+      comp.ItemSource, comp.itemSource, comp.Source, comp.Store,
+      comp.ImportLocal, comp.importLocal, comp.LocalImport, comp.localImport
+    ] : [];
+    for (var i = 0; i < srcFields.length; i++) {
+      var raw = String(srcFields[i] == null ? '' : srcFields[i]).trim();
+      if (!raw) continue;
+      var low = raw.toLowerCase();
+      if (low.indexOf('import') !== -1 || low === 'imp') return 'Import';
+      if (low.indexOf('local') !== -1 || low === 'loc') return 'Local';
+      if (low.indexOf('in-house') !== -1 || low.indexOf('inhouse') !== -1 || low.indexOf('sfg') !== -1 || low.indexOf('semi') !== -1 || low === 'sa') return 'In-House (SFG)';
+      if (low.indexOf('fg') !== -1 || low.indexOf('finished') !== -1) return 'In-House (FG)';
+    }
+    // Only inspect Category / MinorCategory if it explicitly names Import/Local/In-House
+    var fallbackFields = comp ? [comp.Category, comp.MinorCategory] : [];
+    for (var j = 0; j < fallbackFields.length; j++) {
+      var fRaw = String(fallbackFields[j] == null ? '' : fallbackFields[j]).trim();
+      if (!fRaw) continue;
+      var fLow = fRaw.toLowerCase();
+      if (fLow === 'import' || fLow === 'imported' || fLow === 'imp') return 'Import';
+      if (fLow === 'local' || fLow === 'loc') return 'Local';
+      if (fLow.indexOf('in-house') !== -1 || fLow.indexOf('inhouse') !== -1) return 'In-House (SFG)';
+    }
+    return 'Unspecified';
+  }
+
+  /**
+   * Resolves Import/Local strictly from authoritative EBS Extend BOM Details
+   * (imported parents or window.EBS_EXTEND_BOM_PARENTS) when Store/Source is missing.
+   */
+  function resolveLineItemSource(comp, bom) {
+    var direct = normCategory(comp);
+    if (direct !== 'Unspecified') return direct;
+    var fgCode = String((bom && bom.ItemCode) || '').trim();
+    var ver = String((bom && bom.Version) || '').trim();
+    var rmCode = String((comp && comp.RmCode) || '').trim();
+    var qty = parseFloat(comp && comp.Qty);
+    if (!isFinite(qty)) qty = 0;
+    var bucket = _getExtendParentBucket(fgCode, ver);
+    if (bucket && rmCode) {
+      var rows = Array.isArray(bucket) ? bucket : (bucket[rmCode] || []);
+      if (Array.isArray(rows) && rows.length) {
+        var best = null;
+        var bestDiff = Infinity;
+        for (var i = 0; i < rows.length; i++) {
+          var row = rows[i];
+          if (!row) continue;
+          var rRm = String(row.rmCode || row.RmCode || rmCode).trim();
+          if (rRm !== rmCode) continue;
+          var rq = parseFloat(row.qty != null ? row.qty : row.Qty);
+          var diff = isFinite(rq) ? Math.abs(rq - qty) : Infinity;
+          if (diff < bestDiff) {
+            bestDiff = diff;
+            best = row;
+          }
+        }
+        if (best && (best.itemSource || best.ItemSource || best.Store || best.Source)) {
+          var srcNorm = normCategory({ itemSource: best.itemSource || best.ItemSource || best.Store || best.Source });
+          if (srcNorm !== 'Unspecified') return srcNorm;
+        }
+      }
+    }
+    return 'Unspecified';
   }
 
   /**
@@ -511,7 +568,7 @@
           if (!isFinite(qVal)) qVal = 0;
           var unitP = refCurr ? (parseFloat(refCurr.Price) || 0) : (master.price || 0);
           var resolvedName = (refCurr && !isBlankOrPlaceholderName(refCurr.RmName)) ? refCurr.RmName : (master.name || ('RM #' + rmCode));
-          var resolvedCat = (refCurr && (refCurr.MinorCategory || refCurr.Store)) || master.source || '';
+          var resolvedCat = (refCurr && (refCurr.ItemSource || refCurr.itemSource || refCurr.Source || refCurr.Store)) || master.source || '';
           comps.push({
             SL: comps.length + 1,
             RmCode: rmCode,
@@ -520,8 +577,9 @@
             Qty: qVal,
             Price: unitP,
             Value: qVal * unitP,
-            MinorCategory: resolvedCat,
-            Store: (refCurr && refCurr.Store) || resolvedCat,
+            MinorCategory: (refCurr && refCurr.MinorCategory) || '',
+            Store: resolvedCat,
+            ItemSource: resolvedCat,
             Locator: ''
           });
         });
@@ -869,7 +927,7 @@
       calcQtyPriceVal += lineCalc;
       var val = (c.Value != null && c.Value !== '' && isFinite(parseFloat(c.Value))) ? parseFloat(c.Value) : lineCalc;
       totalVal += val;
-      var cat = normCategory(c);
+      var cat = resolveLineItemSource(c, bom);
       var rmNameRaw = String(c.RmName || '').trim();
       if (isBlankOrPlaceholderName(rmNameRaw) || cat === 'Unspecified') {
         var mInfo = getItemMasterEntry(rmCode);
@@ -3341,7 +3399,7 @@
         if (showMxCol('itemCode')) cells.push('<td' + spanAttr + ' class="mfg-fg-code">' + esc(mx.itemCode) + mlineBadge + '</td>');
         if (showMxCol('itemName')) cells.push('<td' + spanAttr + ' class="mfg-mx-desc">' + esc(mx.itemName) + '</td>');
         if (showMxCol('uom')) cells.push('<td' + spanAttr + ' style="font-weight:700;">' + esc(uomShow) + '</td>');
-        if (showMxCol('category')) cells.push('<td' + spanAttr + '>' + esc(mx.category) + '</td>');
+        if (showMxCol('category')) cells.push('<td' + spanAttr + '>' + catBadgeHtml(mx.category) + '</td>');
         var rowsOut = '<tr class="' + firstRowCls + '" data-mxidx="' + (start + i) + '">' + cells.join('') +
           (rSpan > 1 ? qtyTds.replace(/<td /g, '<td rowspan="' + rSpan + '" ') : qtyTds) +
         '</tr>';
@@ -3625,7 +3683,7 @@
       if (!lines || !lines.length) return '<div style="color:var(--mfg-text-dim);font-size:11.5px;">No lines in ' + title + '.</div>';
       return '<table class="mfg-sel-table"><thead><tr><th>SL</th><th>Qty</th><th>UOM</th><th>Price</th><th>Value</th><th>Store / Locator</th></tr></thead><tbody>' +
         lines.map(function (ln) {
-          return '<tr><td>' + esc(ln.SL || '') + '</td><td class="mfg-num">' + fmtQty(ln.Qty) + '</td><td>' + esc(normUom(ln.UOM)) + '</td><td class="mfg-num">' + fmtQty(ln.Price) + '</td><td class="mfg-num">' + fmtQty(ln.Value) + '</td><td>' + esc((ln.Store || ln.MinorCategory || '') + (ln.Locator ? ' / ' + ln.Locator : '')) + '</td></tr>';
+          return '<tr><td>' + esc(ln.SL || '') + '</td><td class="mfg-num">' + fmtQty(ln.Qty) + '</td><td>' + esc(normUom(ln.UOM)) + '</td><td class="mfg-num">' + fmtQty(ln.Price) + '</td><td class="mfg-num">' + fmtQty(ln.Value) + '</td><td>' + esc((ln.ItemSource || ln.itemSource || ln.Source || ln.Store || '') + (ln.Locator ? ' / ' + ln.Locator : '')) + '</td></tr>';
         }).join('') + '</tbody></table>';
     };
 
@@ -3683,7 +3741,7 @@
       if (cell.currLines.length === 1 && !cell.prevLines.length) return '';
       var currTbl = '<table class="mfg-sel-table"><thead><tr><th>SL</th><th>Qty</th><th>UOM</th><th>Price</th><th>Value</th><th>Source / Locator</th></tr></thead><tbody>' +
         cell.currLines.map(function (ln) {
-          return '<tr><td>' + esc(ln.SL || '') + '</td><td class="mfg-num">' + fmtQty(ln.Qty) + '</td><td>' + esc(normUom(ln.UOM)) + '</td><td class="mfg-num">' + fmtQty(ln.Price) + '</td><td class="mfg-num">' + fmtQty(ln.Value) + '</td><td>' + esc((ln.Store || ln.MinorCategory || '') + (ln.Locator ? ' / ' + ln.Locator : '')) + '</td></tr>';
+          return '<tr><td>' + esc(ln.SL || '') + '</td><td class="mfg-num">' + fmtQty(ln.Qty) + '</td><td>' + esc(normUom(ln.UOM)) + '</td><td class="mfg-num">' + fmtQty(ln.Price) + '</td><td class="mfg-num">' + fmtQty(ln.Value) + '</td><td>' + esc((ln.ItemSource || ln.itemSource || ln.Source || ln.Store || '') + (ln.Locator ? ' / ' + ln.Locator : '')) + '</td></tr>';
         }).join('') +
         (cell.currLines.length > 1
           ? '<tr style="font-weight:800;background:var(--mfg-card-alt);"><td>SUM</td><td class="mfg-num">' + fmtQty(cell.currQty) + '</td><td>' + esc(cell.uom) + '</td><td colspan="3" style="text-align:left;">' + cell.currLines.length + ' raw EBS Extend BOM lines aggregated into 1 unified RM row</td></tr>'
@@ -3769,7 +3827,7 @@
       var tbody = document.getElementById('mfgRawLinesTbody');
       if (!tbody) return;
       var filtered = !term ? lines : lines.filter(function (ln) {
-        return (String(ln.RmCode || '') + ' ' + String(ln.RmName || '') + ' ' + String(ln.Store || ln.MinorCategory || '')).toLowerCase().indexOf(term) !== -1;
+        return (String(ln.RmCode || '') + ' ' + String(ln.RmName || '') + ' ' + String(ln.ItemSource || ln.itemSource || ln.Source || ln.Store || '')).toLowerCase().indexOf(term) !== -1;
       });
       tbody.innerHTML = filtered.map(function (ln, idx) {
         var rc = String(ln.RmCode || '').trim();
@@ -4021,7 +4079,7 @@
             'Qty': parseFloat(ln.Qty) || 0,
             'Price': parseFloat(ln.Price) || 0,
             'Value': parseFloat(ln.Value) || 0,
-            'Source': ln.Store || ln.MinorCategory || '',
+            'Source': ln.ItemSource || ln.itemSource || ln.Source || ln.Store || '',
             'Locator': ln.Locator || ''
           });
         });
